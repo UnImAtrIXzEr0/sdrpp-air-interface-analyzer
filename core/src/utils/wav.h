@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <mutex>
 #include "riff.h"
+#include "zst_file.h"
 #include "dsp/types.h"
 #include <string.h>
 #ifndef _WIN32
@@ -121,8 +122,23 @@ namespace wav {
 
         std::string error;
 
+        // a packed recording (x.wav.zst) is unpacked while it is read
         Reader(std::string path) {
             error = "";
+            if (zstfile::isZst(path)) {
+                zst = true;
+                if (!zr.open(path)) { error = zr.error; }
+                memset(&hdr, 0, sizeof(hdr));
+                zr.read(&hdr, sizeof(WavHeader_t));
+                valid = false;
+                if (!error.empty()) { return; }
+                error = "signature mismatch";
+                if (memcmp(hdr.signature, "RIFF", 4) != 0) { return; }
+                if (memcmp(hdr.fileType, "WAVE", 4) != 0) { return; }
+                error = "";
+                valid = true;
+                return;
+            }
             file = std::ifstream(path.c_str(), std::ios::binary);
             if (!file.is_open()) {
                 error = "cannot open file";
@@ -154,6 +170,15 @@ namespace wav {
 
         void readSamples(void* data, size_t size) {
             char* _data = (char*)data;
+            if (zst) {
+                size_t read = zr.read(_data, size);
+                if (read < size) {
+                    rewind();
+                    zr.read(&_data[read], size - read);
+                }
+                bytesRead += size;
+                return;
+            }
             file.read(_data, size);
             int read = file.gcount();
             if (read < size) {
@@ -166,16 +191,24 @@ namespace wav {
 
         size_t readSamples2(void* data, size_t size) {
             char* _data = (char*)data;
+            if (zst) { return zr.read(_data, size); }
             file.read(_data, size);
             int read = file.gcount();
             return read;
         }
 
         void rewind() {
+            if (zst) {
+                WavHeader_t skip;
+                zr.rewind();
+                zr.read(&skip, sizeof(WavHeader_t));
+                return;
+            }
             file.seekg(sizeof(WavHeader_t));
         }
 
         void close() {
+            if (zst) { zr.close(); return; }
             file.close();
         }
 
@@ -198,6 +231,8 @@ namespace wav {
 
         bool valid = false;
         std::ifstream file;
+        bool zst = false;
+        zstfile::Reader zr;
         size_t bytesRead = 0;
         WavHeader_t hdr;
     };

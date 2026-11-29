@@ -23,6 +23,18 @@
 #include <utils/optionlist.h>
 #include <utils/wav.h>
 #include <radio_module_interface.h>
+#include <utils/zst_file.h>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 #define CONCAT(a, b) ((std::string(a) + b).c_str())
 
@@ -84,6 +96,9 @@ public:
         if (config.conf[name].contains("ignoreSilence")) {
             ignoreSilence = config.conf[name]["ignoreSilence"];
         }
+        if (config.conf[name].contains("packAfterStop")) {
+            packAfterStop = config.conf[name]["packAfterStop"];
+        }
         if (config.conf[name].contains("nameTemplate")) {
             std::string _nameTemplate = config.conf[name]["nameTemplate"];
             if (_nameTemplate.length() > sizeof(nameTemplate)-1) {
@@ -108,13 +123,25 @@ public:
 
         gui::menu.registerEntry(name, menuHandler, this);
         core::modComManager.registerInterface("recorder", name, moduleInterfaceHandler, this);
+        packThread = std::thread(&RecorderModule::packWorker, this);
     }
 
     ~RecorderModule() {
+        {
+            std::lock_guard<std::recursive_mutex> lck(recMtx);
+            core::modComManager.unregisterInterface(name);
+            gui::menu.removeEntry(name);
+            stop();
+        }
+        // a packing in progress is cancelled: its .part is removed, the .wav stays
+        {
+            std::lock_guard<std::mutex> lck(packMtx);
+            packQuit = true;
+            packCancel = true;
+        }
+        packCv.notify_all();
+        if (packThread.joinable()) { packThread.join(); }
         std::lock_guard<std::recursive_mutex> lck(recMtx);
-        core::modComManager.unregisterInterface(name);
-        gui::menu.removeEntry(name);
-        stop();
         deselectStream();
         sigpath::sinkManager.onStreamRegistered.unbindHandler(&onStreamRegisteredHandler);
         sigpath::sinkManager.onStreamUnregister.unbindHandler(&onStreamUnregisterHandler);
@@ -231,6 +258,15 @@ public:
         writer.close();
         
         recording = false;
+
+        // pack the baseband recording losslessly in the background
+        if (packAfterStop && recMode == RECORDER_MODE_BASEBAND && !lastFile.empty()) {
+            {
+                std::lock_guard<std::mutex> lck(packMtx);
+                packQueue.push_back(lastFile);
+            }
+            packCv.notify_all();
+        }
     }
 
 private:
@@ -292,6 +328,22 @@ private:
         }
 
         if (_this->recording) { style::endDisabled(); }
+
+        // lossless packing (baseband): zstd, checked against the original, then the .wav is deleted
+        if (_this->recMode == RECORDER_MODE_BASEBAND) {
+            if (ImGui::Checkbox(CONCAT("Pack losslessly after stop (.wav.zst)##_recorder_pack_", _this->name), &_this->packAfterStop)) {
+                config.acquire();
+                config.conf[_this->name]["packAfterStop"] = _this->packAfterStop;
+                config.release(true);
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("After the stop the recording is packed with zstd in the background\n"
+                                  "(about half the size, the full band is kept). The packed file is\n"
+                                  "unpacked again and compared with the recording; only then the .wav\n"
+                                  "is deleted. The file source plays .wav.zst directly; outside the\n"
+                                  "program 'zstd -d' (or 7-Zip ZS, PeaZip) unpacks it.");
+            }
+        }
 
         // Show additional audio options
         if (_this->recMode == RECORDER_MODE_AUDIO) {
@@ -357,6 +409,17 @@ private:
             }
             else {
                 ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), "Recording %02d:%02d:%02d", dtm->tm_hour, dtm->tm_min, dtm->tm_sec);
+            }
+        }
+        {
+            RecorderStatus ps;
+            _this->packStatus(ps);
+            if (ps.packing) {
+                if (ps.packWaiting > 0) { ImGui::Text("Packing %.0f %% (%d waiting)", 100.0f * ps.packProgress, ps.packWaiting); }
+                else { ImGui::Text("Packing %.0f %%", 100.0f * ps.packProgress); }
+            }
+            else if (ps.packDone > 0 && !ps.packError.empty()) {
+                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.0f, 1.0f), "Packing failed: %s", ps.packError.c_str());
             }
         }
     }
@@ -564,7 +627,63 @@ private:
         _this->writer.write(data, count);
     }
 
+    // ---- lossless packing after the stop ----
+    // one worker for all recordings of this instance, in the order they were stopped;
+    // lower priority and at most half of the cores, so a new recording keeps its samples
+    void packWorker() {
+#ifdef _WIN32
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#elif defined(__linux__)
+        setpriority(PRIO_PROCESS, 0, 10);   // Linux: only this thread (and the zstd threads it starts)
+#endif
+        for (;;) {
+            std::string src;
+            {
+                std::unique_lock<std::mutex> lck(packMtx);
+                packCv.wait(lck, [&] { return packQuit || !packQueue.empty(); });
+                if (packQuit) { return; }
+                src = packQueue.front();
+                packQueue.pop_front();
+                packCancel = false;
+                packBusy = true;
+            }
+            packProgress = 0.0f;
+            int workers = (std::max)(1, (int)std::thread::hardware_concurrency() / 2);
+            std::string dst = src + ".zst", err;
+            bool ok = zstfile::pack(src, dst, 3, workers, &packProgress, &packCancel, err);
+            if (ok) {
+                std::error_code ec;
+                std::filesystem::remove(src, ec);
+                if (ec) { err = "packed and checked, but the .wav could not be deleted: " + ec.message(); }
+                flog::info("Recorder: packed {0} -> {1}", src, dst);
+            }
+            else {
+                flog::error("Recorder: packing {0} failed ({1}), the .wav is kept", src, err);
+            }
+            std::lock_guard<std::mutex> lck(packMtx);
+            packLastFile = ok ? dst : src;
+            packLastError = err;
+            packBusy = false;
+            packDoneCount++;
+        }
+    }
+
+    void packStatus(RecorderStatus& st) {
+        st.packAfterStop = packAfterStop;
+        std::lock_guard<std::mutex> lck(packMtx);
+        st.packing = packBusy || !packQueue.empty();
+        st.packProgress = packBusy ? packProgress.load() : 0.0f;
+        st.packWaiting = (int)packQueue.size();
+        st.packDone = packDoneCount;
+        st.packFile = packLastFile;
+        st.packError = packLastError;
+    }
+
     std::string handleDebugCommand(const std::string& cmd, const std::string& args) {
+        if (cmd == "pack") {
+            packAfterStop = (args == "1" || args == "true");
+            return "{\"pack\":" + std::string(packAfterStop ? "true" : "false") + "}";
+        }
         if (cmd == "start") {
             if (!recording) { start(); }
             return recording ? "{\"status\":\"recording\"}" : "{\"status\":\"failed\"}";
@@ -574,7 +693,17 @@ private:
             return "{\"status\":\"stopped\"}";
         }
         if (cmd == "status") {
-            return "{\"recording\":" + std::string(recording ? "true" : "false") + "}";
+            RecorderStatus ps;
+            packStatus(ps);
+            auto q = [](const std::string& v) {
+                std::string o = "\"";
+                for (char c : v) { if (c == '"' || c == '\\') { o += '\\'; } o += c; }
+                return o + "\"";
+            };
+            return "{\"recording\":" + std::string(recording ? "true" : "false") +
+                   ",\"file\":" + q(lastFile) + ",\"pack\":" + (ps.packAfterStop ? "true" : "false") +
+                   ",\"packing\":" + (ps.packing ? "true" : "false") + ",\"packDone\":" + std::to_string(ps.packDone) +
+                   ",\"packFile\":" + q(ps.packFile) + ",\"packError\":" + q(ps.packError) + "}";
         }
         return "{}";
     }
@@ -607,6 +736,7 @@ private:
             st->bytes = st->samples * (uint64_t)_this->recBytesPerFrame;
             st->folder = _this->expandString(_this->folderSelect.path);
             st->file = _this->lastFile;
+            _this->packStatus(*st);
         }
     }
 
@@ -614,6 +744,17 @@ private:
     bool enabled = true;
     int recBytesPerFrame = 4;   // bytes per sample frame of the current recording
     std::string lastFile;       // path of the current or last recording
+    bool packAfterStop = false;  // baseband: pack losslessly after the stop (.wav.zst)
+    std::thread packThread;
+    std::mutex packMtx;
+    std::condition_variable packCv;
+    std::deque<std::string> packQueue;   // recordings waiting to be packed
+    bool packQuit = false;
+    bool packBusy = false;
+    std::atomic<bool> packCancel = false;
+    std::atomic<float> packProgress = 0.0f;
+    uint64_t packDoneCount = 0;
+    std::string packLastFile, packLastError;
     std::string root;
     char nameTemplate[1024];
 

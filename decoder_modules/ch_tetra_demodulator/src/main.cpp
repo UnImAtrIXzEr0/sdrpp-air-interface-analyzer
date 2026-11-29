@@ -5255,6 +5255,11 @@ private:
     }
     // softkey text right of the label: running time and size
     std::string iqRecText() {
+        if (!iqRec.recording && iqRec.packing) {
+            char b[48];
+            snprintf(b, sizeof(b), ui_text::T("packing %.0f %%"), 100.0f * iqRec.packProgress);
+            return b;
+        }
         if (!iqRec.recording || iqRec.samplerate <= 0.0) { return ""; }
         int sec = (int)(iqRec.samples / iqRec.samplerate);
         char b[48];
@@ -5293,6 +5298,27 @@ private:
         fileNoticeLogging = logging;
         if (fileNoticeRec && !iqRec.recording && !iqRec.file.empty()) { setFileNotice("I/Q recording saved:", iqRec.file); }
         fileNoticeRec = iqRec.recording;
+        // lossless packing after the stop (recorder): progress while it runs, then the result
+        if (iqRec.packDone > fileNoticePackDone && !iqRec.packFile.empty()) {
+            std::string fn = std::filesystem::path(iqRec.packFile).filename().string();
+            if (iqRec.packError.empty()) {
+                setFileNotice("I/Q recording packed:", iqRec.packFile);
+                meas.addEvent("I/Q recording packed: " + fn);
+            }
+            else {
+                setFileNotice("Packing failed, WAV kept:", iqRec.packFile);
+                meas.addEvent("I/Q recording: packing failed (" + iqRec.packError + "), WAV kept: " + fn);
+            }
+        }
+        fileNoticePackDone = iqRec.packDone;
+        if (iqRec.packing && !iqRec.recording) {
+            char b[96];
+            snprintf(b, sizeof(b), ui_text::T("Packing I/Q recording: %.0f %%"), 100.0f * iqRec.packProgress);
+            fileNoticeText = b;
+            if (!iqRec.file.empty()) { fileNoticeFolder = std::filesystem::path(iqRec.file).parent_path().string(); }
+            fileNoticeT = std::chrono::steady_clock::now();
+            fileNoticeOn = true;
+        }
         if (fileNoticeOn && std::chrono::steady_clock::now() - fileNoticeT > std::chrono::seconds(30)) { fileNoticeOn = false; }
         fileNoticeShown = fileNoticeOn;
     }
@@ -7594,6 +7620,7 @@ private:
     std::string fileNoticeText, fileNoticeFolder, fileNoticeLog;
     std::chrono::steady_clock::time_point fileNoticeT;
     bool fileNoticeOn = false, fileNoticeLogging = false, fileNoticeRec = false;
+    uint64_t fileNoticePackDone = 0;   // packings of the recorder seen (RecorderStatus::packDone)
     std::atomic<bool> fileNoticeShown{false};   // for "inst state" (HTTP thread)
     bool instLeftReg = false;   // content column registered as left panel
     int instViewSeen = -1;      // mode*100+view last seen (an analysis starts with its view)

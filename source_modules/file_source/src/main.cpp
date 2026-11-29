@@ -37,7 +37,7 @@ ConfigManager config;
 
 class FileSourceModule : public ModuleManager::Instance, public FileSourceInterface {
 public:
-    FileSourceModule(std::string name) : fileSelect("", { "Wav IQ Files (*.wav)", "*.wav", "All Files", "*" }) {
+    FileSourceModule(std::string name) : fileSelect("", { "Wav IQ Files (*.wav, *.wav.zst)", "*.wav *.zst", "All Files", "*" }) {
         this->name = name;
         isServer = core::args["server"].b() ? 1 : 0;
 
@@ -97,8 +97,10 @@ public:
 
         // Iterate over the directory entries
         for (const auto& entry : std::filesystem::directory_iterator(wstr::str2wstr(directoryPath))) {
-            // Check if the entry is a file and has a .wav extension
-            if (entry.is_regular_file() && entry.path().extension() == ".wav") {
+            // Check if the entry is a file and has a .wav extension (or is a packed .wav.zst)
+            std::string fn = entry.path().filename().string();
+            bool packed = fn.size() > 8 && fn.compare(fn.size() - 8, 8, ".wav.zst") == 0;
+            if (entry.is_regular_file() && (entry.path().extension() == ".wav" || packed)) {
                 wavFiles.push_back(entry.path().string());
             }
         }
@@ -479,6 +481,7 @@ private:
         // like baseband_14235774Hz_12-19-14_10-07-2022.wav
 
         if (filename.substr(0, 8) != "baseband") return 0;
+        if (filename.size() > 8 && filename.compare(filename.size() - 8, 8, ".wav.zst") == 0) { filename.resize(filename.size() - 4); }
         if (".wav" != filename.substr(filename.size() - 4, 4)) return 0;
         auto pos = filename.find("Hz");
         if (pos == std::string::npos) return 0;

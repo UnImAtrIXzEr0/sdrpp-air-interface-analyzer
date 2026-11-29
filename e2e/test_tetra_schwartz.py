@@ -1093,7 +1093,53 @@ def test_iq_recording():
         if size < 1000000:
             stats.test_fail("test_iq_recording", "no WAV file written (%d bytes)" % size)
             return False
-    stats.test_pass("test_iq_recording", "recorder created on demand, %.1f MB baseband WAV written, start/stop in the state, notice with Open folder" % (size / 1e6))
+
+        # lossless packing after the stop: .wav.zst, checked, the .wav deleted; it plays again
+        ctx.module_cmd("Recorder", "pack", "1")
+        ctx.sleep(1.1)   # another file name (seconds in the name)
+        ctx.module_cmd("TETRA Analyzer", "inst", "iqrec 1")
+        ctx.sleep(3.0)
+        ctx.module_cmd("TETRA Analyzer", "inst", "iqrec 0")
+        rs = {}
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            rs = ctx.module_cmd("Recorder", "status") or {}
+            if rs.get("packDone", 0) >= 1 and not rs.get("packing"):
+                break
+            ctx.sleep(0.5)
+        zst, wav2 = rs.get("packFile", ""), rs.get("file", "")
+        if rs.get("packDone", 0) < 1 or rs.get("packError") or not zst.endswith(".wav.zst"):
+            stats.test_fail("test_iq_recording", "packing did not finish: %s" % rs)
+            return False
+        if not os.path.exists(zst) or os.path.exists(wav2) or os.path.exists(zst + ".part"):
+            stats.test_fail("test_iq_recording", "after packing: .zst %s, .wav still there %s" % (os.path.exists(zst), os.path.exists(wav2)))
+            return False
+        zsize = os.path.getsize(zst)
+        # the packed recording plays: the decoder locks on it again
+        http_get(ctx.base_url, "/sdr/stop")
+        ctx.sleep(1.0)
+        ctx.module_cmd("File Source", "set_filename", zst)
+        ctx.sleep(1.5)
+        http_get(ctx.base_url, "/sdr/start")
+        # locked and the TDMA frame number running on (a stale state would stand still)
+        def tdma():
+            g = ctx.module_cmd("TETRA Analyzer", "get_status") or {}
+            if g.get("decoder_state") != "locked":
+                return None
+            return (g.get("hyperframe"), g.get("multiframe"), g.get("frame"))
+        locked = False
+        t0 = time.time()
+        while time.time() - t0 < 30 and not locked:
+            ctx.sleep(1.0)
+            a1 = tdma()
+            ctx.sleep(1.0)
+            a2 = tdma()
+            locked = a1 is not None and a2 is not None and a1 != a2
+        if not locked:
+            stats.test_fail("test_iq_recording", "packed recording %s does not play (decoder not locked)" % os.path.basename(zst))
+            return False
+    stats.test_pass("test_iq_recording", "recorder created on demand, %.1f MB baseband WAV written, start/stop in the state, notice with Open folder; "
+                    "packed to %.1f MB .wav.zst, WAV deleted after the check, plays again (decoder locked)" % (size / 1e6, zsize / 1e6))
     return True
 
 
