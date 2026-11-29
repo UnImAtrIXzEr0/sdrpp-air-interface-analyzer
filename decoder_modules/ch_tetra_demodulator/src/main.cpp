@@ -246,6 +246,11 @@ public:
         if (config.conf[name].contains("pingInterval")) { pingCfg.intervalS = std::clamp((int)config.conf[name]["pingInterval"], 5, 3600); }
         if (config.conf[name].contains("pingValue")) { pingCfg.value = std::clamp((int)config.conf[name]["pingValue"], 32768, 65535); }
         pingCfg.on = false;
+        if (config.conf[name].contains("msgHmdPid")) { msgCfg.hmdPid = std::clamp((int)config.conf[name]["msgHmdPid"], 128, 254); }
+        if (config.conf[name].contains("msgPid")) { msgPid = config.conf[name]["msgPid"]; }
+        if (config.conf[name].contains("msgConcat")) { msgConcat = config.conf[name]["msgConcat"] == 140 ? 140 : 138; }
+        if (config.conf[name].contains("msgReport")) { msgReport = config.conf[name]["msgReport"]; }
+        msgCfg.on = false;
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
         {
             time_t now = time(nullptr);
@@ -304,6 +309,8 @@ public:
         if (gpsStartNow && !gpsPort.empty()) { gps.start(gpsPort, gpsBaud); }
         pei.setGpsPoll(posSource == 1);
         pei.setPing(pingCfg);
+        pei.setMessenger(msgCfg);
+        loadMsgCache();
         if (peiStartNow && !peiPort.empty()) { pei.start(peiPort, peiBaud); }
         if (rstreamStartNow && !rstreamPort.empty() && rstreamPort != peiPort) { rstream.start(rstreamPort); }
 
@@ -589,7 +596,18 @@ public:
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
-            else if (k == "ping") { pingCfg.on = (v == "1"); pei.setPing(pingCfg); }   // SDS ping on/off (tests with a fake radio)
+            else if (k == "ping") { pingCfg.on = (v == "1"); pei.setPing(pingCfg); }
+            else if (k == "msg") { msgCfg.on = (v == "1"); pei.setMessenger(msgCfg); }   // messenger on/off (tests with a fake radio)
+            else if (k == "msgwin") { msgOpen = (v == "1"); }
+            else if (k == "msgpeer") { msgPeerGroup = !v.empty() && v[0] == 'G'; msgPeer = msgPeerGroup ? v.substr(1) : v; }
+            else if (k == "msglog") { msgLog = (v == "1"); }   // messages into the drive file on/off (tests)
+            else if (k == "msgsend") {
+                // send <text> to the current conversation with the current settings (tests with a fake radio)
+                PeiRadio::OutRequest q;
+                q.dest = msgPeer; q.group = msgPeerGroup; q.pid = msgPid; q.concat = msgConcat; q.report = msgReport; q.text = v;
+                std::string err;
+                if (!pei.sendMessage(q, err)) { msgSendErr = err; }
+            }
             else if (k == "metric") { mapMetric = std::clamp(atoi(v.c_str()), 0, 5); }   // map value of the drive map
             else if (k == "replay") {
                 // replay of the loaded drive: "off", or the time in seconds since its start (paused)
@@ -2413,6 +2431,8 @@ private:
         ImGui::Separator();
         drawPingSettings(w);
         ImGui::Separator();
+        drawMsgSettings(w);
+        ImGui::Separator();
         tw::TextDisabled("%s", ui_text::T("Radio setup (codeplug, test page): see the manual, chapter 16."));
     }
 
@@ -2468,6 +2488,334 @@ private:
         if (p.pingLast >= 0) {
             if (std::isfinite(p.pingLastMs)) { tw::SameTextDisabled("  | %s %.0f ms", ui_text::T("last"), p.pingLastMs); }
             else { tw::SameTextDisabled("  | %s %s", ui_text::T("last"), ui_text::T(pei::pingText(p.pingLast))); }
+        }
+    }
+
+    // ---- messenger (text SDS over the radio, sds_msg.h / pei.h) ----
+    // settings on the radio page
+    void drawMsgSettings(float w) {
+        tw::TextDisabled("%s", ui_text::T("Messenger (text SDS; the radio transmits only when you send)"));
+        bool changed = false;
+        if (ImGui::Checkbox(ui_text::L("Messenger on", "_tetra_msg_on_" + name).c_str(), &msgCfg.on)) { changed = true; }
+        ImGui::SameLine();
+        tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
+        tw::TextDisabled("%s", ui_text::T("While on, the radio passes received SDS to the program as well (+CTSP); the old setting is restored when it is switched off."));
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+        if (ImGui::InputInt(ui_text::L("Home mode display PID", "_tetra_msg_hmd_" + name).c_str(), &msgCfg.hmdPid, 1, 10)) {
+            msgCfg.hmdPid = std::clamp(msgCfg.hmdPid, 128, 254);
+            changed = true;
+            config.acquire();
+            config.conf[name]["msgHmdPid"] = msgCfg.hmdPid;
+            config.release(true);
+        }
+        ImGui::SameLine();
+        tw::TextDisabled("%s", ui_text::T("Motorola 220, BDBOS 204"));
+        if (ImGui::Checkbox(ui_text::L("Save messages in the drive file", "_tetra_msg_log_" + name).c_str(), &msgLog)) {}
+        ImGui::SameLine();
+        tw::TextDisabled("%s", ui_text::T("off after every start; otherwise messages are never written to logs or exports"));
+        if (ImGui::Button(ui_text::L("Open messages", "_tetra_msg_open_" + name).c_str())) { msgOpen = true; }
+        ImGui::SameLine();
+        if (ImGui::Button(ui_text::L("Clear history", "_tetra_msg_clear_" + name).c_str())) { pei.clearMessages(); }
+        if (changed) { pei.setMessenger(msgCfg); }
+        if (msgCfg.on) {
+            PeiState p = pei.get();
+            if (!p.connected) { tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the radio (PEI)")); }
+            else if (!p.msgReady) { tw::TextColored(tc::warn(), "%s", ui_text::T("Setting up the radio (+CTSP)")); }
+            else { tw::TextColored(tc::good(), "%s", ui_text::T("Messages are received")); }
+        }
+    }
+
+    // PIDs offered for sending: number and name
+    std::vector<int> msgSendPids() { return { 130, 137, 2, 9, msgCfg.hmdPid }; }
+    std::string pidLabel(int pid) {
+        return "PID " + std::to_string(pid) + " - " + ui_text::T(sds::pidName(pid).c_str());
+    }
+    const char* msgStateText(const pei::ChatMsg& m) {
+        switch (m.state) {
+        case pei::M_QUEUED: return ui_text::T("waiting");
+        case pei::M_SENDING: return ui_text::T("sending");
+        case pei::M_SENT: return m.group || m.pid < 128 ? ui_text::T("sent") : ui_text::T("sent, no report yet");
+        case pei::M_DELIVERED: return ui_text::T("received by the addressee");
+        case pei::M_CONSUMED: return ui_text::T("read by the addressee");
+        case pei::M_FAILED: return ui_text::T("failed");
+        default: return "";
+        }
+    }
+    // the text of a message for the chat, the drive file and the cache
+    std::string msgBody(const pei::ChatMsg& m) {
+        char b[96];
+        if (m.ai == 13) { snprintf(b, sizeof(b), "%s %d", ui_text::T("Status"), m.value); return b; }
+        if (m.ai >= 9 && m.ai <= 11) { snprintf(b, sizeof(b), ui_text::T("SDS type %d (%zu bytes)"), m.ai - 8, m.bytes); return b; }
+        if (m.hasText) { return m.text; }
+        snprintf(b, sizeof(b), ui_text::T("%zu bytes of data"), m.bytes);
+        return b;
+    }
+
+    void drawMsgWindow() {
+        if (!msgOpen) { return; }
+        ImVec2 vs = ImGui::GetMainViewport()->Size;
+        ImGui::SetNextWindowSize(ImVec2(std::min(vs.x * 0.9f, 860.0f * style::uiScale), std::min(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+        std::string title = std::string(ui_text::T("Messages")) + "###_tetra_msgwin_" + name;
+        if (!ImGui::Begin(title.c_str(), &msgOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+        uint64_t ver = pei.msgVersion();
+        if (ver != msgSeenVer) { msgList = pei.messages(); msgSeenVer = ver; }
+        PeiState p = pei.get();
+        // state line
+        if (!msgCfg.on) {
+            tw::TextColored(tc::warn(), "%s", ui_text::T("Messenger off (settings, page TETRA radio)"));
+            ImGui::SameLine();
+            if (ImGui::SmallButton(ui_text::L("Switch on", "_tetra_msg_on2_" + name).c_str())) { msgCfg.on = true; pei.setMessenger(msgCfg); }
+        }
+        else if (!pei.isRunning() || !p.connected) { tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the radio (PEI)")); }
+        else if (!p.registered()) { tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the registration of the radio")); }
+        else if (!p.msgReady) { tw::TextColored(tc::warn(), "%s", ui_text::T("Setting up the radio (+CTSP)")); }
+        else {
+            tw::TextColored(tc::good(), "%s", ui_text::T("Messages are received"));
+            if (p.msgQueued > 0) { tw::SameTextDisabled(ui_text::T("  | %d to send"), p.msgQueued); }
+        }
+        if (!msgLog) { tw::SameTextDisabled("  | %s", ui_text::T("not in the drive file")); }
+        else { ImGui::SameLine(); tw::TextColored(tc::warn(), "  | %s", ui_text::T("saved in the drive file")); }
+        ImGui::Separator();
+        // conversations: newest first
+        std::vector<std::pair<std::string, bool>> convs;
+        std::map<std::string, int> unread;
+        for (auto it = msgList.rbegin(); it != msgList.rend(); ++it) {
+            std::pair<std::string, bool> k { it->peer, it->group };
+            if (std::find(convs.begin(), convs.end(), k) == convs.end()) { convs.push_back(k); }
+            std::string key = (it->group ? "G" : "I") + it->peer;
+            if (!it->out && it->id > msgRead[key]) { unread[key]++; }
+        }
+        float listW = std::min(ImGui::GetContentRegionAvail().x * 0.32f, ImGui::GetFontSize() * 15.0f);
+        ImGui::BeginChild(CONCAT("##_tetra_msgconv_", name), ImVec2(listW, 0), true);
+        tw::TextDisabled("%s", ui_text::T("New conversation"));
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint(CONCAT("##_tetra_msgnew_", name), ui_text::T("ISSI or GSSI"), msgNewBuf, sizeof(msgNewBuf), ImGuiInputTextFlags_CharsDecimal);
+        ImGui::Checkbox(ui_text::L("Group (GSSI)", "_tetra_msgnewg_" + name).c_str(), &msgNewGroup);
+        ImGui::SameLine();
+        bool canOpen = strlen(msgNewBuf) > 0;
+        if (!canOpen) { style::beginDisabled(); }
+        if (ImGui::Button(ui_text::L("Open", "_tetra_msgnewo_" + name).c_str())) {
+            msgPeer = pei::ssiOf(msgNewBuf);
+            msgPeerGroup = msgNewGroup;
+            msgNewBuf[0] = 0;
+        }
+        if (!canOpen) { style::endDisabled(); }
+        ImGui::Separator();
+        if (!msgPeer.empty() && std::find(convs.begin(), convs.end(), std::make_pair(msgPeer, msgPeerGroup)) == convs.end()) {
+            convs.insert(convs.begin(), { msgPeer, msgPeerGroup });
+        }
+        for (auto& c : convs) {
+            std::string key = (c.second ? "G" : "I") + c.first;
+            std::string lbl = std::string(c.second ? ui_text::T("Group") : "ISSI") + " " + c.first;
+            if (unread[key] > 0) { lbl += "  (" + std::to_string(unread[key]) + ")"; }
+            if (ImGui::Selectable((lbl + "##_tetra_msgc_" + key + name).c_str(), c.first == msgPeer && c.second == msgPeerGroup)) {
+                msgPeer = c.first;
+                msgPeerGroup = c.second;
+            }
+        }
+        if (convs.empty()) { tw::TextDisabled("%s", ui_text::T("no messages yet")); }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        if (msgPeer.empty()) {
+            tw::TextDisabled("%s", ui_text::T("Choose a conversation or enter an ISSI / GSSI."));
+            ImGui::EndGroup();
+            ImGui::End();
+            return;
+        }
+        std::string key = (msgPeerGroup ? "G" : "I") + msgPeer;
+        float inputH = ImGui::GetFrameHeightWithSpacing() * 4.2f;
+        ImGui::BeginChild(CONCAT("##_tetra_msgchat_", name), ImVec2(0, -inputH), true);
+        float cw = ImGui::GetContentRegionAvail().x;
+        uint32_t lastId = 0;
+        for (auto& m : msgList) {
+            if (m.peer != msgPeer || m.group != msgPeerGroup) { continue; }
+            lastId = std::max(lastId, m.id);
+            // header: time, direction, sender (groups), type when not a plain text
+            char tb[32];
+            time_t tt = (time_t)m.t;
+            struct tm lt;
+            isoLocalTm(tt, lt);
+            strftime(tb, sizeof(tb), "%d.%m. %H:%M:%S", &lt);
+            std::string head = tb;
+            if (!m.out && m.group) { head += "  " + std::string(ui_text::T("from")) + " " + m.from; }
+            if (m.ai == 12 && m.pid >= 0 && m.pid != 130) { head += "  " + pidLabel(m.pid); }
+            if (m.parts > 1) { head += "  (" + std::to_string(m.parts) + " " + ui_text::T("parts") + ")"; }
+            if (!m.stamp.empty()) { head += "  " + std::string(ui_text::T("time stamp")) + " " + m.stamp; }   // Tab. 29.40
+            float bw = cw * 0.72f;
+            float x0 = m.out ? cw - bw : 0.0f;
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + x0);
+            ImGui::BeginGroup();
+            tw::TextDisabled("%s", head.c_str());
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + bw);
+            ImVec4 col = m.out ? tc::val() : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+            if (!m.hasText && m.ai == 12) { col = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled); }
+            ImGui::PushStyleColor(ImGuiCol_Text, col);
+            ImGui::TextUnformatted(msgBody(m).c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+            if (m.out) {
+                ImVec4 sc = m.state == pei::M_FAILED ? tc::bad() : (m.state == pei::M_DELIVERED || m.state == pei::M_CONSUMED) ? tc::good() : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+                std::string stt = msgStateText(m);
+                if (m.parts > 1 && m.state == pei::M_SENDING) { stt += " " + std::to_string(m.partsAir) + "/" + std::to_string(m.parts); }
+                if (m.state == pei::M_FAILED && !m.note.empty()) { stt += " (" + std::string(ui_text::T(m.note.c_str())) + ")"; }
+                tw::TextColored(sc, "%s", stt.c_str());
+            }
+            ImGui::EndGroup();
+            ImGui::Spacing();
+        }
+        if (lastId > msgRead[key]) {
+            msgRead[key] = lastId;
+            ImGui::SetScrollHereY(1.0f);
+        }
+        ImGui::EndChild();
+        // compose
+        std::vector<int> pids = msgSendPids();
+        if (msgPid != 130 && std::find(pids.begin(), pids.end(), msgPid) == pids.end()) { msgPid = 130; }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16);
+        if (ImGui::BeginCombo(CONCAT("##_tetra_msgpid_", name), pidLabel(msgPid).c_str())) {
+            for (int pd : pids) { if (ImGui::Selectable(pidLabel(pd).c_str(), pd == msgPid)) { msgPid = pd; saveMsgConfig(); } }
+            ImGui::EndCombo();
+        }
+        bool hmd = msgPid == msgCfg.hmdPid;
+        bool tl = sds::usesTl(msgPid);
+        ImGui::SameLine();
+        if (!tl || msgPeerGroup) { style::beginDisabled(); }
+        bool rep = msgReport && tl && !msgPeerGroup;
+        if (ImGui::Checkbox(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; saveMsgConfig(); }
+        if (!tl || msgPeerGroup) { style::endDisabled(); }
+        // long-text combo next to it when it fits, otherwise in its own row (small windows)
+        float catW = ImGui::GetFontSize() * 12;
+        float catNeed = catW + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(ui_text::T("Long texts")).x + ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x < catNeed) { ImGui::NewLine(); }
+        ImGui::SetNextItemWidth(catW);
+        const char* cn[] = { "PID 138 - user data header", "PID 140 - concatenated SDS" };
+        int ci = msgConcat == 140 ? 1 : 0;
+        if (!tl || hmd || msgPeerGroup) { style::beginDisabled(); }
+        if (ImGui::Combo(ui_text::L("Long texts", "_tetra_msgcat_" + name).c_str(), &ci, cn, 2)) { msgConcat = ci ? 140 : 138; saveMsgConfig(); }
+        if (!tl || hmd || msgPeerGroup) { style::endDisabled(); }
+        // the text, length and coding
+        std::u32string u = sds::fromUtf8(msgBuf);
+        int coding = sds::chooseCoding(u, true);
+        size_t maxC = hmd ? 24 : (!tl || msgPeerGroup) ? (coding == 0 ? 160 : coding == 1 ? 140 : 70) : (size_t)sds::MAX_TEXT;
+        float sendW = ImGui::CalcTextSize(ui_text::T("Send")).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetFontSize();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - sendW - ImGui::GetStyle().ItemSpacing.x);
+        bool enter = ImGui::InputText(CONCAT("##_tetra_msgtxt_", name), msgBuf, sizeof(msgBuf), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        bool can = msgCfg.on && p.connected && p.msgReady && !u.empty() && u.size() <= maxC;
+        if (!can) { style::beginDisabled(); }
+        bool send = ImGui::Button(ui_text::L("Send", "_tetra_msgsend_" + name).c_str()) || (enter && can);
+        if (!can) { style::endDisabled(); }
+        tw::TextDisabled(ui_text::T("%zu / %zu characters, %s - the radio transmits"), u.size(), maxC, sds::codingName(coding).c_str());
+        if (!msgSendErr.empty()) { ImGui::SameLine(); tw::TextColored(tc::bad(), "  %s", msgSendErr.c_str()); }
+        if (send && can) {
+            PeiRadio::OutRequest q;
+            q.dest = msgPeer;
+            q.group = msgPeerGroup;
+            q.pid = msgPid;
+            q.concat = msgConcat;
+            q.report = msgReport;
+            q.text = msgBuf;
+            std::string err;
+            if (pei.sendMessage(q, err)) { msgBuf[0] = 0; msgSendErr.clear(); }
+            else { msgSendErr = ui_text::T(err.c_str()); }
+        }
+        ImGui::EndGroup();
+        ImGui::End();
+    }
+
+    void saveMsgConfig() {
+        config.acquire();
+        config.conf[name]["msgPid"] = msgPid;
+        config.conf[name]["msgConcat"] = msgConcat;
+        config.conf[name]["msgReport"] = msgReport;
+        config.release(true);
+    }
+
+    // history cache (own file next to the settings, never part of logs or exports)
+    std::string msgCachePath() { return rootDir() + "/tetra_messages_cache.json"; }
+    void loadMsgCache() {
+        std::ifstream f(msgCachePath());
+        if (!f) { return; }
+        json j;
+        try { f >> j; } catch (...) { return; }
+        if (!j.is_array()) { return; }
+        std::vector<pei::ChatMsg> v;
+        for (auto& e : j) {
+            pei::ChatMsg m;
+            try {
+                m.id = e.value("id", 0u);
+                m.out = e.value("out", false);
+                m.peer = e.value("peer", std::string());
+                m.group = e.value("group", false);
+                m.from = e.value("from", std::string());
+                m.ai = e.value("ai", 12);
+                m.pid = e.value("pid", -1);
+                m.immediate = e.value("immediate", false);
+                m.text = e.value("text", std::string());
+                m.hasText = e.value("hasText", false);
+                m.coding = e.value("coding", -1);
+                m.value = e.value("value", -1);
+                m.bytes = e.value("bytes", (size_t)0);
+                m.state = pei::msgStateFromKey(e.value("state", std::string("received")));
+                m.parts = e.value("parts", 1);
+                m.t = e.value("t", (int64_t)0);
+                m.stamp = e.value("stamp", std::string());
+                m.note = e.value("note", std::string());
+            }
+            catch (...) { continue; }
+            if (!m.peer.empty()) { v.push_back(m); }
+        }
+        pei.loadMessages(v);
+        msgCacheVer = pei.msgVersion();
+        for (auto& m : v) {   // loaded messages count as read
+            std::string key = (m.group ? "G" : "I") + m.peer;
+            msgRead[key] = std::max(msgRead[key], m.id);
+        }
+    }
+    void saveMsgCache() {
+        std::vector<pei::ChatMsg> v = pei.messages();
+        json j = json::array();
+        for (auto& m : v) {
+            j.push_back({ { "id", m.id }, { "out", m.out }, { "peer", m.peer }, { "group", m.group }, { "from", m.from }, { "ai", m.ai },
+                          { "pid", m.pid }, { "immediate", m.immediate }, { "text", m.text }, { "hasText", m.hasText }, { "coding", m.coding },
+                          { "value", m.value }, { "bytes", m.bytes }, { "state", pei::msgStateKey(m.state) }, { "parts", m.parts },
+                          { "t", m.t }, { "stamp", m.stamp }, { "note", m.note } });
+        }
+        std::string tmp = msgCachePath() + ".tmp";
+        {
+            std::ofstream f(tmp);
+            if (!f) { return; }
+            f << j.dump();
+        }
+        std::remove(msgCachePath().c_str());
+        std::rename(tmp.c_str(), msgCachePath().c_str());
+    }
+    // once per frame: cache, and the drive file entries when the user chose that
+    void msgTick() {
+        uint64_t ver = pei.msgVersion();
+        if (ver == msgCacheVer) { return; }
+        auto now = std::chrono::steady_clock::now();
+        if (now - msgCacheAt < std::chrono::seconds(2)) { return; }
+        msgCacheAt = now;
+        msgCacheVer = ver;
+        saveMsgCache();
+        std::vector<pei::ChatMsg> v = pei.messages();
+        for (auto& m : v) {
+            int prev = msgLogged.count(m.id) ? msgLogged[m.id] : -1;
+            if (prev == m.state) { continue; }
+            msgLogged[m.id] = m.state;
+            if (!msgLog) { continue; }   // only with the explicit choice of the user
+            if (m.out && m.state != pei::M_SENT && m.state != pei::M_DELIVERED && m.state != pei::M_CONSUMED && m.state != pei::M_FAILED) { continue; }
+            std::string e = std::string(m.out ? "Message to " : "Message from ") + (m.group ? "group " : "") + m.peer;
+            if (!m.out && m.group) { e += " (from " + m.from + ")"; }
+            if (m.ai == 12 && m.pid >= 0) { e += " [PID " + std::to_string(m.pid) + "]"; }
+            if (m.out) { e += std::string(" - ") + pei::msgStateKey(m.state); }
+            std::string body = msgBody(m);
+            for (char& c : body) { if (c == ';' || c == '\n' || c == '\r') { c = ' '; } }
+            meas.addEvent(e + ": " + body);
         }
     }
 
@@ -4234,6 +4582,8 @@ private:
         drawSiteDialog();
         drawMapsDialog();
         drawRfWindow();
+        drawMsgWindow();
+        msgTick();
     }
 
     // on: -1 plain key, 0/1 toggle (text ": ON/OFF" unless stateText is false; 1 = highlighted)
@@ -4411,6 +4761,9 @@ private:
             if (mapExport.busy()) { style::endDisabled(); }
             if (softkey("GPS...", "gpsdlg")) { gpsDlgOpen = true; }
             if (softkey("Cell site...", "sitedlg")) { siteDlgOpen = true; }
+            if (pei.isRunning() || msgOpen) {
+                if (softkey("Messages", "msgwin", msgOpen ? 1 : 0, nullptr, false)) { msgOpen = !msgOpen; }
+            }
             if (softkey("Create report", "report")) { instReport(); }
             break;
         }
@@ -8144,6 +8497,20 @@ private:
     std::string rstreamPort;
     int posSource = 0;   // 0 GPS mouse, 1 the radio's GPS over the PEI
     PeiRadio::PingConfig pingCfg;   // SDS ping (switched on only by the user)
+    PeiRadio::MsgConfig msgCfg;     // messenger (switched on only by the user)
+    bool msgLog = false;            // messages in the drive file: only by explicit choice, off at every start
+    bool msgOpen = false;
+    int msgPid = 130, msgConcat = 138;
+    bool msgReport = true;
+    std::string msgPeer, msgSendErr;
+    bool msgPeerGroup = false, msgNewGroup = false;
+    char msgNewBuf[24] = "";
+    char msgBuf[4096] = "";
+    std::vector<pei::ChatMsg> msgList;
+    uint64_t msgSeenVer = ~0ull, msgCacheVer = 0;
+    std::chrono::steady_clock::time_point msgCacheAt;
+    std::map<std::string, uint32_t> msgRead;   // last read message per conversation
+    std::map<uint32_t, int> msgLogged;         // state of each message when last looked at
 
     // position of the drive test from the chosen source
     bool posRunning() { return posSource == 1 ? pei.isRunning() : gps.isRunning(); }
