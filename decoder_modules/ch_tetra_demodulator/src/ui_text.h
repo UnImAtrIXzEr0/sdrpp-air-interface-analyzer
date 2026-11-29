@@ -90,6 +90,7 @@ namespace ui_text {
             { "to ref.", "zur Ref." },
             { "TX spectrum off", "TX-Spektrum aus" },
             { "from the spectrum (no normal downlink bursts found)", "aus dem Spektrum (keine normalen Downlink-Bursts gefunden)" },
+            { "Measurement floor too high: no check per the standard", "Messboden zu hoch: keine Prüfung nach Norm möglich" },
             { "Start TX spectrum analysis", "TX-Spektrumanalyse starten" },
             { "Frequency: without an external 10 MHz reference the\nSDR's own error is included (indicative).", "Frequenz: ohne externe 10-MHz-Referenz ist der Fehler\ndes eigenen SDR enthalten (Richtwert)." },
             { "Hold", "Halten" },

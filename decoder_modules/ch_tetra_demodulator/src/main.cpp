@@ -6083,6 +6083,22 @@ private:
             }
             ImGui::EndTable();
         }
+        {
+            // TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be 10 dB below the
+            // limit (-70 / -80 / -80 dBc for -60 / -70 / -70 dBc); otherwise no check per the standard
+            bool floorHigh = false;
+            for (int i = 0; i < 3; i++) {
+                if ((std::max)(r.acpFloorDbc[2 - i], r.acpFloorDbc[3 + i]) > txaEffLimit(i) - 10.0f) { floorHigh = true; }
+            }
+            if (floorHigh) {
+                tw::TextColored(warn, "%s", ui_text::T("Measurement floor too high: no check per the standard"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be at least\n"
+                                      "10 dB below the limit. Values marked * are the receiver, not the transmitter.\n"
+                                      "Stronger signal at the SDR (less attenuation, more gain) without overload.");
+                }
+            }
+        }
         if (ImGui::TreeNode(CONCAT("ACP limits##_tetra_acplim_", name))) {
             bool ch = false;
             ImGui::SetNextItemWidth(menuWidth * 0.3f); ch |= ImGui::InputFloat(CONCAT("25 kHz##_tetra_l25_", name), &txaLimit[0], 0, 0, "%.0f dBc");
