@@ -174,6 +174,7 @@ namespace wav {
                 size_t read = zr.read(_data, size);
                 if (read < size) {
                     rewind();
+                    wraps++;
                     zr.read(&_data[read], size - read);
                 }
                 bytesRead += size;
@@ -184,10 +185,14 @@ namespace wav {
             if (read < size) {
                 file.clear();
                 file.seekg(sizeof(WavHeader_t));
+                wraps++;
                 file.read(&_data[read], size - read);
             }
             bytesRead += size;
         }
+
+        // times readSamples() started again at the beginning of the file
+        uint64_t getWraps() const { return wraps; }
 
         size_t readSamples2(void* data, size_t size) {
             char* _data = (char*)data;
@@ -234,6 +239,7 @@ namespace wav {
         bool zst = false;
         zstfile::Reader zr;
         size_t bytesRead = 0;
+        uint64_t wraps = 0;
         WavHeader_t hdr;
     };
 }

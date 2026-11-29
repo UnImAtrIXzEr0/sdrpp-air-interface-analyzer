@@ -101,8 +101,16 @@ public:
         if (!r.gridValid) { tw::TextDisabled("looking for the slot grid..."); return changed; }
         if (!r.cellKnown) { tw::TextDisabled("waiting for a synchronisation burst (cell identity)..."); }
         tw::Text("Bursts:"); tw::SameTextColored(r.n >= etsi_vem::Stats::TARGET ? good : val, "%d/%d", r.n, etsi_vem::Stats::TARGET);
-        tw::SameTextDisabled("(left out: %llu speech/CRC, %llu other, %llu not NDB TS1)", (unsigned long long)(r.rejTraffic + r.rejCrc), (unsigned long long)r.rejOther,
-                             (unsigned long long)r.otherType);
+        tw::SameTextDisabled("(left out: %llu speech/CRC, %llu other, %llu not NDB TS1, %llu at stream breaks)", (unsigned long long)(r.rejTraffic + r.rejCrc),
+                             (unsigned long long)r.rejOther, (unsigned long long)r.otherType, (unsigned long long)r.rejBreak);
+        if (r.gridJumps > 0) {
+            tw::TextColored(warn, "I/Q stream gaps: %llu (slot grid jumped, last %.2f ms)", (unsigned long long)r.gridJumps, r.lastJumpMs);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The slot grid of the cell jumped between two bursts: samples were lost before\n"
+                                  "the analysis (SDR overflow, USB, or already in the recording). A transmitter\n"
+                                  "cannot do this, so the burst before the jump is left out of the statistics.");
+            }
+        }
         if (r.n == 0) { return changed; }
         auto lim = [&](double v, double l) { return v < l ? good : bad; };
         tw::Text("RMS vector error:"); tw::SameTextColored(val, "%.2f %%", r.rmsMean * 100.0);
@@ -169,6 +177,8 @@ private:
             std::lock_guard<std::mutex> lck(ringMtx);
             ring.assign(RING, std::complex<float>(0.0f, 0.0f));
             wIdx = 0;
+            breaks.clear();
+            breaksSeen = sigpath::iqStreamBreaks.load();
         }
         if (!tap->subscribe(this, true, handler, off)) { return; }
         {
@@ -183,6 +193,13 @@ private:
     static void handler(const std::complex<float>* data, int count, void* ctx) {
         TetraVemAnalyzer* _this = (TetraVemAnalyzer*)ctx;
         std::lock_guard<std::mutex> lck(_this->ringMtx);
+        // a break reported by the source: the samples from here on may follow it
+        uint64_t b = sigpath::iqStreamBreaks.load();
+        if (b != _this->breaksSeen) {
+            _this->breaksSeen = b;
+            _this->breaks.push_back(_this->wIdx);
+            if (_this->breaks.size() > 64) { _this->breaks.pop_front(); }
+        }
         for (int i = 0; i < count; i++) {
             _this->ring[(size_t)(_this->wIdx & (RING - 1))] = data[i];
             _this->wIdx++;
@@ -198,6 +215,7 @@ private:
                 if (cv.wait_for(lck, std::chrono::milliseconds(300), [this] { return stopFlag; })) { return; }
             }
             std::vector<std::complex<float>> x;
+            std::vector<uint64_t> br;
             uint64_t end;
             {
                 std::lock_guard<std::mutex> lck(ringMtx);
@@ -205,11 +223,12 @@ private:
                 if (end < WIN) { continue; }
                 x.resize(WIN);
                 for (size_t i = 0; i < WIN; i++) { x[i] = ring[(size_t)((end - WIN + i) & (RING - 1))]; }
+                for (uint64_t b : breaks) { if (b + etsi_vem::Engine::BREAK_GUARD + WIN >= end) { br.push_back(b); } }
             }
             if (resetReq.exchange(false)) { eng.reset(); }
             eng.setCellScrambling(scrReq.load());
             eng.setFrequencies(tunedReq.load(), nominalReq.load());
-            eng.process(x, end - WIN);
+            eng.process(x, end - WIN, br);
             std::lock_guard<std::mutex> lck(resMtx);
             res = eng.stats();
         }
@@ -222,6 +241,8 @@ private:
     std::mutex ringMtx;
     std::vector<std::complex<float>> ring;
     uint64_t wIdx = 0;
+    std::deque<uint64_t> breaks;   // tap index of each break of the I/Q stream (ringMtx)
+    uint64_t breaksSeen = 0;
     std::thread worker;
     std::mutex cvMtx;
     std::condition_variable cv;

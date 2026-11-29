@@ -419,6 +419,7 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         int16_t* inBuf = new int16_t[blockSize * 2];
+        uint64_t wraps = _this->reader->getWraps();
 
         long long samplesRead = 0;
         sigpath::iqFrontEnd.setCurrentStreamTime(_this->streamStartTime);
@@ -428,6 +429,8 @@ private:
         while (true) {
             _this->reader->readSamples(inBuf, blockSize * 2 * sizeof(int16_t));
             volk_16i_s32f_convert_32f((float*)_this->stream.writeBuf, inBuf, 32768.0f, blockSize * 2);
+            // the file starts again: a break in the stream
+            if (_this->reader->getWraps() != wraps) { wraps = _this->reader->getWraps(); sigpath::iqStreamBreaks.fetch_add(1); }
             if (!_this->stream.swap(blockSize)) { break; };
 
             samplesRead += blockSize;
@@ -454,10 +457,12 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         long long samplesRead = 0;
+        uint64_t wraps = _this->reader->getWraps();
         sigpath::iqFrontEnd.setCurrentStreamTime(_this->streamStartTime);
 
         while (true) {
             _this->reader->readSamples(_this->stream.writeBuf, blockSize * sizeof(dsp::complex_t));
+            if (_this->reader->getWraps() != wraps) { wraps = _this->reader->getWraps(); sigpath::iqStreamBreaks.fetch_add(1); }
             if (!_this->stream.swap(blockSize)) { break; };
 
             samplesRead += blockSize;

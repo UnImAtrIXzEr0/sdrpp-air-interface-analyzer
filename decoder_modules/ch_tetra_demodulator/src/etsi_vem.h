@@ -29,6 +29,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -602,6 +603,65 @@ namespace etsi_vem {
         return m;
     }
 
+    // ---------------- continuity of the slot grid ----------------
+    // A transmitter keeps its slot grid. If samples were lost (or repeated) on the receiving
+    // side, e.g. a USB overflow of the SDR or a recording with such a gap, the grid jumps; a
+    // burst over the gap does not fit the model and would count as a vector error of the
+    // transmitter. Check: the training sequence of the next slot (normal training sequence
+    // 1 or 2 at bit 245, synchronisation training sequence at bit 215, TS 100 392-2 9.4.4.3)
+    // must lie where the grid of this burst puts it. 1: on the grid; -1: found only elsewhere
+    // (shift in symbols, modulo one slot); 0: not found (no information, e.g. no signal).
+    static constexpr int NEXT_EXTRA = 24;   // symbols after the next slot needed for the check
+    inline int nextSlotOnGrid(const std::vector<std::complex<float>>& y, double t0, double sps, bool mirror, double* shiftSym) {
+        const int ND = NSYM + NEXT_EXTRA - 4;
+        const double t1 = t0 + NSYM * sps;   // symbol 0 of the next slot
+        if (t1 - sps - SPS < 0.0 || t1 + (ND + 1) * sps + SPS >= (double)y.size()) { return 0; }
+        std::vector<double> d(ND);
+        std::vector<uint8_t> bits(2 * (size_t)ND);
+        bool onGrid = false;
+        std::map<int, int> other;   // position found off the grid -> number of sample phases
+        for (int ph = -SPS / 2; ph < SPS / 2; ph++) {
+            const double b0 = t1 + ph;
+            std::complex<double> prev = interp(y, b0 - sps);
+            double mean = 0.0;
+            for (int k = 0; k < ND; k++) {
+                std::complex<double> z = interp(y, b0 + k * sps);
+                d[k] = std::arg(z * std::conj(prev));
+                prev = z;
+                double q = std::round((d[k] / (PI_D / 4.0) - 1.0) / 2.0) * 2.0 + 1.0;
+                mean += d[k] - q * PI_D / 4.0;
+            }
+            mean /= ND;
+            for (int k = 0; k < ND; k++) {
+                double v = d[k] - mean;
+                while (v > PI_D) { v -= 2 * PI_D; }
+                while (v < -PI_D) { v += 2 * PI_D; }
+                int q = (int)(std::round((v / (PI_D / 4.0) - 1.0) / 2.0) * 2.0 + 1.0);
+                if (q > 3) { q = -3; }
+                if (q < -3) { q = 3; }
+                phaseDibit(mirror ? -q : q, &bits[2 * (size_t)k]);
+            }
+            for (int k = 0; k + 19 <= ND; k++) {
+                const uint8_t* bp = &bits[2 * (size_t)k];
+                int e = -1;   // expected dibit of the sequence found at k
+                if (hamming(bp, N_BITS, 22) <= 1 || hamming(bp, P_BITS, 22) <= 1) { e = 122; }
+                else if (hamming(bp, Y_BITS, 38) <= 2) { e = 107; }
+                if (e < 0) { continue; }
+                if (k == e && std::abs(ph) <= 1) { onGrid = true; }
+                else if (k != e) { other[((k - e) % NSYM + NSYM) % NSYM]++; }
+            }
+        }
+        if (onGrid) { return 1; }
+        // a real shifted signal decodes at several sample phases; a chance match in noise at one
+        for (auto& o : other) {
+            if (o.second >= 2) {
+                *shiftSym = o.first > NSYM / 2 ? o.first - NSYM : o.first;
+                return -1;
+            }
+        }
+        return 0;
+    }
+
     // ---------------- statistics over the last 200 bursts ----------------
     struct Stats {
         bool gridValid = false;
@@ -610,6 +670,9 @@ namespace etsi_vem {
         uint64_t measured = 0, rejected = 0;
         uint64_t otherType = 0;   // measured, but not NDB with training sequence 1 (10.1.2): frequency only
         uint64_t rejTraffic = 0, rejCrc = 0, rejOther = 0;
+        uint64_t rejBreak = 0;    // at a break of the I/Q stream (samples lost, file played again)
+        uint64_t gridJumps = 0;   // next slot off the grid of the burst (breaks found in the signal)
+        double lastJumpMs = NAN;  // size of the last jump (modulo one slot)
         double rmsMean = NAN, rmsMax = NAN, peakMax = NAN;
         double c0Mean = NAN, c0Max = NAN;
         double freqMean = NAN, freqStd = NAN;   // every measured burst (last 200)
@@ -632,7 +695,7 @@ namespace etsi_vem {
     public:
         Engine() : h(tetraFilter()) {}
         size_t margin() const { return h.size() + 64; }
-        size_t window(double seconds) const { return (size_t)(FS * seconds) + 2 * SLOT + 2 * margin(); }
+        size_t window(double seconds) const { return (size_t)(FS * seconds) + 3 * SLOT + NEXT_EXTRA * SPS + 2 * margin(); }
         void reset() { *this = Engine(); }
         void setCellScrambling(uint32_t s) { scrGiven = s; }
         // absolute frequency of the tap centre (TETRA VFO) and the nominal
@@ -640,7 +703,13 @@ namespace etsi_vem {
         void setFrequencies(double tunedHz, double nominalHz) { tuned = tunedHz; nominal = nominalHz; }
         const Stats& stats() const { return st; }
 
-        void process(const std::vector<std::complex<float>>& x, uint64_t base) {
+        // Samples after a break of the I/Q stream (absolute index of the tap, sigpath::iqStreamBreaks)
+        // are not continuous with those before: a burst over it does not fit the model and
+        // would count as a vector error of the transmitter. The break is seen when the source
+        // reports it, samples still on the way through the signal path come after that point,
+        // so the break lies within BREAK_GUARD after the index given.
+        static constexpr uint64_t BREAK_GUARD = (uint64_t)(FS * 0.1);
+        void process(const std::vector<std::complex<float>>& x, uint64_t base, const std::vector<uint64_t>& breaks = {}) {
             const size_t M = margin(), W = x.size();
             if (W < 3 * SLOT + 2 * M) { return; }
             uint32_t scr = scrGiven ? scrGiven : scrLearned;
@@ -652,10 +721,17 @@ namespace etsi_vem {
                 double rel = std::fmod(gridT0 - (double)(base % SLOT) + 2.0 * SLOT, (double)SLOT);
                 for (double t = rel; t + SLOT + M < (double)W; t += SLOT) {
                     if (t < (double)M) { continue; }
+                    // the check of the next slot needs it in this window: otherwise the next window
+                    if (t + 2.0 * SLOT + NEXT_EXTRA * SPS + M >= (double)W) { break; }
                     uint64_t abs = base + (uint64_t)t;
                     if (doneValid && abs <= doneAbs + SLOT / 2) { continue; }
                     doneAbs = abs;
                     doneValid = true;
+                    bool atBreak = false;
+                    for (uint64_t b : breaks) {
+                        if (b < abs + SLOT + M && b + BREAK_GUARD + M > abs) { atBreak = true; break; }
+                    }
+                    if (atBreak) { st.rejected++; st.rejBreak++; continue; }
                     BurstMeas m = measureBurst(y, t, g.mirror, scr);
                     if (m.sb1) {
                         st.cellKnown = true;
@@ -669,6 +745,15 @@ namespace etsi_vem {
                         if (w.find("SCH/F") != std::string::npos) { st.rejTraffic++; }
                         else if (w.find("CRC") != std::string::npos || w == "AACH") { st.rejCrc++; }
                         else { st.rejOther++; }
+                        continue;
+                    }
+                    // the next slot must lie on the grid of this burst (see nextSlotOnGrid)
+                    double shift = 0.0;
+                    if (nextSlotOnGrid(y, m.fit.timing, m.fit.sps, g.mirror, &shift) < 0) {
+                        st.rejected++;
+                        st.rejBreak++;
+                        st.gridJumps++;
+                        st.lastJumpMs = shift * m.fit.sps / FS * 1000.0;
                         continue;
                     }
                     st.measured++;

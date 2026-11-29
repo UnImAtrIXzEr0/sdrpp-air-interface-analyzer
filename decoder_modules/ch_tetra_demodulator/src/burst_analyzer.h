@@ -50,6 +50,7 @@ struct TetraBurstSettings {
     bool msClass4 = false;     // MS power class 4 / 4L (transient limit -45 dBc instead of -50 dBc)
     bool msPowerKnown = false; // transmit power of the station known (absolute limits -36 dBm need it; MS or BS, name kept for the config)
     float msPowerDbm = 30.0f;  // transmit power of the station at its antenna connector, dBm
+    int page = 0;              // instrument view: 0 time mask, 1 switching transients, 2 modulation & frequency
 };
 
 // frequency reference for the uplink frequency error (TS 100 394-1 10.2.1)
@@ -202,7 +203,8 @@ public:
             tw::SameTextDisabled("%s", ui_text::T("transmit frequency of the station under test (MS: uplink)"));
         }
         double f = st.source == 0 ? ulFreq : st.source == 1 ? st.manualMHz * 1e6 : vfoFreq;
-        if (f > 1e6) { tw::Text("%s", ui_text::T("Frequency:")); tw::SameTextColored(val, "%.4f MHz", f / 1e6); }
+        // manual frequency: the field shows it already
+        if (f > 1e6 && st.source != 1) { tw::Text("%s", ui_text::T("Frequency:")); tw::SameTextColored(val, "%.4f MHz", f / 1e6); }
         if (st.source == 2 && knownCarrier.load() && get().continuous) {
             ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
             ImGui::TextColored(warn, "%s", ui_text::T("Continuous carrier on the TETRA VFO (downlink of the cell): no bursts here. For mobile stations of the cell choose Uplink (SYSINFO)."));
@@ -229,16 +231,23 @@ public:
 
         TetraBurstResult r = get();
         if (r.state == 0) { tw::TextDisabled("%s", ui_text::T("waiting for samples...")); return changed; }
-        drawFloor(id, width, pal, r, st, levelCal, changed);
+        if (!inst) {
+            drawFloorLine(r, levelCal);
+            drawFloorHistory(id, width, pal, st, levelCal, changed);
+        }
         bool cal = levelCal != 0.0f;
-        tw::Text("%s", ui_text::T("Floor:")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.floorDbfs + levelCal);
-        tw::SameText("%s", ui_text::T(" peak")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.topDbfs + levelCal);
+        // floor and peak of the tap (instrument view: page "transients & noise")
+        auto floorPeak = [&]() {
+            tw::Text("%s", ui_text::T("Floor:")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.floorDbfs + levelCal);
+            tw::SameText("%s", ui_text::T(" peak")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.topDbfs + levelCal);
+        };
+        if (!inst) { floorPeak(); }
         if (r.state == 1) {
             tw::TextColored(warn, r.continuous ? ui_text::T("No bursts: continuous carrier or noise only") : ui_text::T("No bursts detected (waiting for a transmission)"));
         }
         tw::Text("%s", ui_text::T("Bursts:")); tw::SameTextColored(val, ui_text::T("%llu full slot"), (unsigned long long)r.nFull);
         tw::SameTextColored(val, ui_text::T(" %llu half slot"), (unsigned long long)r.nHalf);
-        tw::SameText(" ("); tw::SameTextColored(val, "%.1f/s", r.burstsPerSec); tw::SameText(")");
+        tw::SameTextColored(val, "(%.1f/s)", r.burstsPerSec);   // one segment: wraps as a whole
         if (r.state == 2 && hasDlTap()) {
             tw::Text("%s", ui_text::T("Overload check:"));
             if (!r.desenseValid) { tw::SameTextDisabled("%s", ui_text::T("collecting bursts...")); }
@@ -255,41 +264,80 @@ public:
             }
         }
         if (r.state == 2) { drawLinearity(id, width, r, st, gainHeld, changed); }
+        // instrument view: the results in pages instead of one long list (no scroll bar)
+        bool pgMask = true, pgTrans = true, pgMod = true;
+        if (inst) {
+            std::string pgNames = std::string(ui_text::T("Time mask")) + '\0' + ui_text::T("Transients & noise") + '\0' +
+                                  ui_text::T("Modulation & frequency") + '\0' + '\0';
+            const char* pgTips[3] = {
+                ui_text::T("Power versus time: burst power, length, ramps, ripple, power outside\nthe burst, time mask (TS 100 392-2 6.4.5)."),
+                ui_text::T("Peak at +-25 kHz during the ramps (TS 100 394-1 8.4), ramp spectrum,\nnoise between the bursts and its history."),
+                ui_text::T("Modulation accuracy and frequency error of the uplink bursts\n(TS 100 394-1 10.1.3, 10.2.1).")
+            };
+            st.page = std::clamp(st.page, 0, 2);
+            if (tw::Segmented(("_ba_pg_" + id).c_str(), &st.page, pgNames.c_str(), pgTips)) { changed = true; }
+            pgMask = st.page == 0;
+            pgTrans = st.page == 1;
+            pgMod = st.page == 2;
+        }
         if (r.profileDbc.empty()) { return changed; }
 
         auto mark = [&](bool ok) { return ok ? good : bad; };
-        tw::Text("%s", ui_text::T("Burst power:")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.powerDbfs + levelCal);
-        tw::SameTextDisabled(r.fromHalf ? ui_text::T("(avg. of %d half-slot bursts)") : ui_text::T("(avg. of %d bursts)"), r.averaged);
-        const double nominal = r.fromHalf ? 103.0 : 231.0;   // control / normal uplink burst, symbols
-        tw::Text("%s", ui_text::T("Length (-3 dB):"));
-        if (!std::isnan(r.lengthSym)) {
-            tw::SameTextColored(val, ui_text::T("%.1f sym = %.2f ms"), r.lengthSym, r.lengthSym / SYM * 1e3);
-            tw::SameTextDisabled(ui_text::T("(nominal %.0f sym)"), nominal);
+        if (pgMask) {
+            tw::Text("%s", ui_text::T("Burst power:")); tw::SameTextColored(val, cal ? "%.1f dBm" : "%.1f dBFS", r.powerDbfs + levelCal);
+            tw::SameTextDisabled(r.fromHalf ? ui_text::T("(avg. of %d half-slot bursts)") : ui_text::T("(avg. of %d bursts)"), r.averaged);
+            const double nominal = r.fromHalf ? 103.0 : 231.0;   // control / normal uplink burst, symbols
+            tw::Text("%s", ui_text::T("Length (-3 dB):"));
+            if (!std::isnan(r.lengthSym)) {
+                tw::SameTextColored(val, ui_text::T("%.1f sym = %.2f ms"), r.lengthSym, r.lengthSym / SYM * 1e3);
+                tw::SameTextDisabled(ui_text::T("(nominal %.0f sym)"), nominal);
+            }
+            if (st.stdMask) { drawStdMask(id, r, st, levelCal); }
+            tw::Text("%s", ui_text::T("Ramp up:"));
+            if (!std::isnan(r.riseSym)) { tw::SameTextColored(mark(r.riseSym <= st.maskRampSym), ui_text::T("%.1f sym (%.0f us)"), r.riseSym, r.riseSym / SYM * 1e6); }
+            else { tw::SameTextDisabled("--"); }
+            tw::SameText("%s", ui_text::T(" down:"));
+            if (!std::isnan(r.fallSym)) { tw::SameTextColored(mark(r.fallSym <= st.maskRampSym), ui_text::T("%.1f sym (%.0f us)"), r.fallSym, r.fallSym / SYM * 1e6); }
+            else { tw::SameTextDisabled("--"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Time from -20 dBc to -1 dBc (ramp up) and from -1 dBc to -20 dBc (ramp down).")); }
+            tw::Text("%s", ui_text::T("Ripple (useful part):"));
+            if (!std::isnan(r.ripplePosDb)) {
+                bool ok = r.ripplePosDb <= st.maskRippleDb && -r.rippleNegDb <= st.maskRippleDb;
+                tw::SameTextColored(mark(ok), "%+.2f / %+.2f dB", r.ripplePosDb, r.rippleNegDb);
+            }
+            tw::Text("%s", ui_text::T("Outside the burst:"));
+            if (!std::isnan(r.offBeforeDbc)) {
+                bool limited = !std::isnan(r.floorDbc) && r.offBeforeDbc < r.floorDbc + 3.0f;
+                tw::SameTextColored(limited ? val : mark(r.offBeforeDbc <= st.maskOffDbc), ui_text::T("%.1f dBc before"), r.offBeforeDbc);
+                if (!std::isnan(r.offAfterDbc)) { tw::SameTextColored(limited ? val : mark(r.offAfterDbc <= st.maskOffDbc), ui_text::T("%.1f dBc after"), r.offAfterDbc); }
+                if (limited) { tw::SameTextDisabled("%s", ui_text::T("(at the floor)")); }
+            }
+            if (inst) {
+                // the settings above the graph; the graph takes the height that is left
+                drawMaskSettings(id, st, changed);
+                float hAvail = ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y;
+                drawProfile(id, width, pal, r, st, std::clamp(hAvail, 60.0f * style::uiScale, 200.0f * style::uiScale));
+            }
+            else { drawProfile(id, width, pal, r, st, 200.0f * style::uiScale); }
         }
-        if (st.stdMask) { drawStdMask(id, r, st, levelCal); }
-        tw::Text("%s", ui_text::T("Ramp up:"));
-        if (!std::isnan(r.riseSym)) { tw::SameTextColored(mark(r.riseSym <= st.maskRampSym), ui_text::T("%.1f sym (%.0f us)"), r.riseSym, r.riseSym / SYM * 1e6); }
-        else { tw::SameTextDisabled("--"); }
-        tw::SameText("%s", ui_text::T(" down:"));
-        if (!std::isnan(r.fallSym)) { tw::SameTextColored(mark(r.fallSym <= st.maskRampSym), ui_text::T("%.1f sym (%.0f us)"), r.fallSym, r.fallSym / SYM * 1e6); }
-        else { tw::SameTextDisabled("--"); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Time from -20 dBc to -1 dBc (ramp up) and from -1 dBc to -20 dBc (ramp down).")); }
-        tw::Text("%s", ui_text::T("Ripple (useful part):"));
-        if (!std::isnan(r.ripplePosDb)) {
-            bool ok = r.ripplePosDb <= st.maskRippleDb && -r.rippleNegDb <= st.maskRippleDb;
-            tw::SameTextColored(mark(ok), "%+.2f / %+.2f dB", r.ripplePosDb, r.rippleNegDb);
+        if (pgTrans) {
+            if (inst) { floorPeak(); drawFloorLine(r, levelCal); }
+            if (st.transients) { drawTransientPeak(r, st); drawTransients(id, width, r); }
+            else if (inst) { tw::TextDisabled("%s", ui_text::T("Ramp spectrum is off (softkey).")); }
+            if (inst) { drawFloorHistory(id, width, pal, st, levelCal, changed); }
         }
-        tw::Text("%s", ui_text::T("Outside the burst:"));
-        if (!std::isnan(r.offBeforeDbc)) {
-            bool limited = !std::isnan(r.floorDbc) && r.offBeforeDbc < r.floorDbc + 3.0f;
-            tw::SameTextColored(limited ? val : mark(r.offBeforeDbc <= st.maskOffDbc), ui_text::T("%.1f dBc before"), r.offBeforeDbc);
-            if (!std::isnan(r.offAfterDbc)) { tw::SameTextColored(limited ? val : mark(r.offAfterDbc <= st.maskOffDbc), ui_text::T("%.1f dBc after"), r.offAfterDbc); }
-            if (limited) { tw::SameTextDisabled("%s", ui_text::T("(at the floor)")); }
+        if (pgMod) {
+            if (inst && !r.ulVem.on) { tw::TextDisabled("%s", ui_text::T("Measured for mobile stations only (Time mask settings: Station).")); }
+            drawUlVem(r, f, fref);
         }
-        drawProfile(id, width, pal, r, st);
-        if (st.transients) { drawTransientPeak(r, st); drawTransients(id, width, r); }
-        drawUlVem(r, f, fref);
-        if (ImGui::TreeNode(ui_text::L("Time mask", "_ba_mask_" + id).c_str())) {
+        if (!inst) { drawMaskSettings(id, st, changed); }
+        return changed;
+    }
+
+private:
+    // settings of the time mask (user mask, standard mask, station, transmit power)
+    void drawMaskSettings(const std::string& id, TetraBurstSettings& st, bool& changed) {
+        if (ImGui::TreeNode(ui_text::L("Time mask settings", "_ba_mask_" + id).c_str())) {
             ImGui::SetNextItemWidth(90.0f * style::uiScale);
             if (ImGui::InputFloat(ui_text::L("Ripple +- dB", "_ba_mr_" + id).c_str(), &st.maskRippleDb, 0.1f, 0.5f, "%.1f")) { st.maskRippleDb = std::clamp(st.maskRippleDb, 0.1f, 10.0f); changed = true; }
             ImGui::SetNextItemWidth(90.0f * style::uiScale);
@@ -317,10 +365,8 @@ public:
             }
             ImGui::TreePop();
         }
-        return changed;
     }
 
-private:
     static const size_t RING = 1 << 18;   // 1.8 s
 
     // modulation accuracy (TS 100 394-1 10.1.1 / 10.1.3, limits 7.3.1.2) and frequency error
@@ -443,9 +489,9 @@ private:
                               "at most +6 dBc, during t3 at most +3 dBc, outside the mask at most Lmin\n"
                               "(%s). Averaged power profile through the TETRA filter."),
                               t1, t3, t2, st.station == 1 ? ui_text::T("BS: -40 dBc or -36 dBm, whichever is greater;\n"
-                              "-36 dBm is applied to the transmit power entered under Time mask") :
+                              "-36 dBm is applied to the transmit power entered under Time mask settings") :
                               ui_text::T("MS: -70 dBc or -36 dBm, whichever is greater;\n"
-                              "-36 dBm is applied to the transmit power entered under Time mask"));
+                              "-36 dBm is applied to the transmit power entered under Time mask settings"));
         }
         bool okT1 = pkT1 <= 6.0f, okT3 = pkT3 <= 3.0f;
         tw::Text("%s", ui_text::T("  during t1:")); tw::SameTextColored(okT1 ? good : bad, "%+.1f dBc", pkT1); tw::SameTextDisabled("%s", ui_text::T("(<= +6)"));
@@ -460,7 +506,7 @@ private:
         out(haveAfter, outAfter, ui_text::T(" after"));
         tw::SameTextDisabled("(Lmin %.0f dBc)", lmin);
         if (st.station == 0 && !st.msPowerKnown) {
-            tw::TextDisabled("%s", ui_text::T("  Lmin -70 dBc: enter the transmit power (Time mask) for the -36 dBm rule."));
+            tw::TextDisabled("%s", ui_text::T("  Lmin -70 dBc: enter the transmit power (Time mask settings) for the -36 dBm rule."));
         }
         if (floorLimited) {
             tw::TextDisabled(ui_text::T("  Measurement floor %.0f dBc is above Lmin: 'outside' can only be checked down to the floor."), fl);
@@ -561,7 +607,7 @@ private:
                               "(TS 100 392-2 6.4.2.2.2), above the limit marked as a warning.\n"
                               "Limit (TS 100 394-1 7.1.4.2): -45 dBc for MS power classes 4 / 4L, -50 dBc\n"
                               "otherwise (never stricter than -36 dBm: applied to the transmit power\n"
-                              "entered under Time mask)."));
+                              "entered under Time mask settings)."));
         }
         auto cell = [&](float v, const ImVec4& over) {
             bool atFloor = !std::isnan(fl) && v <= fl + 3.0f;
@@ -575,8 +621,7 @@ private:
         tw::SameTextDisabled("dBc");
     }
 
-    void drawFloor(const std::string& id, float width, const TetraConstellationView::Palette& pal, const TetraBurstResult& r,
-                   TetraBurstSettings& st, float levelCal, bool& changed) {
+    void drawFloorLine(const TetraBurstResult& r, float levelCal) {
         bool cal = levelCal != 0.0f;
         tw::Text("%s", ui_text::T("Noise between bursts:"));
         if (!std::isnan(r.gapDbfs)) { tw::SameTextColored(tc::val(), cal ? "%.1f dBm" : "%.1f dBFS", r.gapDbfs + levelCal); }
@@ -587,6 +632,10 @@ private:
                               "interference - a rise means something disturbs the repeater's receiver.\n"
                               "Limited by the noise of the SDR; set an alarm under Alarms."));
         }
+    }
+
+    void drawFloorHistory(const std::string& id, float width, const TetraConstellationView::Palette& pal,
+                          TetraBurstSettings& st, float levelCal, bool& changed) {
         if (floorHist.size() < 2) { return; }
         if (ImGui::TreeNode(ui_text::L("Noise history", "_ba_fh_" + id).c_str())) {
             ImGui::SetNextItemWidth(90.0f * style::uiScale);
@@ -595,6 +644,7 @@ private:
             int span = spans[std::clamp(st.floorSpan, 0, 3)];
             const float h = 110.0f * style::uiScale, lm = 40.0f * style::uiScale;
             ImVec2 p0 = ImGui::GetCursorScreenPos();
+            width = (std::min)(width, ImGui::GetContentRegionAvail().x);   // indented by the tree node
             ImGui::InvisibleButton(("##_ba_fhp_" + id).c_str(), ImVec2(width, h));
             ImDrawList* dl = ImGui::GetWindowDrawList();
             dl->AddRectFilled(p0, ImVec2(p0.x + width, p0.y + h), pal.bg);
@@ -663,7 +713,9 @@ private:
         if (!r.transValid) { tw::TextDisabled("%s", ui_text::T("needs full-slot bursts")); ImGui::TreePop(); return; }
         tw::TextDisabled("%s", ui_text::T("Channel power (TETRA filter) in 1.8 ms windows, dBc\nrelative to the own channel in the middle of the burst."));
         ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
-        if (ImGui::BeginTable(("##_ba_trt_" + id).c_str(), 6, tf, ImVec2(width, ImGui::GetTextLineHeightWithSpacing() * 5.6f))) {
+        // width: indented by the tree node; height: header and four rows
+        float rowH = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+        if (ImGui::BeginTable(("##_ba_trt_" + id).c_str(), 6, tf, ImVec2((std::min)(width, ImGui::GetContentRegionAvail().x), rowH * 5.0f + 2.0f))) {
             tw::CellScope cells;
             ImGui::TableSetupScrollFreeze(1, 1);
             ImGui::TableSetupColumn(ui_text::T("Window"));
@@ -797,8 +849,9 @@ private:
         }
     }
 
-    void drawProfile(const std::string& id, float width, const TetraConstellationView::Palette& pal, const TetraBurstResult& r, const TetraBurstSettings& st) {
-        const float h = 200.0f * style::uiScale, lm = 34.0f * style::uiScale;
+    void drawProfile(const std::string& id, float width, const TetraConstellationView::Palette& pal, const TetraBurstResult& r, const TetraBurstSettings& st,
+                     float h) {
+        const float lm = 34.0f * style::uiScale;
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton(("##_ba_prof_" + id).c_str(), ImVec2(width, h));
         bool hovered = ImGui::IsItemHovered();
@@ -812,8 +865,11 @@ private:
         auto X = [&](double s) { return (float)(pr.Min.x + (s - xs0) / (xs1 - xs0) * pr.GetWidth()); };
         auto Y = [&](float db) { return pr.Min.y + (top - std::clamp(db, bot, top)) / (top - bot) * pr.GetHeight(); };
         char buf[32];
+        // a low graph (instrument view, small window) labels every second line only
+        const bool every2 = (Y(-10.0f) - Y(0.0f)) < ImGui::GetFontSize() * 1.2f;
         for (float db = 0.0f; db >= bot; db -= 10.0f) {
             dl->AddLine(ImVec2(pr.Min.x, Y(db)), ImVec2(pr.Max.x, Y(db)), pal.grid);
+            if (every2 && ((int)(-db / 10.0f)) % 2 != 0) { continue; }
             snprintf(buf, sizeof(buf), "%.0f", db);
             dl->AddText(ImVec2(p0.x + 3, Y(db) - ImGui::GetFontSize() * 0.5f), pal.text, buf);
         }

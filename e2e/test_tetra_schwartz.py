@@ -1038,6 +1038,152 @@ def test_no_scrollbars():
     return True
 
 
+def test_burst_pages():
+    """Burst view of the instrument with bursts measured (the results make it
+    long): its pages time mask / transients & noise / modulation & frequency
+    fit without a scroll bar at 1920 x 1010 and 1366 x 700, EN/DE."""
+    stats.test_start("test_burst_pages")
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        stats.test_pass("test_burst_pages", "skipped (numpy missing)")
+        return True
+    tmpdir = tempfile.mkdtemp(prefix="tetra_burstpg_")
+    rec = os.path.join(tmpdir, "baseband_430000000Hz_12-00-00_01-01-2026.wav")
+    make_burst_recording(rec, seconds=12.0)
+    bad = []
+    nfull = 0
+    for (w, h) in ((1920, 1010), (1366, 700)):
+        cfg = get_base_config()
+        cfg["moduleInstances"].pop("Radio", None)
+        cfg["streams"].pop("Radio", None)
+        cfg["moduleInstances"]["TETRA Analyzer"] = {"module": "ch_tetra_demodulator", "enabled": True}
+        cfg["moduleInstances"]["File Source"] = {"module": "file_source", "enabled": True}
+        cfg["source"] = "File"
+        cfg["File Source"] = {"path": rec, "filename": rec}
+        cfg["streams"]["TETRA Analyzer"] = {"muted": False, "sink": "None", "volume": 1.0}
+        cfg["showMenu"] = False
+        cfg["windowSize"] = {"w": w, "h": h}
+        cfg["maximized"] = False
+        cfg["TETRA Analyzer"] = {"instUi": True, "hamMode": True, "startViewV21": True}
+        with SDRPPTestContext() as ctx:
+            ctx.write_configs(cfg)
+            if not ctx.start():
+                stats.test_fail("test_burst_pages", "SDR++ did not start")
+                return False
+            ctx.sleep(2.0)
+            ctx.module_cmd("File Source", "set_filename", rec)
+            ctx.sleep(1.5)
+            http_get(ctx.base_url, "/sdr/start")
+            ctx.module_cmd("TETRA Analyzer", "inst", "mode 1")
+            ctx.module_cmd("TETRA Analyzer", "inst", "view 3")
+            ctx.module_cmd("TETRA Analyzer", "set_burst_freq", "430000000")
+            t0 = time.time()
+            while time.time() - t0 < 20.0:
+                ctx.sleep(1.0)
+                m = ctx.module_cmd("TETRA Analyzer", "get_measurements") or {}
+                nfull = m.get("burst_n_full", 0) or 0
+                if nfull >= 20:
+                    break
+            if nfull < 20:
+                stats.test_fail("test_burst_pages", "no bursts measured (%s)" % nfull)
+                return False
+            for lang in ("en", "de"):
+                ctx.module_cmd("TETRA Analyzer", "inst", "lang " + lang)
+                for pg in range(3):
+                    ctx.module_cmd("TETRA Analyzer", "inst", "burstpage %d" % pg)
+                    ctx.sleep(0.8)
+                    ov = (ctx.module_cmd("TETRA Analyzer", "inst", "state") or {}).get("overflow", "?")
+                    if ov:
+                        bad.append(f"{w}x{h} {lang} page {pg}: {ov}")
+    if bad:
+        stats.test_fail("test_burst_pages", "; ".join(bad[:12]))
+        return False
+    stats.test_pass("test_burst_pages", "burst view with measured bursts: all three pages without a scroll bar at 1920x1010 and 1366x700, EN/DE")
+    return True
+
+
+def test_vem_gaps():
+    """Samples lost before the analysis (here: cut out of the recording, as a
+    USB overflow of the SDR does): the slot grid of the downlink jumps, the
+    burst before the jump is left out of the modulation accuracy and the gap
+    is counted. Control: the same recording without a cut has no gap (the
+    restart of the looped file is reported by the file source)."""
+    stats.test_start("test_vem_gaps")
+    try:
+        import numpy as np
+        import wave
+    except ImportError:
+        stats.test_pass("test_vem_gaps", "skipped (numpy missing)")
+        return True
+    src = recording()
+    tmpdir = tempfile.mkdtemp(prefix="tetra_gap_")
+    full = os.path.join(tmpdir, "full", "baseband_438240500Hz_12-00-00_01-01-2026.wav")
+    cut = os.path.join(tmpdir, "cut", "baseband_438240500Hz_12-00-00_01-01-2026.wav")
+    os.makedirs(os.path.dirname(full)); os.makedirs(os.path.dirname(cut))
+    if not upsample_recording(src, full):
+        stats.test_pass("test_vem_gaps", "skipped (recording not usable)")
+        return True
+    with wave.open(full, "rb") as w:
+        fs, n = w.getframerate(), w.getnframes()
+        a = np.frombuffer(w.readframes(n), dtype="<i2").reshape(-1, 2)
+    # 5.44 ms out every 0.75 s (as in a real 12 MS/s recording with USB overflows);
+    # the analysis takes 0.3 s pieces of the faster than real time playback
+    cl, step = int(round(0.00544 * fs)), int(0.75 * fs)
+    b = np.concatenate([a[i:i + step - cl] for i in range(0, n, step)])
+    with wave.open(cut, "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(fs); w.writeframes(b.tobytes())
+
+    def run(rec, secs):
+        cfg = get_base_config()
+        cfg["moduleInstances"]["TETRA Analyzer"] = {"module": "ch_tetra_demodulator", "enabled": True}
+        cfg["moduleInstances"]["File Source"] = {"module": "file_source", "enabled": True}
+        cfg["source"] = "File"
+        cfg["File Source"] = {"path": rec, "filename": rec}
+        cfg["streams"]["TETRA Analyzer"] = {"muted": False, "sink": "None", "volume": 1.0}
+        last = {}
+        with SDRPPTestContext() as ctx:
+            ctx.write_configs(cfg)
+            if not ctx.start():
+                return None
+            ctx.sleep(1.0)
+            ctx.module_cmd("File Source", "set_filename", rec)
+            ctx.sleep(1.5)
+            http_get(ctx.base_url, "/sdr/start")
+            ctx.module_cmd("TETRA Analyzer", "set_offset", "-3000")
+            t0 = time.time()
+            while time.time() - t0 < secs:
+                ctx.sleep(1.0)
+                m = ctx.module_cmd("TETRA Analyzer", "get_measurements") or {}
+                if m.get("vem_measured") is not None:
+                    last = m
+                if last.get("vem_grid_jumps", 0) >= 1 and rec == cut:
+                    break
+            if log_has_crash(ctx):
+                return None
+        return last
+
+    mc = run(cut, 60.0)
+    mf = run(full, 25.0)
+    if mc is None or mf is None:
+        stats.test_fail("test_vem_gaps", "SDR++ did not start or crashed")
+        return False
+    problems = []
+    if mc.get("vem_grid_jumps", 0) < 1:
+        problems.append(f"gap not found (grid jumps {mc.get('vem_grid_jumps')}, measured {mc.get('vem_measured')})")
+    if mc.get("vem_n", 0) > 0 and mc.get("vem_peak_pct", 999) >= 30.0:
+        problems.append(f"burst over the gap counted (peak {mc.get('vem_peak_pct')} %)")
+    if mf.get("vem_measured", 0) < 20:
+        problems.append(f"control: too few bursts measured ({mf.get('vem_measured')})")
+    if mf.get("vem_grid_jumps", 0) != 0:
+        problems.append(f"control: {mf.get('vem_grid_jumps')} gap(s) without a gap (file restart not taken as reported)")
+    if problems:
+        stats.test_fail("test_vem_gaps", "; ".join(problems))
+        return False
+    stats.test_pass("test_vem_gaps", f"gap found ({mc.get('vem_grid_jumps')}x, peak {mc.get('vem_peak_pct')} %, "
+                    f"{mc.get('vem_rej_break')} bursts left out); control without gap: 0 of {mf.get('vem_measured')} bursts")
+    return True
+
 def test_iq_recording():
     """Softkey I/Q recording: a config without a Recorder instance (as after an
     update) gets one when the key is pressed; the recording runs, shows in the
@@ -1159,7 +1305,9 @@ if __name__ == "__main__":
     r10 = test_ul_vem()
     r11 = test_no_scrollbars()
     r12 = test_iq_recording()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12]
+    r13 = test_burst_pages()
+    r14 = test_vem_gaps()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)

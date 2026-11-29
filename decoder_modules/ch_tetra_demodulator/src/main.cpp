@@ -216,6 +216,7 @@ public:
             if (b.contains("msPowerKnown")) { burstSt.msPowerKnown = b["msPowerKnown"]; }
             if (b.contains("msPowerDbm")) { burstSt.msPowerDbm = b["msPowerDbm"]; }
             if (b.contains("floorSpan")) { burstSt.floorSpan = b["floorSpan"]; }
+            if (b.contains("page")) { burstSt.page = b["page"]; }
         }
         if (config.conf[name].contains("alarms") && config.conf[name]["alarms"].is_object()) {
             json& a = config.conf[name]["alarms"];
@@ -549,7 +550,7 @@ public:
         if (cmd == "inst") {
             // instrument UI: "ui 0|1", "mode 0..3", "view 0..6", "page 0|1 [0..3]|2" (main area: view,
             // cell details [sub page], events), "lang en|de", "settings <page>|-1",
-            // "rf 0|1", "iqrec 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
+            // "rf 0|1", "iqrec 0|1", "burstpage 0..2", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
             // "savemap <name> <lat> <lon> <km> <z>", "mapsdlg", "state" (tests, screenshots)
             std::string k = args.substr(0, args.find(' '));
             std::string v = args.find(' ') == std::string::npos ? "" : args.substr(args.find(' ') + 1);
@@ -569,6 +570,7 @@ public:
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
+            else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
             else if (k == "mapimg") {
                 if (v == "save") { mapImgReq = true; }
@@ -730,7 +732,7 @@ public:
                      "\"burst_gap_dbfs\": %.1f, "
                      "\"burst_trans_up_p25\": %.1f, \"burst_trans_mid_p25\": %.1f, \"burst_trans_n\": %d, "
                      "\"mp_valid\": %s, \"mp_slots\": %d, \"mp_quality\": %.1f, \"mp_echo_us\": %.1f, \"mp_echo_db\": %.1f, \"mp_spread_us\": %.1f, "
-                     "\"alarms_total\": %d, \"alarm_active\": %s, \"band_valid\": %s, \"band_peak_dbfs\": %.1f, \"band_snr_db\": %.1f, \"sections\": %d, \"burst_desense_db\": %.2f, \"burst_desense_n\": %d, \"freq_ref\": %d, \"vem_grid\": %s, \"vem_n\": %d, \"vem_measured\": %llu, \"vem_rejected\": %llu, \"vem_rms_pct\": %.3f, \"vem_rms_max_pct\": %.3f, \"vem_peak_pct\": %.2f, \"vem_c0_pct\": %.3f, "
+                     "\"alarms_total\": %d, \"alarm_active\": %s, \"band_valid\": %s, \"band_peak_dbfs\": %.1f, \"band_snr_db\": %.1f, \"sections\": %d, \"burst_desense_db\": %.2f, \"burst_desense_n\": %d, \"freq_ref\": %d, \"vem_grid\": %s, \"vem_n\": %d, \"vem_measured\": %llu, \"vem_rejected\": %llu, \"vem_rej_break\": %llu, \"vem_grid_jumps\": %llu, \"vem_rms_pct\": %.3f, \"vem_rms_max_pct\": %.3f, \"vem_peak_pct\": %.2f, \"vem_c0_pct\": %.3f, "
                      "\"ul_vem_on\": %s, \"ul_vem_n\": %d, \"ul_vem_rejected\": %llu, \"ul_vem_chk_n\": %d, \"ul_vem_chk_rms_max_pct\": %.3f, \"ul_vem_chk_peak_pct\": %.2f, "
                      "\"ul_vem_chk_c0_max_pct\": %.3f, \"ul_vem_dec_n\": %d, \"ul_vem_dec_rms_max_pct\": %.3f, \"ul_vem_oth_n\": %d, \"ul_freq_mean_hz\": %.2f, \"ul_freq_max_abs_hz\": %.2f}",
                      m.valid ? "true" : "false", m.symSync ? "true" : "false", m.rxState, m.merDb, m.evmPct,
@@ -750,7 +752,7 @@ public:
                      mpr.valid ? "true" : "false", mpr.slots, (double)mpr.quality, nz(mpr.mp.echoDelayUs), nz(mpr.mp.echoLevelDb), nz(mpr.mp.extraSpreadUs),
                      alarmTotal, alarmActive ? "true" : "false",
                      bandRes.valid ? "true" : "false", nz(bandRes.peakDbfs), nz(bandRes.snrDb), (int)secOrder.size(), nz(br.desenseDb), br.desenseN, freqRef,
-                     vr.gridValid ? "true" : "false", vr.n, (unsigned long long)vr.measured, (unsigned long long)vr.rejected,
+                     vr.gridValid ? "true" : "false", vr.n, (unsigned long long)vr.measured, (unsigned long long)vr.rejected, (unsigned long long)vr.rejBreak, (unsigned long long)vr.gridJumps,
                      vr.n ? vr.rmsMean * 100.0 : -999.0, vr.n ? vr.rmsMax * 100.0 : -999.0, vr.n ? vr.peakMax * 100.0 : -999.0, vr.n ? vr.c0Mean * 100.0 : -999.0,
                      br.ulVem.on ? "true" : "false", br.ulVem.n, (unsigned long long)br.ulVem.rejected, br.ulVem.chk.n,
                      br.ulVem.chk.n ? br.ulVem.chk.rmsMax * 100.0 : -999.0, br.ulVem.chk.n ? br.ulVem.chk.peakMax * 100.0 : -999.0,
@@ -1804,6 +1806,18 @@ private:
                 }
                 ovLast = ov;
             }
+        }
+        if (vemRun) {
+            // a jump of the slot grid seen by the modulation accuracy: samples lost before the analysis
+            TetraVemResult vj = vemAn.get();
+            if (vj.gridJumps > vemJumpsLast) {
+                char eb[160];
+                snprintf(eb, sizeof(eb), "I/Q stream gap: slot grid jumped by %.2f ms, burst left out of the modulation accuracy (%llu since reset)",
+                         vj.lastJumpMs, (unsigned long long)vj.gridJumps);
+                meas.addEvent(eb);
+                lossThisSecond = true;
+            }
+            vemJumpsLast = vj.gridJumps;
         }
         TetraMeasSnapshot m = meas.get();
         if (!m.valid) { return; }
@@ -3740,8 +3754,10 @@ private:
     // in the current language
     void measColWidths(float& a, float& b, float& c) {
         static const char* labels[] = { "EVM rms / peak", "Error phase / ampl.", "Residual carrier", "I/Q imbalance (IRR)",
-                                        "Mod. accuracy 10.1.3", "Carrier error", "Symbol clock", "Reference", "Level",
-                                        "Raw BER", "CRC errors", "Re-locks with slip", "Modulation", "Frequency and clock", "Reception" };
+                                        "Mod. accuracy 10.1.3", "Freq. error 10.2.2", "UL mod. accuracy", "UL mod. acc. (decisions)",
+                                        "Carrier error", "Symbol clock", "UL frequency error", "UL MS vs. BS", "Reference", "Level",
+                                        "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
+                                        "Modulation", "Frequency and clock", "Reception", "System" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
@@ -4251,12 +4267,25 @@ private:
     //  EVM and residual carrier of the symbol extractor (decision-directed, not per burst, behind
     //  the tracking loops) are guide values: above the limit they are marked as a warning, not
     //  as a failure. Values without a normative limit (IRR, error split, BER, CRC) are guide values.
+    // rows left out when the table does not fit the column (1366 x 700 with the uplink
+    // rows): values without a limit first; their state still counts for the message line
+    static constexpr const char* measDropOrder[3] = { "Error phase / ampl.", "I/Q imbalance (IRR)", "Bursts/s | sync lost" };
+    int measDropN = 0;
     void measRow(const char* label, int st, const char* limit, const char* fmt, ...) {
         char buf[128];
         va_list ap;
         va_start(ap, fmt);
         vsnprintf(buf, sizeof(buf), fmt, ap);
         va_end(ap);
+        bool skip = false;
+        for (int i = 0; i < measDropN; i++) { if (strcmp(label, measDropOrder[i]) == 0) { skip = true; } }
+        if (skip) {
+            if (st > instWorst) {
+                instWorst = st;
+                if (st == ST_BAD) { instWorstText = std::string(ui_text::T(label)) + ": " + buf + "  (" + (limit ? limit : "") + ")"; }
+            }
+            return;
+        }
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0); baseTextBesideValue(true, ui_text::T(label));
         ImGui::TableSetColumnIndex(1); ImGui::PushFont(style::valueFont); ImGui::TextColored(tc::val(), "%s", buf); ImGui::PopFont();
@@ -4274,6 +4303,12 @@ private:
     }
     void drawMeasTable(float w, bool notes = true) {
         float ty0 = ImGui::GetCursorPosY();
+        {
+            // full height from the last frame (rows left out added back), then as many rows out as needed
+            float rowH = measTableH > 0.0f ? style::valueFont->FontSize + 2.0f * ImGui::GetStyle().CellPadding.y : 0.0f;
+            float full = measTableH + measDropN * rowH, avail = ImGui::GetContentRegionAvail().y;
+            measDropN = (rowH > 0.0f && full > avail) ? std::clamp((int)std::ceil((full - avail) / rowH), 0, 3) : 0;
+        }
         instWorst = ST_NONE;
         instWorstText.clear();
         instHeader(ui_text::T("Measured values"), w);
@@ -4377,12 +4412,12 @@ private:
             // same rule as the classic measurement section: deficit beyond the uncertainty = lost samples
             double tol = 3.0 * m.inputRateUncPpm + 50.0;
             bool loss = m.inputRatePpm < -tol;
-            measRow("Input rate", loss ? ST_BAD : (std::fabs(m.inputRatePpm) > tol ? ST_WARN : ST_OK), "72000 S/s", "%+.0f +-%.0f ppm", m.inputRatePpm, m.inputRateUncPpm);
+            measRow("Input rate", loss ? ST_BAD : (std::fabs(m.inputRatePpm) > tol ? ST_WARN : ST_OK), "72000 S/s", "%+.0f ±%.0f ppm", m.inputRatePpm, m.inputRateUncPpm);
         }
         else { measRow("Input rate", ST_NONE, "72000 S/s", "--"); }
         {
             double droppedS = (double)audioDecoupler.getDroppedSamples() / 8000.0;
-            measRow("Audio drops", droppedS > 0.0 ? ST_WARN : ST_OK, "", droppedS > 0.0 ? "%.1f s" : "none", droppedS);
+            measRow("Audio drops", droppedS > 0.0 ? ST_WARN : ST_OK, "", "%.1f s", droppedS);
         }
         ImGui::EndTable();
         measTableH = ImGui::GetCursorPosY() - ty0;
@@ -6302,6 +6337,7 @@ private:
         b["transients"] = burstSt.transients;
         b["overloadCheck"] = burstSt.overloadCheck;
         b["floorSpan"] = burstSt.floorSpan;
+        b["page"] = burstSt.page;
         config.release(true);
     }
 
@@ -7521,6 +7557,7 @@ private:
     int gainLastSet = -1;
     SourceGainInterface* ovIf = nullptr;
     long long ovLast = -1;
+    uint64_t vemJumpsLast = 0;                 // slot grid jumps of the modulation accuracy already reported
     bool lossThisSecond = false;               // overflow or timing slip since the last alarm check
     uint32_t slipLast = 0;
     std::vector<int> secOrder;                 // menu sections in display order
