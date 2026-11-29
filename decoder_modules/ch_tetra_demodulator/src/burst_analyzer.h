@@ -27,6 +27,7 @@
 #include <dsp/sink/handler_sink.h>
 #include "const_view.h"
 #include "tetra_colors.h"
+#include "ui_text.h"
 #include "tetra_layout.h"
 #include "burst_dsp.h"
 #include "tetra_sigproc.h"
@@ -180,8 +181,16 @@ public:
                               "Separate tap, not shown on the waterfall. The frequency must be\n"
                               "inside the SDR bandwidth.");
         }
-        const char* srcNames = "Uplink (SYSINFO)\0Manual frequency\0TETRA VFO\0";
-        if (tw::Segmented(("_ba_src_" + id).c_str(), &st.source, srcNames)) { changed = true; reset(); }
+        // DMO / TETRA VFO: bursts on the frequency of the TETRA VFO (direct mode, or a
+        // base station in discontinuous mode); a cell's downlink there is continuous
+        std::string srcNames = std::string(ui_text::T("Uplink (SYSINFO)")) + '\0' + ui_text::T("Manual frequency") + '\0' +
+                               ui_text::T("DMO (TETRA VFO)") + '\0' + '\0';
+        const char* srcTips[3] = {
+            ui_text::T("Mobile stations of the cell: uplink frequency from SYSINFO and the duplex table."),
+            ui_text::T("Any frequency inside the SDR bandwidth."),
+            ui_text::T("Bursts on the frequency of the TETRA VFO: direct mode (DMO),\nor a base station in discontinuous mode.")
+        };
+        if (tw::Segmented(("_ba_src_" + id).c_str(), &st.source, srcNames.c_str(), srcTips)) { changed = true; reset(); }
         if (st.source == 1) {
             tw::SameNext();
             ImGui::SetNextItemWidth((std::min)(width, 120.0f * style::uiScale));
@@ -189,6 +198,11 @@ public:
         }
         double f = st.source == 0 ? ulFreq : st.source == 1 ? st.manualMHz * 1e6 : vfoFreq;
         if (f > 1e6) { tw::Text("Frequency:"); tw::SameTextColored(val, "%.4f MHz", f / 1e6); }
+        if (st.source == 2 && knownCarrier.load() && get().continuous) {
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+            ImGui::TextColored(warn, "%s", ui_text::T("Continuous carrier on the TETRA VFO (downlink of the cell): no bursts here. For mobile stations of the cell choose Uplink (SYSINFO)."));
+            ImGui::PopTextWrapPos();
+        }
         if (!run) {
             tw::TextDisabled("Ramp-up/down, burst length, ripple and power outside\nthe burst, averaged over the last bursts, with a time mask.");
             return changed;

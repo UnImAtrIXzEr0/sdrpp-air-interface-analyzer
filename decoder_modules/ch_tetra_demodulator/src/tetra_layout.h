@@ -486,8 +486,9 @@ namespace tw {
     }
 
     // One choice out of several as a row of joined buttons (like a combo,
-    // items separated by '\0', list ended by "\0\0"); returns true on a change
-    inline bool Segmented(const char* id, int* v, const char* itemsZ) {
+    // items separated by '\0', list ended by "\0\0"); returns true on a change;
+    // tips: optional tooltip per item (nullptr entries: none)
+    inline bool Segmented(const char* id, int* v, const char* itemsZ, const char* const* tips = nullptr) {
         bool ch = false;
         ImVec4 on = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(1.0f, ImGui::GetStyle().ItemSpacing.y));
@@ -499,6 +500,7 @@ namespace tw {
             char lbl[160];
             snprintf(lbl, sizeof(lbl), "%s##%s_%d", p, id, i);
             if (ImGui::Button(lbl) && !sel) { *v = i; ch = true; }
+            if (tips && tips[i] && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tips[i]); }
             if (sel) { ImGui::PopStyleColor(); }
         }
         ImGui::PopStyleVar();
