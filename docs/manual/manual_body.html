@@ -35,7 +35,7 @@
   <div class="l1"><a href="#s18">18 Fehlersuche</a></div>
   <div class="l2"><a href="#s18-1">USB und Datenverlust prüfen</a></div>
   <div class="l1"><a href="#s19">19 Anhang</a></div>
-  <div class="l2"><a href="#s19-1">Dateien und Ordner</a> · <a href="#s19-2">CSV-Spalten</a></div>
+  <div class="l2"><a href="#s19-1">Dateien und Ordner</a> · <a href="#s19-2">CSV-Spalten</a> · <a href="#s19-5">Messverfahren und Normbezug</a></div>
   <div class="l2"><a href="#s19-3">Glossar</a> · <a href="#s19-4">Herkunft und Lizenzen</a></div>
 </div>
 
@@ -462,6 +462,7 @@ sdrpp</pre></li>
 </table>
 <p>Raw BER, CRC-Fehler und Re-locks gibt es nur mit dem eingebauten Decoder. Der oberste rote Wert erscheint zusätzlich in der Meldezeile. Darunter folgen <b>Verläufe (10 min)</b> – Pegel, MER und Frequenzfehler der letzten 10 Minuten mit dem aktuellen Wert und Minimum/Maximum (offensichtliche Anlaufwerte bleiben weg) – und <b>Letzte Analyse-Ergebnisse</b>: <span class="ui">ACP (±25 kHz)</span> (schlechtere Seite, grün bis −60 dBc, sonst rot; „*“ = empfängerbegrenzt, siehe <a href="#s3-2">3.2</a>), <span class="ui">Belegte Bandbreite</span>, <span class="ui">Burstlänge / Rampen</span> und <span class="ui">Stärkstes Echo</span>. Sie stammen aus den Ansichten TX-Spektrum, Burst und Mehrwege und zeigen „noch nicht gemessen“, bis die Analyse einmal gelaufen ist. Die Spalte scrollt nie: Reicht die Höhe nicht, werden die Verläufe flacher, und es entfallen zuerst die Analyse-Ergebnisse, dann die Verläufe (die es auch als eigene Ansicht gibt).</p>
 <p><b>Softkeys:</b> <span class="ui">Statistik zurücksetzen</span> (Reset statistics) setzt Summen und Statistiken zurück. <span class="ui">Ereignisse</span> (Events) zeigt die Ereignisliste in der Hauptansicht, seitenweise (<span class="ui">&lt; Seite 1/3 &gt;</span>). <span class="ui">Zelldetails</span> (Cell details) zeigt dort die Zellendaten und die CRC-Fehlerquote je logischem Kanal. Beide sind EIN/AUS-Tasten statt eigener Fenster; ein zweiter Druck oder eine Ansicht kehrt zur Ansicht zurück. <span class="ui">CSV-Log starten</span> schreibt jede Sekunde eine Zeile in den Log-Ordner (siehe <a href="#s19-2">Anhang</a>), dazu Dateien für Ereignisse, Stationen, Verkehr und weitere Träger; <span class="ui">CSV-Log beenden</span> schließt sie. <span class="ui">I/Q-Aufnahme</span> (I/Q recording) zeichnet das ganze vom SDR empfangene Band als WAV-Datei auf (Basisband, Ordner und Abtastformat unter <span class="ui">Einstellungen</span> → <span class="ui">Audio &amp; Aufnahme</span>); bei EIN stehen Laufzeit und Dateigröße auf der Taste. Ist das Aufnahmemodul aus, wird es eingeschaltet. Bei 4 GB hält die Aufnahme selbst an, denn größere WAV-Dateien sind nicht lesbar (bei 12 MS/s und Int16 nach etwa 85 s). Start, Stopp und Fehler stehen in den Ereignissen. Nach dem Ende eines CSV-Logs oder einer I/Q-Aufnahme und nach einem Bericht nennt die Meldezeile 30 s lang die Datei (<span class="ui">CSV-Log gespeichert:</span>, <span class="ui">I/Q-Aufnahme gespeichert:</span>, <span class="ui">Bericht erstellt:</span>) mit der Taste <span class="ui">Ordner öffnen</span>. <span class="ui">Bericht erstellen</span> siehe <a href="#s15">Kapitel 15</a>.</p>
+<p><b>Normbezug:</b> Welche Werte nach Norm gemessen werden und welche nur Richtwerte sind, steht im Anhang <a href="#s19-5">Messverfahren und Normbezug</a> (<a href="#n-freq">Frequenzfehler</a>, <a href="#n-mod-dl">Modulationsgenauigkeit</a>, <a href="#n-evm">schnelle Modulationswerte</a>).</p>
 <h2>Bereich Measurements (klassische Ansicht)</h2>
 <p>Die klassische Ansicht zeigt im Bereich <span class="ui">Measurements</span> ausführlichere Werte. In der Messgeräte-Ansicht stehen Pegelkalibrierung und Frequenzreferenz unter <span class="ui">Einstellungen</span> → <span class="ui">Kalibrierung &amp; Referenz</span> (<a href="#s3-3">3.3</a>), <span class="ui">Calibrate SDR</span> im Modus <span class="ui">Abgleich</span>, Eingangsrate und Audio-Aussetzer in den Messwerten (Abschnitt <span class="ui">System</span>), die Ereignisliste hinter dem Softkey <span class="ui">Ereignisse</span> und die CRC-Tabelle unter <span class="ui">Zelldetails</span>.</p>
 <table>
@@ -473,7 +474,7 @@ sdrpp</pre></li>
 <tr><td>I/Q imbalance (IRR)</td><td>Spiegelfrequenzunterdrückung des Senders aus einem I/Q-Modell.</td><td>&gt; 30 dB</td></tr>
 <tr><td>Error split</td><td>Fehler aufgeteilt in Phase und Amplitude; deutlich mehr Phase deutet auf Phasenrauschen.</td><td></td></tr>
 <tr><td>Carrier offset</td><td>Frequenzfehler der Zelle in Hz und ppm gegen die Sollfrequenz (SYSINFO). Enthält den Fehler des SDR selbst.</td><td>BS ±0,2 ppm bis 520 MHz, ±0,1 ppm darüber (TS 100 394-1, 7.3.2)</td></tr>
-<tr><td>Frequency reference</td><td>Womit das SDR läuft: <span class="ui">SDR internal</span>, <span class="ui">External 10 MHz</span> oder <span class="ui">Calibrated (XO corr.)</span>. Nur mit Referenz wird der Frequenzfehler gegen die Grenze bewertet; sonst steht „indicative“ (Richtwert), weil die Norm für den Messempfänger ±0,02 ppm verlangt (B.1.2.1). Die Referenz muss auch im SDR eingestellt sein: USRP/B2xx unter <span class="ui">Source</span> → <span class="ui">Clock</span> = external; beim Pluto+ ist der Referenzeingang eine Firmware-Einstellung.</td><td></td></tr>
+<tr><td>Frequency reference</td><td>Womit das SDR läuft: <span class="ui">SDR internal</span>, <span class="ui">External 10 MHz</span> oder <span class="ui">Calibrated (XO corr.)</span>. Nur mit Referenz wird der Frequenzfehler gegen die Grenze bewertet; sonst steht „indicative“ (Richtwert), weil die Norm für den Messempfänger ±0,02 ppm verlangt, über 520 MHz ±0,01 ppm (B.1.2.1). Die Referenz muss auch im SDR eingestellt sein: USRP/B2xx unter <span class="ui">Source</span> → <span class="ui">Clock</span> = external; beim Pluto+ ist der Referenzeingang eine Firmware-Einstellung.</td><td></td></tr>
 <tr><td>Modulation accuracy (TS 100 394-1, 10.1.3)</td><td>Eigener Messpfad nach Prüfnorm: TETRA-Filter (Wurzel-Kosinus 0,35, 33 Symbole), pro Burst ein Satz Frequenz, Phase, Takt, Amplitude und Ursprungsversatz, ohne Regelschleifen. Eine Amplitudenänderung über den Burst wird nicht ausgeglichen; sie gehört zum Vektorfehler (Modell aus TS 100 392-2, 6.6.1.2). Die idealen Symbole sind exakt: Verwendet werden nur Bursts, deren Blöcke die Prüfsumme bestehen; sie werden Bit für Bit neu kodiert (Sprach-Bursts bleiben außen vor, Dekodierung und Mithören laufen normal weiter). Der Vektorfehler wird wie in der Norm nur aus normalen Downlink-Bursts mit Trainingssequenz 1 gebildet (10.1.2), die Frequenz aus allen gemessenen Bursts. Anzeige über die letzten 200 Bursts: RMS-Vektorfehler (Mittel und schlechtester Burst), Spitzen-Vektorfehler, Restträger, Frequenz. „Indicative“ (Richtwert), solange weniger als 200 Bursts vorliegen, die Verstärkung nicht gehalten ist oder (für die Frequenz) keine Referenz gewählt ist. Weichen die Phasenausgleichsbits der Basisstation von TS 100 392-2 9.4.4.3.6 ab, wird das gemeldet; die gesendeten Bits werden für die Referenz verwendet. Die bisherige Anzeige heißt jetzt <span class="ui">decoder EVM</span> (schnell, nach den Regelschleifen, zu optimistisch).</td><td>RMS &lt; 10 % in jedem Burst, Spitze &lt; 30 %, Restträger &lt; 5 % (7.3.1.2)</td></tr>
 <tr><td>Symbol clock</td><td>Abweichung des Symboltakts in ppm (Sender + SDR-Takt).</td><td>einige ppm</td></tr>
 <tr><td>Input rate</td><td>tatsächlich ankommende Abtastrate (60-s-Regression); negative Abweichung = verlorene Abtastwerte.</td><td>±(Unsicherheit)</td></tr>
@@ -639,6 +640,7 @@ sdrpp</pre></li>
 </ul>
 <p>Der Softkey <span class="ui">Kanalraster</span> (Channel raster, Standard EIN; klassische Ansicht: <span class="ui">25 kHz channel raster in the spectrum</span>) zeichnet im Spektrum über dem Wasserfall gestrichelte Kanalgrenzen bei ±12,5 und ±37,5 kHz um den TETRA-Kanal. Das Spektrum über dem Wasserfall lässt sich unter <span class="ui">Einstellungen</span> → <span class="ui">Anzeige &amp; Bedienung</span> → <span class="ui">Display</span> → <span class="ui">Spectrum averaging</span> mitteln: Zeitkonstante in Sekunden (nach dieser Zeit hat ein Sprung 63 % erreicht, nach der fünffachen Zeit 99 %); <span class="ui">Power</span> mittelt die Leistung und zeigt richtige Pegel, <span class="ui">Log (dB)</span> mittelt die dB-Werte (Rauschen erscheint dabei etwa 2,5 dB zu niedrig). <span class="ui">Max hold</span> zeigt eine zweite Kurve mit dem Maximum, die mit der eingestellten Rate in dB/s abfällt (0 = halten bis zum Ausschalten). Für Messungen ist diese Ansicht mit <span class="ui">Avg</span> gedacht.</p>
 <p>In der ACP-Tabelle stehen je Abstand (±25/50/75 kHz) der untere und obere Wert, die Grenze und der Messboden. Ein „*“ markiert Werte, die weniger als 3 dB über dem Messboden liegen – der wahre Wert kann niedriger sein. Liegt der Kanal näher als 15 kHz an der Mittenfrequenz des SDR, warnt eine rote Zeile: Der Gleichanteil des Empfängers verfälscht dann I/Q-Offset und Trägerrest; das SDR mindestens ~100 kHz daneben abstimmen.</p>
+<p><b>Normbezug:</b> <a href="#n-acp">Nachbarkanalleistung durch Modulation</a> im Anhang.</p>
 <div class="box warn"><b class="t">Grenzen der Messung</b>Die Nachbarkanalmessung ist durch Dynamik und Phasenrauschen des SDR begrenzt – typischerweise −60 bis −70 dBc. Für Werte am Grenzwert ein starkes, sauberes Signal und eine niedrige Verstärkung verwenden, den Pegel mit einem Dämpfungsglied nahe an die Vollaussteuerung bringen und den Messboden speichern. Werte weniger als 3 dB über dem Messboden markiert das Programm (siehe „empfängerbegrenzt“, <a href="#s3-2">3.2</a>).</div>
 </div>
 <div><figure><img src="shots/inst_txa_main.png"><figcaption>Abb. 11 – Ansicht <span class="ui">TX-Spektrum (ACP)</span>: gemessenes Spektrum, ideales TETRA-Spektrum (dünn) und ACP-Fenster (synthetische Testzelle, Kanal auf der SDR-Mitte).</figcaption></figure></div>
@@ -661,6 +663,7 @@ sdrpp</pre></li>
 <p>Der Reiter <span class="ui">Frequency stability</span> zeigt die Abweichung zwischen empfangenem Träger und SYSINFO-Frequenz in ppb über die Zeit und die <b>Allan-Abweichung</b>: wie stark die Frequenz im Mittel über 1 s, 2 s, 4 s … schwankt. Ein Abfall mit der Mittelungszeit ist normales Messrauschen; ein Wiederanstieg bei langen Zeiten zeigt Drift (Temperatur, Alterung).</p>
 <div class="cols"><div>
 <div class="box info"><b class="t">Aussagekräftig nur mit Referenz</b>Der Wert enthält Basisstation und SDR. Ohne GPS-gestützte Referenz am SDR misst man vor allem den eigenen Quarz.</div>
+<p><b>Normbezug:</b> keine ETSI-Grenze für die Allan-Abweichung; die Grenze je Burst steht unter <a href="#n-freq">Trägerfrequenzfehler</a>.</p>
 <p><b>Lesen der Grafik:</b> Oben der Frequenzverlauf, unten die Allan-Abweichung doppelt logarithmisch. Ausgewertet wird der längste lückenlose Abschnitt; Sekunden ohne Synchronisation unterbrechen ihn.</p>
 </div><div><figure><img src="shots/inst_stability.png" style="max-height:105mm"><figcaption>Abb. 13 – Frequenzverlauf und Allan-Abweichung.</figcaption></figure></div></div>
 
@@ -718,13 +721,14 @@ sdrpp</pre></li>
 <h3>Rampen-Spektrum (Schalttransienten)</h3>
 <p>Beim Ein- und Ausschalten entstehen die meisten Störungen in den Nachbarkanälen. <span class="ui">Rampenspektrum</span> misst die Kanalleistung bei −50, −25, ±0, +25, +50 kHz in 1,8-ms-Fenstern beim Anstieg, in der Mitte und beim Abfall, bezogen auf die Mitte. Orange: Rampe mehr als 6 dB über der Mitte (Splatter).</p>
 <p><b>Nach Norm (ab v0.21.1):</b> Die Zeile <span class="ui">Switching transients (peak, ±25 kHz)</span> misst die Spitzenleistung durch das TETRA-Filter bei −25 und +25 kHz über die ganze Anstiegs- und Abfallzeit. Die erste Zeile (<span class="ui">mean</span>) ist wie in TS 100 394-1 8.4 die Spitze jedes Bursts, gemittelt über die Bursts; sie wird gegen die Grenze bewertet. Die zweite Zeile (<span class="ui">max hold</span>) ist der Maximalwert seit dem letzten Zurücksetzen (TS 100 392-2 6.4.2.2.2); über der Grenze wird sie gelb. Grenze −50 dBc, für MS der Leistungsklassen 4/4L −45 dBc (Auswahl unter <span class="ui">Time mask</span>). Die Hüllkurve der Burst-Analyse läuft jetzt durch das TETRA-Filter (Wurzel-Kosinus 0,35, 33 Symbole), wie TS 100 392-2 6.4.5 es verlangt. Die <span class="ui">Time mask</span> prüft nach Tabelle 6.8 / Bild 6.3: Anstieg innerhalb t1 (16 Symbole), Abfall innerhalb t3 (15 Symbole), höchstens +6 dBc in t1 und +3 dBc in t3, außerhalb Lmin (MS −70 dBc, BS −40 dBc, jeweils höchstens bis −36 dBm). Liegt der Messboden über Lmin, wird das angezeigt. Standard für die Mittelung: 200 Bursts (TS 100 394-1 8.1.1.1 b1 und 8.4). Für die Nachbarkanalleistung gibt es unter <span class="ui">ACP limits</span> Vorgaben nach Tabelle 7.1–7.3.</p>
+<p><b>Normbezug:</b> <a href="#n-mask">Zeitmaske</a>, <a href="#n-off">Leistung außerhalb des Bursts</a> und <a href="#n-trans">Schalttransienten</a> im Anhang.</p>
 <h3>Störpegel auf dem Uplink</h3>
 <p><span class="ui">Noise between bursts</span> misst die Leistung im Kanal, während niemand sendet – auf dem Uplink eines Relais also dessen Empfangsrauschen und Störungen. Darunter zeigt <span class="ui">Noise history</span> den Verlauf (Zeitraum unter <span class="ui">Span</span>, bis 24 h) – Störer, die das Relais „taub“ machen, fallen so auf; ein <a href="#s14">Alarm</a> kann darauf reagieren. Ohne Pausen zwischen den Bursts (Dauerträger) gibt es keinen Wert.</p>
 <div class="box warn"><b class="t">Sender nie direkt anschließen</b>Ein Handfunkgerät nie ohne ausreichende Dämpfung (z. B. 60–70 dB, belastbares Dämpfungsglied) an das SDR anschließen. Für Messungen genügt meist eine Antenne in einigen Metern Abstand.</div>
 
 <h3>Modulationsgenauigkeit und Frequenzfehler der Uplink-Bursts</h3>
 <p>Ist unter <span class="ui">Time mask</span> → <span class="ui">Station</span> „Mobile station (uplink)“ gewählt, misst die Burst-Analyse zusätzlich jeden Uplink-Burst wie TS 100 394-1 10.1.3 und 10.2.1: TETRA-Filter, Modell aus TS 100 392-2 6.6.1.2 mit Symbolzeitpunkt, Frequenz, Restträger C0 und Amplitude C1 je Burst. Eine Amplitudenänderung über den Burst wird nicht ausgeglichen, sie zählt zum Vektorfehler. Burst-Art und Lage werden an der Trainingssequenz erkannt (normaler Uplink-Burst mit Trainingssequenz 1 oder 2, Steuer-Burst). Die idealen Symbole S(k) stammen aus den dekodierten Blöcken: Ist die Zelle bekannt, werden die Blöcke mit Prüfsumme neu kodiert („CRC-checked“); bei Sprache oder fehlerhaften Blöcken stammen sie aus den Symbolentscheidungen.</p>
-<p>Angezeigt wird über die letzten 200 Bursts, in drei getrennten Gruppen: <b>NUB TS1, S(k) CRC-checked</b> – nur hier gibt es ein Urteil gegen die Grenzen aus 7.3.1.2 (RMS &lt; 10 % in jedem Burst, Spitze &lt; 30 % in jedem Symbol, Restträger &lt; 5 %), denn die Norm misst normale Uplink-Bursts mit Trainingssequenz 1 (10.1.1); <b>NUB TS1, S(k) from decisions</b> – Richtwert, weil eine falsche Entscheidung einen Teil des Fehlers verdeckt; <b>Other bursts (TS2, CB)</b> – von 10.1.1 nicht erfasst, ohne Urteil. Der Frequenzfehler df (10.2.1) gilt für jeden Burst, Grenze für ein Endgerät ±100 Hz (7.3.2.2); er wird nur mit externer oder kalibrierter Referenz gegen die Grenze geprüft. Wird der Downlink der Zelle gleichzeitig dekodiert, zeigt <span class="ui">MS vs. BS</span> den Fehler des Endgeräts gegenüber der Basisstation: Der Fehler des Downlinks wird auf die Uplink-Frequenz umgerechnet und abgezogen, damit fällt der Fehler des SDR heraus.</p>
+<p>Angezeigt wird über die letzten 200 Bursts, in drei getrennten Gruppen: <b>NUB TS1, S(k) CRC-checked</b> – nur hier gibt es ein Urteil gegen die Grenzen aus 7.3.1.2 (RMS &lt; 10 % in jedem Burst, Spitze &lt; 30 % in jedem Symbol, Restträger &lt; 5 %), denn die Norm misst normale Uplink-Bursts mit Trainingssequenz 1 (10.1.1); <b>NUB TS1, S(k) from decisions</b> – Richtwert, weil eine falsche Entscheidung einen Teil des Fehlers verdeckt; <b>Other bursts (TS2, CB)</b> – von 10.1.1 nicht erfasst, ohne Urteil. Normbezug: <a href="#n-mod-ul">Modulationsgenauigkeit des Endgeräts</a> und <a href="#n-freq">Trägerfrequenzfehler</a> im Anhang. Der Frequenzfehler df (10.2.1) gilt für jeden Burst, Grenze für ein Endgerät ±100 Hz (7.3.2.2); er wird nur mit externer oder kalibrierter Referenz gegen die Grenze geprüft. Wird der Downlink der Zelle gleichzeitig dekodiert, zeigt <span class="ui">MS vs. BS</span> den Fehler des Endgeräts gegenüber der Basisstation: Der Fehler des Downlinks wird auf die Uplink-Frequenz umgerechnet und abgezogen, damit fällt der Fehler des SDR heraus.</p>
 
 <!-- ============================================================ -->
 <h1 id="s13"><span class="num">13</span>Mehrwegeempfang</h1>
@@ -736,6 +740,7 @@ sdrpp</pre></li>
   <li><b>Extra delay spread:</b> zusätzliche Laufzeitstreuung gegenüber dem idealen Signal.</li>
 </ul>
 <p>Erkannt werden Echos von etwa 55 µs (17 km Umweg) bis 222 µs; kürzere verbreitern nur den Hauptpfad. TETRA-Empfänger verkraften Echos bis etwa ¼ Symbol (14 µs) ohne Verlust. <span class="ui">Averaging</span>: 2 s für Fahrten, 60 s oder unbegrenzt für feste Standorte.</p>
+<p><b>Normbezug:</b> kein Messverfahren in der Norm, siehe <a href="#n-mp">Mehrwegeempfang</a> im Anhang.</p>
 </div>
 <div><figure><img src="shots/inst_multipath.png"><figcaption>Abb. 17 – Ansicht <span class="ui">Mehrwege</span>: Profil mit einem Echo bei 111 µs (synthetisches Testsignal).</figcaption></figure></div>
 </div>
@@ -1049,6 +1054,122 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>cell_match</code>, <code>gps_fix</code>, <code>lat</code>, <code>lon</code>, <code>alt_m</code>, <code>speed_kmh</code>, <code>sats</code>, <code>hdop</code></td><td>Zellsperre und Position</td></tr>
 <tr><td><code>ts1_traffic_pct … ts4_traffic_pct</code></td><td>Verkehrsanteil je Zeitschlitz</td></tr>
 <tr><td><code>carrier_vs_sysinfo_hz</code></td><td>Träger minus SYSINFO-Frequenz</td></tr>
+</table>
+
+<h2 id="s19-5">Messverfahren und Normbezug</h2>
+<p>Für jede Messgröße steht hier, worauf sie sich stützt: Norm, Abschnitt und Seite, eine kurze Erklärung, was die Norm verlangt, wie das Programm misst und wo es vom Prüfverfahren abweicht. Die Texte geben die Normen sinngemäß wieder; maßgeblich ist immer das Original. Die Prüfverfahren der Norm setzen ein Messsystem mit Kabelanschluss und ein Gerät im Testbetrieb voraus. Das Programm misst dagegen am laufenden Netz über die Luft mit einem SDR. Auch eine Messung „nach Prüfverfahren“ ist deshalb keine Konformitätsprüfung.</p>
+<table class="plain">
+<tr><th style="width:12%">Kürzel</th><th>Norm (jeweils neueste Ausgabe)</th></tr>
+<tr><td>[N1]</td><td>ETSI TS 100 394-1 V4.1.1 (2021-03): TETRA, Prüfspezifikation, Teil 1: Funk</td></tr>
+<tr><td>[N2]</td><td>ETSI TS 100 392-2 V3.10.1 (2023-03): TETRA V+D, Teil 2: Luftschnittstelle</td></tr>
+<tr><td>[N3]</td><td>ETSI TS 100 392-7 V4.2.1 (2026-04): TETRA V+D, Teil 7: Sicherheit (nur für die Anzeige der Verschlüsselung, keine Messgröße)</td></tr>
+</table>
+<p>„S.“ ist die Seite im ETSI-PDF. Die harmonisierten Normen EN 300 394-1 und EN 300 392-2 sind ältere Ausgaben derselben Teile. Einordnung: <span class="grade g1">Prüfverfahren</span> gemessen wie in der Norm beschrieben (Abweichungen genannt) · <span class="grade g2">Normgrenze, vereinfacht</span> Grenzwert aus der Norm, Messung vereinfacht, daher nur Richtwert · <span class="grade g3">ohne Normbezug</span> eigene Hilfsgröße.</p>
+
+<table class="norm" id="n-freq">
+<tr><th colspan="2">Trägerfrequenzfehler</th></tr>
+<tr><td>Im Programm</td><td><span class="ui">Trägerablage</span> (<a href="#s6">6</a>), <span class="ui">Mod. accuracy 10.1.3</span> → Frequenz (<a href="#s6">6</a>), Uplink <span class="ui">df</span> und <span class="ui">MS vs. BS</span> (<a href="#s12">12</a>), Zeiger <span class="ui">Frequenzfehler</span> (<a href="#s3-2">3.2</a>)</td></tr>
+<tr><td>Norm</td><td>Definition und Grenzen: [N1] 7.3.2.1, 7.3.2.2 (S. 51). Messverfahren: Endgerät [N1] 10.2.1 (S. 72), Basisstation [N1] 10.2.2 (S. 73). Anforderung an den Messempfänger: [N1] B.1.2.1 (S. 115). Signalmodell für die Phase: [N2] 6.6.1.2 (S. 102).</td></tr>
+<tr><td>Kurz erklärt</td><td>Der Frequenzfehler ist der Unterschied zwischen der tatsächlich gesendeten und der Sollfrequenz. Die Norm bestimmt ihn für jeden Burst einzeln aus der Phasendrehung von Symbol zu Symbol, gemittelt über den Burst, und wiederholt das für 200 Bursts. Jeder einzelne Burst muss die Grenze einhalten. Damit das Ergebnis stimmt, muss der Messempfänger selbst auf ±0,02 ppm genau sein (über 520 MHz ±0,01 ppm).</td></tr>
+<tr><td>Grenze</td><td>Basisstation ±0,2 ppm bis 520 MHz, ±0,1 ppm darüber; Endgerät ±100 Hz; jeweils in jedem Burst, unter Normalbedingungen.</td></tr>
+<tr><td>So misst das Programm</td><td><span class="ui">Trägerablage</span>: Frequenz der Trägerregelung des Demodulators, einmal je Sekunde, gegen die in SYSINFO angekündigte Frequenz. <span class="ui">Mod. accuracy</span>: eigener Messpfad, je Burst eine Frequenz aus der Anpassung an das Modell [N2] 6.6.1.2, angezeigt als Mittelwert und Streuung über die letzten 200 Bursts. Uplink: dasselbe je Uplink-Burst ([N1] 10.2.1), zusätzlich der größte Betrag.</td></tr>
+<tr><td>Abweichungen</td><td>Bewertet wird nur mit Frequenzreferenz „extern 10 MHz“ oder „kalibriert“, weil der interne Quarz eines SDR die ±0,02 ppm nicht erreicht. Im Downlink wird der Mittelwert über die Bursts gezeigt, nicht jeder einzelne Burst gegen die Grenze geprüft. Gemessen wird am laufenden Netz über die Luft, nicht im Testbetrieb mit Prüfsignal T1, nur auf dem gerade genutzten Kanal (die Norm prüft niedrigsten, mittleren und höchsten Kanal) und nicht unter Extrembedingungen.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g2">Normgrenze, vereinfacht</span> <span class="ui">Trägerablage</span> · <span class="grade g1">Prüfverfahren</span> <span class="ui">Mod. accuracy</span> und Uplink <span class="ui">df</span></td></tr>
+</table>
+
+<table class="norm" id="n-mod-dl">
+<tr><th colspan="2">Modulationsgenauigkeit der Basisstation (Downlink)</th></tr>
+<tr><td>Im Programm</td><td><span class="ui">Mod. accuracy 10.1.3</span> (<a href="#s6">6</a>, klassische Ansicht: <span class="ui">Modulation accuracy</span>)</td></tr>
+<tr><td>Norm</td><td>Definition und Grenzen: [N1] 7.3.1.1, 7.3.1.2 (S. 51). Messverfahren: [N1] 10.1.2 und 10.1.3 (S. 71). Signalmodell und Vektorfehler: [N2] 6.6.1.1 (S. 101), 6.6.1.2 (S. 102). TETRA-Filter: [N1] B.1.2.2 (S. 115), [N2] 5.6 (S. 75). Eigenfehler des Messsystems: [N1] B.1.2.4 (S. 116). Phasenausgleichsbits: [N2] 9.4.4.3.6 (S. 170).</td></tr>
+<tr><td>Kurz erklärt</td><td>Die Norm vergleicht jedes gesendete Symbol mit dem Symbol, das ein idealer Sender gesendet hätte. Vorher werden je Burst Symbolzeitpunkt, Frequenz, Phase, Amplitude und Restträger geschätzt und herausgerechnet; was übrig bleibt, ist der Vektorfehler. Er erfasst alle Fehler des Senders zusammen: Filter, Modulator, Phasenrauschen und Nichtlinearität. Gemessen wird nur an normalen Downlink-Bursts mit Trainingssequenz 1, über 200 Bursts. Das Messsystem selbst darf höchstens 1 % RMS und 3 % Spitze beitragen.</td></tr>
+<tr><td>Grenze</td><td>RMS-Vektorfehler unter 10 % in jedem Burst, Spitzen-Vektorfehler unter 30 % in jedem Symbol, Restträger unter 5 % in jedem Burst; unter Normalbedingungen.</td></tr>
+<tr><td>So misst das Programm</td><td>Eigener Messpfad mit TETRA-Filter (Wurzel-Kosinus 0,35, 33 Symbole) und einem Parametersatz je Burst, ohne Regelschleifen. Die idealen Symbole stammen aus Blöcken, deren Prüfsumme stimmt und die Bit für Bit neu kodiert werden. Vektorfehler nur aus normalen Downlink-Bursts mit Trainingssequenz 1, Anzeige über die letzten 200 Bursts (Mittel, schlechtester Burst, Spitze, Restträger).</td></tr>
+<tr><td>Abweichungen</td><td>Sprach-Bursts bleiben außen vor, weil ihre idealen Symbole nicht sicher bekannt sind. Der Eigenfehler des SDR (Phasenrauschen, I/Q-Fehler, Rauschen) geht in das Ergebnis ein und wird nicht gegen [N1] B.1.2.4 nachgewiesen. Ausbreitung über die Luft (Echos, Schwund) erhöht den Vektorfehler. Nur der genutzte Kanal, keine Extrembedingungen. „Indicative“, solange weniger als 200 Bursts vorliegen oder die Verstärkung nicht gehalten ist.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g1">Prüfverfahren</span></td></tr>
+</table>
+
+<table class="norm" id="n-mod-ul">
+<tr><th colspan="2">Modulationsgenauigkeit des Endgeräts (Uplink)</th></tr>
+<tr><td>Im Programm</td><td>Burst-Analyse, Gruppen <span class="ui">NUB TS1, S(k) CRC-checked</span>, <span class="ui">NUB TS1, S(k) from decisions</span>, <span class="ui">Other bursts (TS2, CB)</span> (<a href="#s12">12</a>)</td></tr>
+<tr><td>Norm</td><td>Grenzen: [N1] 7.3.1.2 (S. 51). Messverfahren: [N1] 10.1.1 und 10.1.3 (S. 71). Signalmodell: [N2] 6.6.1.1 (S. 101), 6.6.1.2 (S. 102). Trainingssequenzen: [N2] 9.4.4.3.2 (S. 168).</td></tr>
+<tr><td>Kurz erklärt</td><td>Wie beim Downlink, aber am Endgerät: Die Norm misst normale Uplink-Bursts mit Trainingssequenz 1 über 200 Bursts. Das Endgerät steht dabei im Testbetrieb an einem Prüfsender, der ihm die Zelle vorgibt. Die Anforderung gilt bei höchster und bei niedrigster Sendeleistung.</td></tr>
+<tr><td>Grenze</td><td>wie Downlink: RMS unter 10 % in jedem Burst, Spitze unter 30 % in jedem Symbol, Restträger unter 5 %.</td></tr>
+<tr><td>So misst das Programm</td><td>Jeder Uplink-Burst wird an der Trainingssequenz erkannt und wie im Downlink angepasst. Ein Urteil gegen die Grenzen gibt es nur für normale Uplink-Bursts mit Trainingssequenz 1, deren ideale Symbole aus geprüften Blöcken stammen. Bursts mit Symbolen aus Entscheidungen und andere Burst-Arten werden getrennt und ohne Urteil gezeigt.</td></tr>
+<tr><td>Abweichungen</td><td>Kein Testbetrieb: Das Endgerät arbeitet am echten Netz mit der Leistung, die es selbst wählt. Symbole aus Entscheidungen verdecken einen Teil des Fehlers. Eigenfehler des SDR und Ausbreitung gehen wie im Downlink ein.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g1">Prüfverfahren</span> nur Gruppe <span class="ui">CRC-checked</span>; sonst <span class="grade g3">ohne Normbezug</span></td></tr>
+</table>
+
+<table class="norm" id="n-evm">
+<tr><th colspan="2">Schnelle Modulationswerte (Decoder)</th></tr>
+<tr><td>Im Programm</td><td><span class="ui">EVM rms / Spitze</span>, <span class="ui">Fehler Phase / Ampl.</span>, <span class="ui">Trägerrest</span>, <span class="ui">I/Q-Unsymmetrie (IRR)</span>, <span class="ui">MER</span> (<a href="#s6">6</a>), Zeiger <span class="ui">EVM rms</span> und <span class="ui">Trägerrest</span> (<a href="#s3-2">3.2</a>)</td></tr>
+<tr><td>Norm</td><td>Grenzwerte entlehnt aus [N1] 7.3.1.2 (S. 51); Begriffe aus [N2] 6.6.1.2 (S. 102).</td></tr>
+<tr><td>Kurz erklärt</td><td>Diese Werte entstehen laufend im Demodulator, nach dessen Regelschleifen und an allen Bursts. Sie reagieren sofort und eignen sich zum Abgleich, sind aber zu günstig, weil die Regelschleifen einen Teil des Fehlers ausgleichen. Der Trägerrest von 5 % entspricht −26 dB.</td></tr>
+<tr><td>Grenze</td><td>Richtwerte: EVM 10 % rms und 30 % Spitze, Trägerrest −26 dB; IRR 30 dB ist ein eigener Richtwert.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g2">Normgrenze, vereinfacht</span> EVM und Trägerrest · <span class="grade g3">ohne Normbezug</span> MER, Fehleraufteilung, IRR. Nach Norm bewertet wird nur <a href="#n-mod-dl">Mod. accuracy</a>.</td></tr>
+</table>
+
+<table class="norm" id="n-acp">
+<tr><th colspan="2">Nachbarkanalleistung durch Modulation (ACP)</th></tr>
+<tr><td>Im Programm</td><td>Ansicht <span class="ui">TX-Spektrum (ACP)</span> (<a href="#s9">9</a>), Analyse-Ergebnis <span class="ui">ACP (±25 kHz)</span> (<a href="#s6">6</a>), Zeiger <span class="ui">Nachbarkanal</span> (<a href="#s3-2">3.2</a>)</td></tr>
+<tr><td>Norm</td><td>Definition und Grenzen: [N1] 7.1.3.1, 7.1.3.2 mit Tabellen 7.1–7.3 (S. 36); gleiche Werte in [N2] 6.4.2.2.1, Tabellen 6.4 und 6.5 (S. 87). Messverfahren: [N1] 8.3 (S. 57–58). Eigenboden des Messsystems: [N1] B.1.2.3, Tabelle B.1 (S. 116).</td></tr>
+<tr><td>Kurz erklärt</td><td>Gemessen wird die mittlere Leistung, die in die Kanäle 25, 50 und 75 kHz neben dem Sollkanal fällt, jeweils durch das TETRA-Filter und bezogen auf die Sendeleistung. Die Norm misst nur im Nutzteil der Bursts (bei der Basisstation normale Downlink-Bursts mit Trainingssequenz 1) und mittelt über 200 Bursts. Das Messsystem selbst muss bei 25 kHz unter −70 dBc und bei 50/75 kHz unter −80 dBc bleiben.</td></tr>
+<tr><td>Grenze</td><td>unter 700 MHz: Endgeräte der Klassen 4/4L −55/−70/−70 dBc, alle anderen −60/−70/−70 dBc; über 700 MHz −55/−65/−65 dBc (bei 75 kHz −70 dBc für Basisstationen der Klassen 1–3 und Endgeräte der Klassen 1/1L). Nie strenger als −36 dBm.</td></tr>
+<tr><td>So misst das Programm</td><td>Gemitteltes Spektrum (Anzahl unter <span class="ui">Avg</span>), mit der Übertragungsfunktion des TETRA-Filters gewichtet, bei ±25/50/75 kHz bezogen auf die Kanalleistung durch dasselbe Filter. Werte nahe dem gespeicherten Messboden werden markiert.</td></tr>
+<tr><td>Abweichungen</td><td>Gemittelt wird über alle Bursts, nicht nur über den Nutzteil normaler Bursts mit Trainingssequenz 1. Dynamik und Phasenrauschen eines SDR erreichen den Eigenboden aus Tabelle B.1 meist nicht (siehe Kasten in <a href="#s9">9</a>). Die Regel „nie strenger als −36 dBm“ wird nicht angewendet. Die Vorgabe <span class="ui">&gt; 700 MHz</span> setzt bei 75 kHz −65 dBc, auch für die Klassen, für die −70 dBc gilt.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g2">Normgrenze, vereinfacht</span></td></tr>
+</table>
+
+<table class="norm" id="n-trans">
+<tr><th colspan="2">Nachbarkanalleistung durch Schalttransienten</th></tr>
+<tr><td>Im Programm</td><td>Burst-Analyse, Zeile <span class="ui">Switching transients (peak, ±25 kHz)</span> mit <span class="ui">mean</span> und <span class="ui">max hold</span> (<a href="#s12">12</a>)</td></tr>
+<tr><td>Norm</td><td>Definition und Grenzen: [N1] 7.1.4.1, 7.1.4.2 (S. 37); [N2] 6.4.2.2.2 (S. 87). Messverfahren: [N1] 8.4 (S. 58).</td></tr>
+<tr><td>Kurz erklärt</td><td>Beim Ein- und Ausschalten eines Bursts entstehen kurze Störungen in den Nachbarkanälen. Die Norm misst je Burst die Spitzenleistung bei ±25 kHz während Anstieg und Abfall, durch das TETRA-Filter und bezogen auf die Sendeleistung, und mittelt die Spitzen über 200 Bursts. [N2] formuliert dieselbe Grenze als Maximalwert („max hold“).</td></tr>
+<tr><td>Grenze</td><td>−50 dBc, für Endgeräte der Klassen 4/4L −45 dBc; nie strenger als −36 dBm.</td></tr>
+<tr><td>So misst das Programm</td><td>Spitze durch das TETRA-Filter bei −25 und +25 kHz über Anstieg und Abfall, Bezug ist die Kanalleistung im Nutzteil. <span class="ui">mean</span> mittelt die Spitzen über die eingestellten Bursts und wird bewertet; <span class="ui">max hold</span> zeigt den höchsten Wert seit dem Zurücksetzen. Die −36-dBm-Regel nutzt die unter <span class="ui">Time mask</span> eingetragene Sendeleistung.</td></tr>
+<tr><td>Abweichungen</td><td>Über die Luft; der Bezug ist die empfangene Kanalleistung, nicht die am Antennenanschluss gemessene Sendeleistung. Das Ergebnis ist durch Dynamik und Rauschboden des SDR begrenzt.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g1">Prüfverfahren</span></td></tr>
+</table>
+
+<table class="norm" id="n-mask">
+<tr><th colspan="2">Sendeleistung über der Zeit (Zeitmaske)</th></tr>
+<tr><td>Im Programm</td><td>Burst-Analyse, <span class="ui">Time mask</span> mit <span class="ui">Check against TS 100 392-2 6.4.5</span> (<a href="#s12">12</a>)</td></tr>
+<tr><td>Norm</td><td>Maske: [N2] 6.4.5.0 mit Bild 6.3 (S. 89), Tabelle 6.8 und 6.4.5.1/6.4.5.2 (S. 90). Grenzen: [N1] 7.1.1.2 b) (S. 35). Messverfahren: [N1] 8.1.1.1 b1) und b2) (S. 54), Basisstation 8.1.1.2 (S. 55).</td></tr>
+<tr><td>Kurz erklärt</td><td>Ein Burst darf nur in einem festgelegten Zeitfenster ansteigen und abfallen. Die Anstiegszeit t1 endet vor dem ersten Nutzsymbol, die Abfallzeit t3 beginnt nach dem letzten. Während t1 sind höchstens +6 dBc erlaubt, während t3 höchstens +3 dBc, außerhalb höchstens Lmin. Die Norm mittelt das Leistungsprofil durch das TETRA-Filter über 200 Bursts. Als 0-dB-Bezug dient die mittlere Leistung im Nutzteil.</td></tr>
+<tr><td>Grenze</td><td>Normaler Uplink-Burst t1 = 16, t2 = 231, t3 = 15 Symbole; Basisstation im unterbrochenen Betrieb t1 = 7, t2 = 246, t3 = 7 Symbole. Lmin: Endgerät −70 dBc, Basisstation −40 dBc, jeweils nie strenger als −36 dBm.</td></tr>
+<tr><td>So misst das Programm</td><td>Gemitteltes Profil durch das TETRA-Filter über die eingestellten Bursts (Standard 200). Die Lage der Nutzsymbole wird aus den −3-dB-Punkten des Profils bestimmt. Bewertet werden die Spitzen in t1 und t3 und der Höchstwert vor und nach der Maske.</td></tr>
+<tr><td>Abweichungen</td><td>Die Nutzsymbole werden nicht an der Trainingssequenz ausgerichtet. Liegt der Messboden über Lmin, wird nur bis zum Boden geprüft. Über die Luft lässt sich die −36-dBm-Regel nur mit eingetragener Sendeleistung anwenden. Die absolute Sendeleistung ([N1] 7.1.1.2 a, ±2 dB) misst das Programm nicht.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g1">Prüfverfahren</span> mit <span class="ui">Check against TS 100 392-2 6.4.5</span>; eigene Maske (Welligkeit, Rampe −20…−1 dBc in Symbolen, Länge −3 dB) <span class="grade g3">ohne Normbezug</span></td></tr>
+</table>
+
+<table class="norm" id="n-off">
+<tr><th colspan="2">Leistung außerhalb des Bursts</th></tr>
+<tr><td>Im Programm</td><td>Burst-Analyse, <span class="ui">Outside the burst</span> und Zeitmaske <span class="ui">outside</span> (<a href="#s12">12</a>)</td></tr>
+<tr><td>Norm</td><td>Definition und Grenzen: [N1] 7.1.2.1, 7.1.2.2 (S. 35). Messverfahren: [N1] 8.2 (S. 57). Eigenboden des Messsystems: [N1] B.1.2.5 (S. 116).</td></tr>
+<tr><td>Kurz erklärt</td><td>Zwischen seinen Bursts darf ein Sender kaum Leistung abgeben. Die Norm lässt das Gerät in nur einem Zeitschlitz je Rahmen senden und mittelt die Leistung in den drei folgenden, ruhigen Zeitschlitzen über 200 Zeitschlitze, ohne die Rampen. Das Messsystem muss dabei unter −80 dBc bleiben.</td></tr>
+<tr><td>Grenze</td><td>Endgerät −70 dBc, Basisstation −40 dBc; nie strenger als −36 dBm.</td></tr>
+<tr><td>So misst das Programm</td><td>Mittlere Leistung 3 bis 1,5 ms vor und nach dem Burst im gemittelten Profil; mit Normprüfung der Höchstwert außerhalb der Zeitmaske.</td></tr>
+<tr><td>Abweichungen</td><td>Kürzeres Fenster statt ganzer Zeitschlitze, und am echten Netz senden oft mehrere Zeitschlitze nacheinander. Der Rauschboden des SDR liegt meist über −70 dBc; dann zeigt das Programm „at the floor“.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g2">Normgrenze, vereinfacht</span></td></tr>
+</table>
+
+<table class="norm" id="n-mp">
+<tr><th colspan="2">Mehrwegeempfang</th></tr>
+<tr><td>Im Programm</td><td>Ansicht <span class="ui">Mehrwege</span>: <span class="ui">Strongest echo</span>, <span class="ui">Extra delay spread</span> (<a href="#s13">13</a>)</td></tr>
+<tr><td>Norm</td><td>Kein Messverfahren in der Norm. Bezug: Trainingssequenzen [N2] 9.4.4.3.2 (S. 168); Ausbreitungsmodelle für Empfängerprüfungen [N2] 6.8.3 mit Tabelle 6.60 (S. 119–120).</td></tr>
+<tr><td>Kurz erklärt</td><td>Das Programm schätzt aus der bekannten Trainingssequenz die Kanalimpulsantwort. Die Norm nutzt für ihre Empfängerprüfungen Modelle mit Echos, etwa ein Hügelland-Modell mit einem Echo nach 15 µs und ein Entzerrer-Prüfmodell mit Echos bis 99,3 µs. Daran lässt sich ablesen, welche Echos ein Empfänger noch verkraften soll.</td></tr>
+<tr><td>Einordnung</td><td><span class="grade g3">ohne Normbezug</span></td></tr>
+</table>
+
+<h3>Weitere Größen ohne Normbezug</h3>
+<table class="plain">
+<tr><th style="width:30%">Messgröße</th><th>Hinweis</th></tr>
+<tr><td>Pegel, Band, Empfangsgrenze, weitere Träger</td><td>Empfangspegel am SDR, keine Sendeleistung. Die Norm misst die Leistung am Antennenanschluss ([N1] 7.1.1, S. 34–35).</td></tr>
+<tr><td>Symboltakt</td><td>Abweichung vom Sollwert 18 000 Symbole/s (36 kbit/s mit 2 Bit je Symbol, [N2] 5.3, S. 73); enthält den Takt des SDR.</td></tr>
+<tr><td>Raw BER, CRC-Fehler, Re-locks</td><td>Empfangsqualität am Ort der Messung. Die Fehlerraten der Norm ([N2] 6.6.2.1, S. 103) sind Empfängerprüfungen unter Laborbedingungen und nicht vergleichbar.</td></tr>
+<tr><td>Belegte Bandbreite, −26-dB-Bandbreite, Schultern, Trägerlinie</td><td>Keine Grenzwerte in [N1]/[N2]. Die belegte Bandbreite (99 %) folgt der allgemeinen Definition der ITU (Vollzugsordnung für den Funkdienst, Nr. 1.153).</td></tr>
+<tr><td>Rampen-Spektrum, Burstlänge, Rampenzeiten, Welligkeit</td><td>Eigene Diagnosegrößen; die normgerechten Werte sind <a href="#n-trans">Schalttransienten</a> und <a href="#n-mask">Zeitmaske</a>.</td></tr>
+<tr><td>Übersteuerung, Linearitätsprüfung, Störpegel auf dem Uplink</td><td>Prüfungen des Messaufbaus bzw. Überwachung des Relais-Empfangskanals.</td></tr>
+<tr><td>Frequenzstabilität (Allan-Abweichung)</td><td>Übliches Maß der Frequenzmesstechnik (IEEE Std 1139), keine ETSI-Grenze. Die Grenze für einzelne Bursts steht unter <a href="#n-freq">Trägerfrequenzfehler</a>.</td></tr>
 </table>
 
 <h2 id="s19-3">Glossar</h2>
