@@ -37,8 +37,9 @@ public:
     bool isRunning() const { return running; }
     std::string status;
 
-    // freq: TETRA VFO; mcc/mnc/cc of the cell from the decoder (0: learn from BSCH)
-    void loop(bool enable, double freq, uint16_t mcc, uint16_t mnc, uint8_t cc) {
+    // freq: TETRA VFO; mcc/mnc/cc of the cell from the decoder (0: learn from BSCH);
+    // nominal: downlink frequency announced in SYSINFO (0: unknown)
+    void loop(bool enable, double freq, uint16_t mcc, uint16_t mnc, uint8_t cc, double nominal = 0.0) {
         bool sdr = gui::mainWindow.sdrIsRunning();
         double center = gui::waterfall.getCenterFrequency();
         double sr = sigpath::iqFrontEnd.getSampleRate();
@@ -48,6 +49,8 @@ public:
         if (!sdr) { status = "SDR stopped"; stop(); return; }
         if (!(sr > 0) || std::fabs(off) > sr / 2.0 - 20000.0) { status = "TETRA VFO outside the SDR span"; stop(); return; }
         scrReq.store((mcc || mnc) ? ::tetra_scramb_get_init(mcc, mnc, cc) : 0u);
+        tunedReq.store(freq);
+        nominalReq.store(nominal);
         if (!running) { start(off); }
         else if (std::fabs(off - curOffset) > 0.5) {
             curOffset = off;
@@ -111,7 +114,18 @@ public:
             ImGui::SetTooltip("Origin offset of the constellation relative to the signal amplitude\n"
                               "(carrier leakage of the transmitter), %.1f dB.", 20.0 * std::log10((std::max)(r.c0Mean, 1e-6)));
         }
-        tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled("+-%.1f Hz vs. the TETRA VFO (%d bursts)", r.freqStd, r.nFreq);
+        if (!std::isnan(r.errMaxAbs)) {
+            // TS 100 394-1 7.3.2.2: the limit applies to every burst (10.2.2: 200 bursts)
+            tw::Text("Frequency error:"); tw::SameTextColored(val, "%+.1f Hz", r.errMean);
+            tw::SameText(" max"); tw::SameTextColored(freqRef == 0 ? val : lim(r.errMaxAbs, r.errLimitHz + 1e-9), "%.1f Hz", r.errMaxAbs);
+            tw::SameTextDisabled("(+-%.0f Hz; %d of %d bursts outside)", r.errLimitHz, r.errOut, r.nFreq);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Frequency of every burst against the nominal frequency announced in SYSINFO\n"
+                                  "(TS 100 394-1 10.2.2). Limit (7.3.2.2): +-0.2 ppm in any burst, +-0.1 ppm above\n"
+                                  "520 MHz. Includes the error of the SDR: judged only with a frequency reference.");
+            }
+        }
+        else { tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled("+-%.1f Hz vs. the TETRA VFO (%d bursts)", r.freqStd, r.nFreq); }
         if (!std::isnan(r.clockPpm)) {
             tw::Text("Sample clock:"); tw::SameTextColored(std::fabs(r.clockPpm) > 50.0 ? warn : val, "%+.0f ppm", r.clockPpm);
             tw::SameTextDisabled("vs. symbol rate (compensated)");
@@ -194,6 +208,7 @@ private:
             }
             if (resetReq.exchange(false)) { eng.reset(); }
             eng.setCellScrambling(scrReq.load());
+            eng.setFrequencies(tunedReq.load(), nominalReq.load());
             eng.process(x, end - WIN);
             std::lock_guard<std::mutex> lck(resMtx);
             res = eng.stats();
@@ -203,6 +218,7 @@ private:
     TetraAnalysisTap* tap = nullptr;
     bool running = false;
     double curOffset = 0.0, resetOffset = 0.0;
+    std::atomic<double> tunedReq{ 0.0 }, nominalReq{ 0.0 };
     std::mutex ringMtx;
     std::vector<std::complex<float>> ring;
     uint64_t wIdx = 0;

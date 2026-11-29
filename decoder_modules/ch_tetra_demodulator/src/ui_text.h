@@ -115,6 +115,7 @@ namespace ui_text {
             { "UL mod. accuracy", "UL-Modulationsgenauigkeit" },
             { "UL mod. acc. (decisions)", "UL-Mod.-Genauigk. (Entscheidungen)" },
             { "UL frequency error", "UL-Frequenzfehler" },
+            { "Freq. error 10.2.2", "Frequenzfehler 10.2.2" },
             { "UL MS vs. BS", "UL MS gegen BS" },
             { "Symbol clock", "Symboltakt" },
             { "Raw BER", "Raw BER" },

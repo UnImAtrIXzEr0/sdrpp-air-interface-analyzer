@@ -4304,6 +4304,13 @@ private:
                 int s = (r.rmsMax < 0.10 && r.peakMax < 0.30 && r.c0Max < 0.05) ? ST_OK : ST_BAD;
                 measRow("Mod. accuracy 10.1.3", s, "10 / 30 %", "%.1f / %.0f %% (%d)", r.rmsMean * 100.0, r.peakMax * 100.0, r.n);
             }
+            if (r.nFreq > 0 && !std::isnan(r.errMaxAbs)) {
+                // TS 100 394-1 7.3.2.2 / 10.2.2: every burst within the limit
+                char limTxt[24];
+                snprintf(limTxt, sizeof(limTxt), "±%.0f Hz", r.errLimitHz);
+                if (freqRef == 0) { measRow("Freq. error 10.2.2", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+                else { measRow("Freq. error 10.2.2", r.errOut == 0 ? ST_OK : ST_BAD, limTxt, "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+            }
         }
         TetraBurstResult br = burstRun && burstAn.isRunning() ? burstAn.get() : TetraBurstResult();
         const TetraBurstResult::UlVem& uv = br.ulVem;
@@ -6250,7 +6257,9 @@ private:
         chanAn.loop(enabled && mpRun && vfo != nullptr, mainVfoFreq());
         {
             TetraMeasSnapshot vm = meas.get();
-            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc);
+            // nominal frequency only when the SYSINFO belongs to this carrier (absErrValid)
+            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc,
+                       vm.absErrValid && vm.dlFreq > 0 ? (double)vm.dlFreq : 0.0);
         }
         alarmLoop();
         {
