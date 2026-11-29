@@ -1228,6 +1228,11 @@ private:
         }
         else if (tw::SameSmallButton(CONCAT("Layout...##_tetra_layout_", _this->name))) { ImGui::OpenPopup(CONCAT("##_tetra_layout_pop_", _this->name)); }
         if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip("Layout presets: sections as tiles in a column next to the waterfall"); }
+        if (!_this->instUi) {
+            // visible way back from the classic layout to the instrument view
+            if (tw::SameSmallButton(CONCAT("Instrument view##_tetra_back_inst_", _this->name))) { _this->instUi = true; _this->saveInstConfig(); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the instrument view: modes and softkeys on the right"); }
+        }
         if (ImGui::BeginPopup(CONCAT("##_tetra_layout_pop_", _this->name))) {
             if (ImGui::MenuItem("Measuring station")) { _this->applyLayout(1); }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Constellation, measurements and trends as tiles on the right,\nstations & traffic below the waterfall (amateur radio mode)"); }
@@ -5305,6 +5310,8 @@ private:
         // offset-free EVM as well (EVM = 10^(-MER/20))
         float evm = compOriginOffset ? 100.0f * powf(10.0f, -m.merExclDb / 20.0f) : m.evmPct;
         bool good = m.valid && m.symSync && evm <= TetraConstellationView::RMS_LIMIT * 100.0f;
+        float evmPk = compOriginOffset ? m.evmPeakExclPct : m.evmPeakPct;
+        constView.peakWarn = good && evmPk >= TetraConstellationView::PEAK_LIMIT * 100.0f;
         constView.legendEvm = m.valid ? evm : NAN;
         constView.legendWhat = compOriginOffset ? "EVM w/o I/Q offset" : "EVM";
         // Colours follow the theme if it defines "Constellation*" keys (e.g. "RoSc light", "RoSc dark")
@@ -5322,6 +5329,7 @@ private:
             take("ConstellationRmsRing", p.rmsRing);
             take("ConstellationMarker", p.marker);
             take("ConstellationDotGood", p.dotGood);
+            take("ConstellationDotWarn", p.dotWarn);
             take("ConstellationDotBad", p.dotBad);
             take("ConstellationText", p.text);
             take("ConstellationIdeal", p.ideal);
