@@ -94,6 +94,7 @@ void MainWindow::init() {
 
     // Load menu elements
     gui::menu.order.clear();
+    std::set<std::string> menuNames;
     for (auto& elem : menuElements) {
         if (!elem.contains("name")) {
             flog::error("Menu element is missing name key");
@@ -114,6 +115,9 @@ void MainWindow::init() {
         Menu::MenuOption_t opt;
         opt.name = elem["name"];
         opt.open = elem["open"];
+        // a name twice in the list (start-up migration of v0.24) would draw the
+        // same menu twice under one ID: keep the first, the next save drops the rest
+        if (!menuNames.insert(opt.name).second) { continue; }
         gui::menu.order.push_back(opt);
     }
 

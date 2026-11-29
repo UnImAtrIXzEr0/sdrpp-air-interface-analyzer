@@ -91,6 +91,12 @@ static int rx_bcast(struct tetra_tmvsap_prim *tmvp, struct tetra_mac_state *tms)
 	uint32_t dl_freq, ul_freq;
 	int i;
 
+	/* Broadcast type (TS 100 392-2 V3.10.1 table 21.64): 00 SYSINFO, 01 ACCESS-DEFINE,
+	 * 10 SYSINFO-DA, 11 reserved. Only SYSINFO carries the cell parameters below;
+	 * decoding the others as SYSINFO gives a wrong frequency and cell. */
+	if (bits_to_uint(msg->l1h + 2, 2) != 0)
+		return -1;
+
 	memset(&sid, 0, sizeof(sid));
 	macpdu_decode_sysinfo(&sid, msg->l1h);
 	tmvp->u.unitdata.tdma_time.hn = sid.hyperframe_number;

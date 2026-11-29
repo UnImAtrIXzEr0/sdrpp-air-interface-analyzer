@@ -453,7 +453,9 @@ private:
         if (s.rxState == 2 && s.dlFreq > 0 && s.vfoFreqHz > 1e6) {
             // independent of AFC: where the carrier really is vs. where SYSINFO says
             s.absErrHz = s.vfoFreqHz + s.carrierOffsetHz - (double)s.dlFreq;
-            s.absErrValid = true;
+            // more than half a channel (12.5 kHz) away: not the carrier SYSINFO names
+            // (another carrier of the cell, or a misread broadcast) - no value
+            s.absErrValid = std::fabs(s.absErrHz) < 12500.0;
         }
         // ppm reference: DL frequency from SYSINFO when locked, otherwise the VFO frequency
         if (s.rxState == 2 && s.dlFreq > 0) {

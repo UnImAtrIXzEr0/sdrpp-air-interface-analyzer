@@ -51,6 +51,7 @@
 #include "tetra_help.h"
 #include <gui/touch.h>
 #include <gui/menus/source.h>
+#include <recorder_interface.h>
 #include "eval_view.h"
 #include "alarms.h"
 #include "report.h"
@@ -546,7 +547,7 @@ public:
         if (cmd == "inst") {
             // instrument UI: "ui 0|1", "mode 0..3", "view 0..6", "page 0|1 [0..3]|2" (main area: view,
             // cell details [sub page], events), "lang en|de", "settings <page>|-1",
-            // "rf 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
+            // "rf 0|1", "iqrec 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
             // "savemap <name> <lat> <lon> <km> <z>", "mapsdlg", "state" (tests, screenshots)
             std::string k = args.substr(0, args.find(' '));
             std::string v = args.find(' ') == std::string::npos ? "" : args.substr(args.find(' ') + 1);
@@ -565,6 +566,7 @@ public:
                 else { settingsPage = std::clamp(pg, 0, 11); settingsOpen = true; }
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
+            else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
             else if (k == "mapimg") {
                 if (v == "save") { mapImgReq = true; }
@@ -602,6 +604,8 @@ public:
                        ", \"menuDisabled\": " + (gui::mainWindow.menuDisabled ? "true" : "false") +
                        ", \"drivePoints\": " + std::to_string(drivePtsShown.load()) +
                        ", \"mapTextures\": " + std::to_string(mapTexShown.load()) +
+                       ", \"iqrec\": " + (iqRecOn.load() ? "true" : "false") +
+                       ", \"iqrecAvail\": " + (iqRecAvail.load() ? "true" : "false") +
                        ", \"overflow\": \"" + overflowText() + "\"}";
             }
             else { return "{\"status\": \"error\", \"message\": \"inst ui|mode|view|lang|settings|rf|drive|site|tiles|state <value>\"}"; }
@@ -1726,6 +1730,7 @@ private:
 
     void frameWork() {
         frameCount++;
+        iqRecLoop();
         refreshThemeValues();
         txaLoop();
         extraLoops();
@@ -3973,7 +3978,10 @@ private:
             int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? IV_COUNT - 1 : 0);
             softCompact = instMode == IM_MEASURE && nFull * (hMin + sp) > avail;
             int n = softCompact ? nFull - (IV_COUNT - 1) : nFull;
-            softH = std::clamp(avail / n - sp, hMin, hMax);
+            // compact and still short (Burst view at 700 px): keys a little lower
+            // than the normal frame height rather than a scrolling column
+            float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
+            softH = std::clamp(avail / n - sp, (std::min)(hFloor, hMin), hMax);
         }
         else { softH = hMax; }
         softCount = 0;
@@ -4049,6 +4057,10 @@ private:
             default: break;
             }
             if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            {
+                std::string rt = iqRecText();
+                if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
+            }
             if (softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
@@ -5140,6 +5152,99 @@ private:
         }
     }
 
+    // ---- I/Q recording with the recorder module ----
+    // instance of the recorder module ("" if there is none)
+    static std::string recorderInstance() {
+        for (auto& [n, inst] : core::moduleManager.instances) {
+            if (inst.module.info && std::string(inst.module.info->name) == "recorder") { return n; }
+        }
+        return "";
+    }
+    static bool recorderOn(const std::string& n) {
+        return !n.empty() && core::moduleManager.instanceEnabled(n) && core::modComManager.interfaceExists(n);
+    }
+    // a configuration from an older version can lack the recorder: create it ("Recorder")
+    // or switch it on, and keep the instances in the configuration like the Module Manager
+    bool ensureRecorder() {
+        std::string n = recorderInstance();
+        if (n.empty()) {
+            n = "Recorder";
+            if (core::moduleManager.instances.count(n) || core::moduleManager.createInstance(n, "recorder")) {
+                recorderErr = "The recorder module is not installed.";
+                return false;
+            }
+            core::moduleManager.postInit(n);
+        }
+        else if (!core::moduleManager.instanceEnabled(n)) { core::moduleManager.enableInstance(n); }
+        core::configManager.acquire();
+        json instances;
+        for (auto& [nm, inst] : core::moduleManager.instances) {
+            instances[nm]["module"] = inst.module.info->name;
+            instances[nm]["enabled"] = inst.instance->isEnabled();
+        }
+        core::configManager.conf["moduleInstances"] = instances;
+        core::configManager.release(true);
+        recorderErr.clear();
+        return true;
+    }
+    // softkey: start (baseband, settings of the recorder) or stop
+    void iqRecToggle() {
+        std::string n = recorderInstance();
+        if (iqRec.recording && recorderOn(n)) {
+            core::modComManager.callInterface(n, RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped");
+            return;
+        }
+        if (!ensureRecorder()) { meas.addEvent("I/Q recording: " + recorderErr); return; }
+        n = recorderInstance();
+        RecorderStatus st;
+        if (!recorderOn(n)) { meas.addEvent("I/Q recording: recorder not available"); return; }
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (!st.folderValid) {
+            meas.addEvent("I/Q recording: choose an existing folder (Settings > Audio & recording)");
+            settingsPage = 3;
+            settingsOpen = true;
+            return;
+        }
+        int mode = RECORDER_MODE_BASEBAND;
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_SET_MODE, &mode, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_START, nullptr, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (st.recording) {
+            char b[96];
+            snprintf(b, sizeof(b), "I/Q recording started (%.3f MS/s)", st.samplerate / 1e6);
+            meas.addEvent(b);
+        }
+        else { meas.addEvent("I/Q recording: could not start (folder writable? SDR running?)"); }
+    }
+    // every frame: state for the softkey; stops before the 4 GB limit of a WAV file
+    void iqRecLoop() {
+        int req = iqRecReq.exchange(0);
+        auto poll = [&]() {
+            iqRec = RecorderStatus();
+            std::string n = recorderInstance();
+            if (recorderOn(n)) { core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &iqRec); }
+        };
+        poll();
+        if ((req == 1 && !iqRec.recording) || (req == 2 && iqRec.recording)) { iqRecToggle(); poll(); }
+        // WAV: 32-bit sizes in the header (4 GiB); stop with some margin
+        if (iqRec.recording && iqRec.bytes >= 4000000000ull) {
+            core::modComManager.callInterface(recorderInstance(), RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped at the 4 GB limit of a WAV file");
+            iqRec.recording = false;
+        }
+        iqRecOn = iqRec.recording;
+        iqRecAvail = recorderOn(recorderInstance());
+    }
+    // softkey text right of the label: running time and size
+    std::string iqRecText() {
+        if (!iqRec.recording || iqRec.samplerate <= 0.0) { return ""; }
+        int sec = (int)(iqRec.samples / iqRec.samplerate);
+        char b[48];
+        snprintf(b, sizeof(b), "%02d:%02d  %.2f GB", sec / 60, sec % 60, iqRec.bytes / 1e9);
+        return b;
+    }
+
     // RF / Gain: what is needed often in operation, in a small window that stays
     // open next to the measurement: the RF gain and AFC & level with their live
     // values. The SDR itself (source, device, sample rate) is set in Settings > SDR.
@@ -5244,10 +5349,19 @@ private:
             sigpath::sourceManager.showSelectedMenu();
             sourcemenu::drawFrontEnd();
             break;
-        case 3:
+        case 3: {
             coreSection("Sinks", "Audio output", true);
-            if (gui::menu.entryInstance("Recorder")) { coreSection("Recorder", "Recording", true); }
+            // the recording section is always there; without a (switched on) recorder a button
+            std::string rn = recorderInstance();
+            if (recorderOn(rn) && gui::menu.entryInstance(rn)) { coreSection(rn.c_str(), "Recording", true); }
+            else {
+                coreSection(nullptr, "Recording", true);
+                tw::TextDisabled("%s", ui_text::T("The recorder module is off."));
+                if (ImGui::Button(ui_text::L("Switch the recorder on", "_inst_recon_" + name).c_str())) { ensureRecorder(); }
+                if (!recorderErr.empty()) { tw::TextColored(tc::warn(), "%s", recorderErr.c_str()); }
+            }
             break;
+        }
         case 4:
             coreSection(nullptr, "Operator and time correction", true);
             sourcemenu::drawStation();
@@ -7415,6 +7529,11 @@ private:
     int instPage = 0;
     int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
     bool rfOpen = false;     // RF / Gain window (instrument UI)
+    // I/Q recording softkey (recorder module): state of the last frame, request of "inst iqrec"
+    RecorderStatus iqRec;
+    std::atomic<bool> iqRecOn{ false }, iqRecAvail{ false };
+    std::atomic<int> iqRecReq{ 0 };
+    std::string recorderErr;
     bool instLeftReg = false;   // content column registered as left panel
     int instViewSeen = -1;      // mode*100+view last seen (an analysis starts with its view)
     // burst, multipath and TX analysis run only while their view is shown: all of

@@ -169,6 +169,11 @@ public:
         writer.setChannels((recMode == RECORDER_MODE_AUDIO && !stereo) ? 1 : 2);
         writer.setSampleType(sampleTypes[sampleTypeId]);
         writer.setSamplerate(samplerate);
+        {
+            static const int sampleBytes[] = { 1, 2, 4, 4 };   // wav::SampleType: uint8, int16, int32, float32
+            int ch = (recMode == RECORDER_MODE_AUDIO && !stereo) ? 1 : 2;
+            recBytesPerFrame = ch * sampleBytes[std::clamp<int>(sampleTypes[sampleTypeId], 0, 3)];
+        }
 
         // Open file
         std::string vfoName = (recMode == RECORDER_MODE_AUDIO) ? selectedStreamName : "";
@@ -591,10 +596,20 @@ private:
         else if (code == RECORDER_IFACE_CMD_STOP) {
             if (_this->recording) { _this->stop(); }
         }
+        else if (code == RECORDER_IFACE_CMD_GET_STATUS) {
+            RecorderStatus* st = (RecorderStatus*)out;
+            st->recording = _this->recording;
+            st->folderValid = _this->folderSelect.pathIsValid();
+            st->mode = _this->recMode;
+            st->samples = _this->recording ? _this->writer.getSamplesWritten() : 0;
+            st->samplerate = _this->samplerate;
+            st->bytes = st->samples * (uint64_t)_this->recBytesPerFrame;
+        }
     }
 
     std::string name;
     bool enabled = true;
+    int recBytesPerFrame = 4;   // bytes per sample frame of the current recording
     std::string root;
     char nameTemplate[1024];
 

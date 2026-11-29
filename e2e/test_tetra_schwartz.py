@@ -1038,6 +1038,61 @@ def test_no_scrollbars():
     return True
 
 
+def test_iq_recording():
+    """Softkey I/Q recording: a config without a Recorder instance (as after an
+    update) gets one when the key is pressed; the recording runs, shows in the
+    state and leaves a baseband WAV file after the stop."""
+    stats.test_start("test_iq_recording")
+    tmpdir = tempfile.mkdtemp(prefix="tetra_iqrec_")
+    rec = os.path.join(tmpdir, "baseband_438240500Hz_12-00-00_01-01-2026.wav")
+    if not upsample_recording(recording(), rec):
+        shutil.copyfile(recording(), rec)
+    cfg = get_base_config()
+    cfg["moduleInstances"].pop("Radio", None)
+    cfg["moduleInstances"].pop("Recorder", None)
+    cfg["streams"].pop("Radio", None)
+    cfg["moduleInstances"]["TETRA Analyzer"] = {"module": "ch_tetra_demodulator", "enabled": True}
+    cfg["moduleInstances"]["File Source"] = {"module": "file_source", "enabled": True}
+    cfg["source"] = "File"
+    cfg["File Source"] = {"path": rec, "filename": rec}
+    cfg["streams"]["TETRA Analyzer"] = {"muted": False, "sink": "None", "volume": 1.0}
+    cfg["showMenu"] = False
+    cfg["TETRA Analyzer"] = {"instUi": True, "hamMode": True, "startViewV21": True}
+    with SDRPPTestContext() as ctx:
+        ctx.write_configs(cfg)
+        if not ctx.start():
+            stats.test_fail("test_iq_recording", "SDR++ did not start")
+            return False
+        ctx.sleep(2.0)
+        ctx.module_cmd("File Source", "set_filename", rec)
+        ctx.sleep(1.5)
+        http_get(ctx.base_url, "/sdr/start")
+        ctx.sleep(2.0)
+        ctx.module_cmd("TETRA Analyzer", "inst", "mode 1")
+        ctx.module_cmd("TETRA Analyzer", "inst", "iqrec 1")
+        ctx.sleep(3.0)
+        st = ctx.module_cmd("TETRA Analyzer", "inst", "state") or {}
+        if not st.get("iqrecAvail"):
+            stats.test_fail("test_iq_recording", "recorder module not available")
+            return False
+        if not st.get("iqrec"):
+            stats.test_fail("test_iq_recording", "recording did not start: %s" % st)
+            return False
+        ctx.module_cmd("TETRA Analyzer", "inst", "iqrec 0")
+        ctx.sleep(1.5)
+        st = ctx.module_cmd("TETRA Analyzer", "inst", "state") or {}
+        if st.get("iqrec"):
+            stats.test_fail("test_iq_recording", "recording did not stop")
+            return False
+        wavs = [os.path.join(dp, f) for dp, _, fs in os.walk(ctx.temp_dir) for f in fs if f.startswith("baseband_") and f.endswith(".wav")]
+        size = max([os.path.getsize(f) for f in wavs] or [0])
+        if size < 1000000:
+            stats.test_fail("test_iq_recording", "no WAV file written (%d bytes)" % size)
+            return False
+    stats.test_pass("test_iq_recording", "recorder created on demand, %.1f MB baseband WAV written, start/stop in the state" % (size / 1e6))
+    return True
+
+
 if __name__ == "__main__":
     if not STATS_MODE:
         stats.verbose = True
@@ -1053,7 +1108,8 @@ if __name__ == "__main__":
     r9 = test_map_export()
     r10 = test_ul_vem()
     r11 = test_no_scrollbars()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11]
+    r12 = test_iq_recording()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)
