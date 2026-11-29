@@ -515,6 +515,8 @@ void MainWindow::drawUpperLine(ImGui::WaterfallVFO* vfo) {
     // compact top bar: level and MER are in the module's status bar
     if (compactTopBar) { return; }
     int snrOffset = 87.0f * style::uiScale;
+    // AIA: room for the manual button left of the logo
+    if (manualFn) { snrOffset += (int)(manualButtonWidth() + 12.0f * style::uiScale); }
     int snrWidth = std::clamp<int>(ImGui::GetWindowSize().x - ImGui::GetCursorPosX() - snrOffset, 100.0f * style::uiScale, 300.0f * style::uiScale);
     int snrPos = std::max<int>(ImGui::GetWindowSize().x - (snrWidth + snrOffset), ImGui::GetCursorPosX());
 
@@ -791,6 +793,18 @@ void MainWindow::draw() {
     ImGui::SameLine();
 
     // ImGui::EndChild();
+
+    // AIA: manual (button left of the logo, F1)
+    if (manualFn) {
+        std::string lbl = "?  " + manualLabel + "##_aia_manual";
+        float bw = manualButtonWidth();
+        float bh = 32.0f * style::uiScale;
+        ImGui::SetCursorPosX(ImGui::GetWindowSize().x - (48 * style::uiScale) - bw - 12.0f * style::uiScale);
+        ImGui::SetCursorPosY(10.0f * style::uiScale);
+        if (ImGui::Button(lbl.c_str(), ImVec2(bw, bh))) { manualFn(); }
+        ImGui::SameLine();
+    }
+    if (manualFn && ImGui::IsKeyPressed(ImGuiKey_F1, false)) { manualFn(); }
 
     // Logo button
     ImGui::SetCursorPosX(ImGui::GetWindowSize().x - (48 * style::uiScale));

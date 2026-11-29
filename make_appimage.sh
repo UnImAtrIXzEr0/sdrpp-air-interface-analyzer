@@ -17,6 +17,12 @@ cp "$SRC_DIR/license" "$APPDIR/usr/share/doc/sdrpp-aia/LICENSE-GPL-3.0.txt"
 cp "$SRC_DIR/decoder_modules/ch_tetra_demodulator/src/decoder/COPYING" "$APPDIR/usr/share/doc/sdrpp-aia/LICENSE-AGPL-3.0-osmo-tetra.txt"
 cp "$SRC_DIR/NOTICE.md" "$APPDIR/usr/share/doc/sdrpp-aia/NOTICE.md"
 
+# Manuals (PDF) for the "?" button / F1, when the CI put them into root/res/manual
+if ls "$SRC_DIR/root/res/manual/"*.pdf > /dev/null 2>&1; then
+    mkdir -p "$APPDIR/usr/share/sdrpp/manual"
+    cp "$SRC_DIR/root/res/manual/"*.pdf "$APPDIR/usr/share/sdrpp/manual/"
+fi
+
 # Desktop entry and icon with AppImage-friendly names
 mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 cp "$SRC_DIR/root/res/icons/sdrpp.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/sdrpp.png"

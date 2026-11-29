@@ -614,6 +614,11 @@ namespace etsi_vem {
         double c0Mean = NAN, c0Max = NAN;
         double freqMean = NAN, freqStd = NAN;   // every measured burst (last 200)
         int nFreq = 0;
+        // TS 100 394-1 7.3.2.2 / 10.2.2: frequency error of every burst against the
+        // nominal frequency (SYSINFO); NAN while the nominal frequency is unknown
+        double errMean = NAN, errMaxAbs = NAN;   // Hz
+        double errLimitHz = NAN;                 // +-0.2 ppm (+-0.1 ppm above 520 MHz)
+        int errOut = 0;                          // bursts outside the limit
         double clockPpm = NAN;   // sample clock vs. symbol rate (mean)
         int paDevBursts = 0;
         bool cellKnown = false;
@@ -630,6 +635,9 @@ namespace etsi_vem {
         size_t window(double seconds) const { return (size_t)(FS * seconds) + 2 * SLOT + 2 * margin(); }
         void reset() { *this = Engine(); }
         void setCellScrambling(uint32_t s) { scrGiven = s; }
+        // absolute frequency of the tap centre (TETRA VFO) and the nominal
+        // downlink frequency from SYSINFO (0: unknown)
+        void setFrequencies(double tunedHz, double nominalHz) { tuned = tunedHz; nominal = nominalHz; }
         const Stats& stats() const { return st; }
 
         void process(const std::vector<std::complex<float>>& x, uint64_t base) {
@@ -664,7 +672,7 @@ namespace etsi_vem {
                         continue;
                     }
                     st.measured++;
-                    histF.push_back({ m.fit.freqHz, m.fit.clockPpm });
+                    histF.push_back({ m.fit.freqHz, m.fit.clockPpm, tuned + m.fit.freqHz });
                     if ((int)histF.size() > Stats::TARGET) { histF.erase(histF.begin()); }
                     if (m.type != BT_NDB1) { st.otherType++; continue; }
                     hist.push_back({ m.fit.rmsVe, m.fit.peakVe, m.fit.residualCarrier, m.paDeviations > 0 });
@@ -677,7 +685,7 @@ namespace etsi_vem {
 
     private:
         struct One { double rms, peak, c0; bool paDev; };
-        struct OneF { double f, ppm; };
+        struct OneF { double f, ppm, abs; };
         void summarise() {
             st.n = (int)hist.size();
             st.nFreq = (int)histF.size();
@@ -688,6 +696,19 @@ namespace etsi_vem {
                 st.freqMean = fs / n;
                 st.freqStd = std::sqrt((std::max)(0.0, fs2 / n - st.freqMean * st.freqMean));
                 st.clockPpm = pp / n;
+            }
+            st.errMean = st.errMaxAbs = st.errLimitHz = NAN;
+            st.errOut = 0;
+            if (!histF.empty() && nominal > 1e6 && tuned > 1e6) {
+                st.errLimitHz = nominal * (nominal > 520e6 ? 0.1e-6 : 0.2e-6);
+                double es = 0, emax = 0;
+                for (auto& o : histF) {
+                    double e = o.abs - nominal;
+                    es += e; emax = (std::max)(emax, std::fabs(e));
+                    if (std::fabs(e) > st.errLimitHz) { st.errOut++; }
+                }
+                st.errMean = es / (double)histF.size();
+                st.errMaxAbs = emax;
             }
             if (hist.empty()) { return; }
             double s2 = 0, rmax = 0, pmax = 0, c0s = 0, c0max = 0;
@@ -712,5 +733,6 @@ namespace etsi_vem {
         uint64_t doneAbs = 0;
         bool doneValid = false;
         uint32_t scrGiven = 0, scrLearned = 0;
+        double tuned = 0.0, nominal = 0.0;
     };
 }

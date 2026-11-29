@@ -59,6 +59,11 @@ public:
     void setBottomPanel(std::function<void()> drawFunc, float* height);
     bool splitterActive() const { return sideDrag || bottomDrag; }
 
+    // AIA: "Manual" button in the top bar left of the logo, and F1; the module
+    // that knows the manual sets it (label in the language of the interface).
+    // nullptr removes the button.
+    void setManual(std::function<void()> openFunc, const std::string& label) { manualFn = openFunc; manualLabel = label; }
+
     // AIA: full-width strip directly below the top bar (above menu, waterfall
     // and side panel); drawFunc == nullptr or height <= 0 removes it. height in pixels
     // (already scaled).
@@ -157,6 +162,12 @@ protected:
     float* bottomPanelH = nullptr;
     bool sideDrag = false, bottomDrag = false;
     std::function<void()> topPanelFn, messageBarFn, mainViewFn;
+    std::function<void()> manualFn;
+    float manualButtonWidth() const {
+        std::string lbl = "?  " + manualLabel;
+        return ImGui::CalcTextSize(lbl.c_str()).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+    }
+    std::string manualLabel;
     float topPanelH = 0.0f;
     float messageBarH = 0.0f;
 
