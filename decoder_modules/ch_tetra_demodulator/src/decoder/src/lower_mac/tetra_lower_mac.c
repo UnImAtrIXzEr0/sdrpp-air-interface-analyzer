@@ -144,6 +144,86 @@ struct tetra_tmvsap_prim *tmvsap_prim_alloc(uint16_t prim, uint8_t op)
 	return ttp;
 }
 
+/* AIA "Listen to": only the first traffic slot of a TDMA frame that the
+ * listen mask allows goes through the codec. The ETSI codec has one state
+ * only - decoding several calls in turn would mix them. */
+static int voice_slot_selected(struct tetra_mac_state *tms)
+{
+	if (tms->t_display_st->curr_frame != tms->last_frame) {
+		tms->last_frame = tms->t_display_st->curr_frame;
+		tms->curr_active_timeslot = 0;
+	}
+	int tn_ok = (tms->listen_mask >> ((t_phy_state.time.tn - 1) & 3)) & 1;
+	if (tn_ok && tms->curr_active_timeslot == 0)
+		tms->curr_active_timeslot = t_phy_state.time.tn;
+	tms->voice_skip = !tn_ok || tms->curr_active_timeslot != t_phy_state.time.tn;
+	return !tms->voice_skip;
+}
+
+/* Speech of one traffic slot (two 30 ms speech frames) through the ETSI
+ * EN 300 395-2 reference decoder, the same way as its cdecoder.c and
+ * sdecoder.c (channel decoding, then BFI + 137 bits per speech frame).
+ * stolen = 0: full slot, type4 = 432 descrambled bits (blocks 1 and 2)
+ * stolen = 1: block 1 stolen (STCH), type4 = 216 descrambled bits of block 2:
+ *             frame 1 is a bad frame, frame 2 is decoded from block 2
+ *             (Frame_stealing = 1 in cdecoder.c)
+ * stolen = 2: both blocks stolen, type4 unused: no speech in this slot, both
+ *             frames are bad frames and the speech decoder conceals them */
+static void decode_voice_slot(struct tetra_mac_state *tms, const uint8_t *type4, int stolen)
+{
+	/* kept from slot to slot like in cdecoder.c: with frame stealing only
+	 * the second frame is written */
+	static int16_t Reordered_array[286];	/* 2 frames vocoder + 8 + 4 */
+	int16_t interleaved_coded_array[432];	/* time-slot length at 7.2 kb/s */
+	int16_t Coded_array[432];
+	int16_t bfi1, bfi2;
+	int i;
+
+	if (stolen == 2) {
+		bfi1 = 1;
+		bfi2 = 1;
+	} else if (stolen == 1) {
+		for (i = 0; i < 216; i++)
+			interleaved_coded_array[216 + i] = type4[i] ? -127 : 127;
+		Desinterleaving_Signalling(interleaved_coded_array + 216, Coded_array + 216);
+		/* the first half slot is not read with Frame_stealing = 1 */
+		for (i = 0; i < 216; i++)
+			Coded_array[i] = 0;
+		bfi2 = Channel_Decoding(tms->codec_first_pass, 1, Coded_array, Reordered_array);
+		tms->codec_first_pass = false;
+		bfi1 = 1;
+	} else {
+		for (i = 0; i < 432; i++)
+			interleaved_coded_array[i] = type4[i] ? -127 : 127;
+		Desinterleaving_Speech(interleaved_coded_array, Coded_array);
+		bfi2 = Channel_Decoding(tms->codec_first_pass, 0, Coded_array, Reordered_array);
+		tms->codec_first_pass = false;
+		bfi1 = bfi2;
+	}
+
+	int16_t parm[24];
+	int16_t synth[480];
+	int16_t serial[138];
+	serial[0] = bfi1;
+	memcpy(serial + 1, Reordered_array, sizeof(int16_t) * 137);
+	Bits2prm_Tetra(serial, parm);		/* serial to parameters */
+	Decod_Tetra(parm, synth);		/* decoder */
+	Post_Process(synth, (int16_t)240);	/* post processing of synthesis */
+	serial[0] = bfi2;
+	memcpy(serial + 1, Reordered_array + 137, sizeof(int16_t) * 137);
+	Bits2prm_Tetra(serial, parm);
+	Decod_Tetra(parm, synth + 240);
+	Post_Process(synth + 240, (int16_t)240);
+
+	tms->voice_tn = t_phy_state.time.tn;
+	/* statistics: full speech slots only (stolen slots are mostly call
+	 * set-up and release signalling) */
+	if (stolen == 0) {
+		if (bfi2) { tms->voice_bursts_bad++; } else { tms->voice_bursts_ok++; }
+	}
+	tms->put_voice_data(tms->put_voice_data_ctx, 480, synth);
+}
+
 /* incoming TP-SAP UNITDATA.ind  from PHY into lower MAC */
 void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bits, unsigned int len, void *priv)
 {
@@ -197,6 +277,23 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 	/* Block 2 is stolen if indicated in stolen block 1 resource len (-2) */
 	if (tms->cur_burst.is_traffic && type == TPSAP_T_NDB && blk_num == BLK_1)
 		tms->cur_burst.blk1_stolen = true;
+
+	/* Block 2 of a stolen traffic slot: if block 1 did not steal it as well,
+	 * it carries the second speech frame (half slot). Decode it as speech and
+	 * not as signalling. If both blocks are stolen, the speech decoder gets two
+	 * bad frames so that the audio stays continuous. */
+	if (tms->cur_burst.is_traffic && type == TPSAP_T_NDB && blk_num == BLK_2) {
+		int selected = voice_slot_selected(tms);
+		if (!tms->cur_burst.blk2_stolen) {
+			if (selected)
+				decode_voice_slot(tms, type4, 1);
+			free(msg);
+			free(ttp);
+			return;
+		}
+		if (selected)
+			decode_voice_slot(tms, NULL, 2);
+	}
 
 	if (tbp->interleave_a) {
 		/* Run block deinterleaving: type-3 bits */
@@ -304,101 +401,8 @@ void tp_sap_udata_ind(enum tp_sap_data_type type, int blk_num, const uint8_t *bi
 	case TPSAP_T_SCH_F:
 		tup->lchan = TETRA_LC_SCH_F;
 		//Process voice frame
-		/* AIA "Listen to": only the first traffic slot of a TDMA frame
-		 * that the listen mask allows goes through the codec. The ETSI codec has
-		 * one state only - decoding several calls in turn would mix them. */
-		if (tms->cur_burst.is_traffic) {
-			if (tms->t_display_st->curr_frame != tms->last_frame) {
-				tms->last_frame = tms->t_display_st->curr_frame;
-				tms->curr_active_timeslot = 0;
-			}
-			int tn_ok = (tms->listen_mask >> ((t_phy_state.time.tn - 1) & 3)) & 1;
-			if (tn_ok && tms->curr_active_timeslot == 0)
-				tms->curr_active_timeslot = t_phy_state.time.tn;
-			tms->voice_skip = !tn_ok || tms->curr_active_timeslot != t_phy_state.time.tn;
-		}
-		if (tms->cur_burst.is_traffic && !tms->voice_skip) {
-			int16_t block[690];
-			/* Generate a block */
-			memset(block, 0x00, sizeof(int16_t) * 690);
-			for (int i = 0; i < 6; i++)
-				block[115*i] = 0x6b21 + i;
-   
-			for (int i = 0; i < 114; i++)
-				block[1+i] = type4[i] ? -127 : 127;
-   
-			for (int i = 0; i < 114; i++)
-				block[116+i] = type4[114+i] ? -127 : 127;
-   
-			for (int i = 0; i < 114; i++)
-				block[231+i] = type4[228+i] ? -127 : 127;
-   
-			for (int i = 0; i < 90; i++)
-				block[346+i] = type4[342+i] ? -127 : 127;
-			
-			//i'm not sure this is legal, but i don't want to make temp files and execute external programs so
-			
-			//decoding the speech using the etsi codec
-			
-			int16_t interleaved_coded_array[432]; /*time-slot length at 7.2 kb/s*/
-			int16_t  Coded_array[432];
-			int16_t  Reordered_array[286];   /* 2 frames vocoder + 8 + 4 */
-			//block1
-			for(int i = 0; i < 114; i++) {
-				interleaved_coded_array[0+i] = block[1+i];
-			}
-			//block2
-			for(int i = 0; i < 114; i++) {
-				interleaved_coded_array[114+i] = block[(161-45)+i];
-			}
-			//block3
-			for(int i = 0; i < 114; i++) {
-				interleaved_coded_array[(114*2)+i] = block[(321-45-45)+i];
-			}
-			//block4
-			for(int i = 0; i < 90; i++) {
-				interleaved_coded_array[(114*3)+i] = block[(481-45-45-45)+i];
-			}
-			
-			for(int i = 0; i < 432; i++) {
-				if((interleaved_coded_array[i] & 0x0080) == 0x0080) {
-					interleaved_coded_array[i] = interleaved_coded_array[i] | 0xFF00;
-				}
-			}
-			Desinterleaving_Speech(interleaved_coded_array, Coded_array);
-			bool corrupted = Channel_Decoding(tms->codec_first_pass, 0, Coded_array, Reordered_array);
-			tms->codec_first_pass = false;
-			int16_t cdecoder_output[276];
-			cdecoder_output[0] = corrupted;
-			for(int i = 0; i < 137; i++) {
-				cdecoder_output[1+i] = Reordered_array[i];
-			}
-			cdecoder_output[138] = corrupted;
-			for(int i = 0; i < 137; i++) {
-				cdecoder_output[139+i] = Reordered_array[137+i];
-			}
-			
-			int16_t parm[24];
-			int16_t synth[480];
-			int16_t* synth_p2 = &(synth[240]);
-			int16_t serial[138];
-			for(int i = 0; i < 138; i++) {
-				serial[i] = cdecoder_output[i];
-			}
-			Bits2prm_Tetra(serial, parm);	/* serial to parameters */
-			Decod_Tetra(parm, synth);		/* decoder */
-			Post_Process(synth, (int16_t)240);	/* Post processing of synthesis  */
-			for(int i = 0; i < 138; i++) {
-				serial[i] = cdecoder_output[i+138];
-			}
-			Bits2prm_Tetra(serial, parm);	/* serial to parameters */
-			Decod_Tetra(parm, synth_p2);		/* decoder */
-			Post_Process(synth_p2, (int16_t)240);	/* Post processing of synthesis  */
-			//USE SYNTH
-			tms->voice_tn = t_phy_state.time.tn;
-			if (corrupted) { tms->voice_bursts_bad++; } else { tms->voice_bursts_ok++; }
-			tms->put_voice_data(tms->put_voice_data_ctx, 480, synth);
-		}
+		if (tms->cur_burst.is_traffic && voice_slot_selected(tms))
+			decode_voice_slot(tms, type4, 0);
 		break;
 	default:
 		/* FIXME: do something */
