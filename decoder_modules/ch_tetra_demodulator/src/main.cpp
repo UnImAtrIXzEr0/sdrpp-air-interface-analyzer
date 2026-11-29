@@ -51,6 +51,7 @@
 #include "tetra_help.h"
 #include <gui/touch.h>
 #include <gui/menus/source.h>
+#include <recorder_interface.h>
 #include "eval_view.h"
 #include "alarms.h"
 #include "report.h"
@@ -546,7 +547,7 @@ public:
         if (cmd == "inst") {
             // instrument UI: "ui 0|1", "mode 0..3", "view 0..6", "page 0|1 [0..3]|2" (main area: view,
             // cell details [sub page], events), "lang en|de", "settings <page>|-1",
-            // "rf 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
+            // "rf 0|1", "iqrec 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
             // "savemap <name> <lat> <lon> <km> <z>", "mapsdlg", "state" (tests, screenshots)
             std::string k = args.substr(0, args.find(' '));
             std::string v = args.find(' ') == std::string::npos ? "" : args.substr(args.find(' ') + 1);
@@ -565,6 +566,7 @@ public:
                 else { settingsPage = std::clamp(pg, 0, 11); settingsOpen = true; }
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
+            else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
             else if (k == "mapimg") {
                 if (v == "save") { mapImgReq = true; }
@@ -602,6 +604,9 @@ public:
                        ", \"menuDisabled\": " + (gui::mainWindow.menuDisabled ? "true" : "false") +
                        ", \"drivePoints\": " + std::to_string(drivePtsShown.load()) +
                        ", \"mapTextures\": " + std::to_string(mapTexShown.load()) +
+                       ", \"iqrec\": " + (iqRecOn.load() ? "true" : "false") +
+                       ", \"iqrecAvail\": " + (iqRecAvail.load() ? "true" : "false") +
+                       ", \"fileNotice\": " + (fileNoticeShown.load() ? "true" : "false") +
                        ", \"overflow\": \"" + overflowText() + "\"}";
             }
             else { return "{\"status\": \"error\", \"message\": \"inst ui|mode|view|lang|settings|rf|drive|site|tiles|state <value>\"}"; }
@@ -1228,6 +1233,11 @@ private:
         }
         else if (tw::SameSmallButton(CONCAT("Layout...##_tetra_layout_", _this->name))) { ImGui::OpenPopup(CONCAT("##_tetra_layout_pop_", _this->name)); }
         if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip("Layout presets: sections as tiles in a column next to the waterfall"); }
+        if (!_this->instUi) {
+            // visible way back from the classic layout to the instrument view
+            if (tw::SameSmallButton(CONCAT("Instrument view##_tetra_back_inst_", _this->name))) { _this->instUi = true; _this->saveInstConfig(); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the instrument view: modes and softkeys on the right"); }
+        }
         if (ImGui::BeginPopup(CONCAT("##_tetra_layout_pop_", _this->name))) {
             if (ImGui::MenuItem("Measuring station")) { _this->applyLayout(1); }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Constellation, measurements and trends as tiles on the right,\nstations & traffic below the waterfall (amateur radio mode)"); }
@@ -1721,6 +1731,8 @@ private:
 
     void frameWork() {
         frameCount++;
+        iqRecLoop();
+        fileNoticeLoop();
         refreshThemeValues();
         txaLoop();
         extraLoops();
@@ -3671,8 +3683,23 @@ private:
         bool logging = meas.isLogging();
         std::string r = std::string(ui_text::T("Log")) + ": " + ui_text::T(logging ? "running" : "off") + "   " + tb;
         float rw = ImGui::CalcTextSize(r.c_str()).x;
+        // just saved: file name and "Open folder" left of the log state (the file
+        // name is left out if the line is too short)
+        std::string fb = ui_text::L("Open folder", "_msg_fld_" + name);
+        float bw = fileNoticeOn ? ImGui::CalcTextSize(ui_text::T("Open folder")).x + 2.0f * ImGui::GetStyle().FramePadding.x : 0.0f;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        float nw = fileNoticeOn ? ImGui::CalcTextSize(fileNoticeText.c_str()).x + sp : 0.0f;
         ImGui::SameLine();
         float x = ImGui::GetWindowContentRegionMax().x - rw - 6.0f * k;
+        if (fileNoticeOn) {
+            float xb = x - bw - 2.0f * sp;
+            bool withText = xb - nw > ImGui::GetCursorPosX();
+            if (withText) { ImGui::SetCursorPosX(xb - nw); ImGui::TextColored(tc::good(), "%s", fileNoticeText.c_str()); ImGui::SameLine(); }
+            else if (xb > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(xb); }
+            if (ImGui::SmallButton(fb.c_str())) { openFolder(fileNoticeFolder); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", fileNoticeFolder.c_str()); }
+            ImGui::SameLine();
+        }
         if (x > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(x); }
         ImGui::TextColored(logging ? tc::bad() : tc::grey(), "%s", r.c_str());
     }
@@ -3948,7 +3975,7 @@ private:
     }
     void instReport() {
         reportPath = makeReport();
-        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         else if (!reportPath.empty()) { meas.addEvent(reportPath.substr(1)); }
     }
 
@@ -3968,7 +3995,10 @@ private:
             int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? IV_COUNT - 1 : 0);
             softCompact = instMode == IM_MEASURE && nFull * (hMin + sp) > avail;
             int n = softCompact ? nFull - (IV_COUNT - 1) : nFull;
-            softH = std::clamp(avail / n - sp, hMin, hMax);
+            // compact and still short (Burst view at 700 px): keys a little lower
+            // than the normal frame height rather than a scrolling column
+            float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
+            softH = std::clamp(avail / n - sp, (std::min)(hFloor, hMin), hMax);
         }
         else { softH = hMax; }
         softCount = 0;
@@ -4044,6 +4074,10 @@ private:
             default: break;
             }
             if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            {
+                std::string rt = iqRecText();
+                if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
+            }
             if (softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
@@ -5135,6 +5169,134 @@ private:
         }
     }
 
+    // ---- I/Q recording with the recorder module ----
+    // instance of the recorder module ("" if there is none)
+    static std::string recorderInstance() {
+        for (auto& [n, inst] : core::moduleManager.instances) {
+            if (inst.module.info && std::string(inst.module.info->name) == "recorder") { return n; }
+        }
+        return "";
+    }
+    static bool recorderOn(const std::string& n) {
+        return !n.empty() && core::moduleManager.instanceEnabled(n) && core::modComManager.interfaceExists(n);
+    }
+    // a configuration from an older version can lack the recorder: create it ("Recorder")
+    // or switch it on, and keep the instances in the configuration like the Module Manager
+    bool ensureRecorder() {
+        std::string n = recorderInstance();
+        if (n.empty()) {
+            n = "Recorder";
+            if (core::moduleManager.instances.count(n) || core::moduleManager.createInstance(n, "recorder")) {
+                recorderErr = "The recorder module is not installed.";
+                return false;
+            }
+            core::moduleManager.postInit(n);
+        }
+        else if (!core::moduleManager.instanceEnabled(n)) { core::moduleManager.enableInstance(n); }
+        core::configManager.acquire();
+        json instances;
+        for (auto& [nm, inst] : core::moduleManager.instances) {
+            instances[nm]["module"] = inst.module.info->name;
+            instances[nm]["enabled"] = inst.instance->isEnabled();
+        }
+        core::configManager.conf["moduleInstances"] = instances;
+        core::configManager.release(true);
+        recorderErr.clear();
+        return true;
+    }
+    // softkey: start (baseband, settings of the recorder) or stop
+    void iqRecToggle() {
+        std::string n = recorderInstance();
+        if (iqRec.recording && recorderOn(n)) {
+            core::modComManager.callInterface(n, RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped");
+            return;
+        }
+        if (!ensureRecorder()) { meas.addEvent("I/Q recording: " + recorderErr); return; }
+        n = recorderInstance();
+        RecorderStatus st;
+        if (!recorderOn(n)) { meas.addEvent("I/Q recording: recorder not available"); return; }
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (!st.folderValid) {
+            meas.addEvent("I/Q recording: choose an existing folder (Settings > Audio & recording)");
+            settingsPage = 3;
+            settingsOpen = true;
+            return;
+        }
+        int mode = RECORDER_MODE_BASEBAND;
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_SET_MODE, &mode, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_START, nullptr, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (st.recording) {
+            char b[96];
+            snprintf(b, sizeof(b), "I/Q recording started (%.3f MS/s)", st.samplerate / 1e6);
+            meas.addEvent(b);
+        }
+        else { meas.addEvent("I/Q recording: could not start (folder writable? SDR running?)"); }
+    }
+    // every frame: state for the softkey; stops before the 4 GB limit of a WAV file
+    void iqRecLoop() {
+        int req = iqRecReq.exchange(0);
+        auto poll = [&]() {
+            iqRec = RecorderStatus();
+            std::string n = recorderInstance();
+            if (recorderOn(n)) { core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &iqRec); }
+        };
+        poll();
+        if ((req == 1 && !iqRec.recording) || (req == 2 && iqRec.recording)) { iqRecToggle(); poll(); }
+        // WAV: 32-bit sizes in the header (4 GiB); stop with some margin
+        if (iqRec.recording && iqRec.bytes >= 4000000000ull) {
+            core::modComManager.callInterface(recorderInstance(), RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped at the 4 GB limit of a WAV file");
+            iqRec.recording = false;
+        }
+        iqRecOn = iqRec.recording;
+        iqRecAvail = recorderOn(recorderInstance());
+    }
+    // softkey text right of the label: running time and size
+    std::string iqRecText() {
+        if (!iqRec.recording || iqRec.samplerate <= 0.0) { return ""; }
+        int sec = (int)(iqRec.samples / iqRec.samplerate);
+        char b[48];
+        snprintf(b, sizeof(b), "%02d:%02d  %.2f GB", sec / 60, sec % 60, iqRec.bytes / 1e9);
+        return b;
+    }
+
+    // ---- storage folders: open them in the file manager ----
+    // a folder that does not exist yet is created first (the file manager would fail)
+    void openFolder(const std::string& dir) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        opener.open(dir);
+    }
+    // "Open folder" and "Copy path" under a folder selection (Settings)
+    void folderButtons(const std::string& dir, const char* id) {
+        if (ImGui::SmallButton(ui_text::L("Open folder", std::string("_fld_open_") + id + name).c_str())) { openFolder(dir); }
+        if (tw::SameSmallButton(ui_text::L("Copy path", std::string("_fld_copy_") + id + name).c_str())) { ImGui::SetClipboardText(dir.c_str()); }
+        if (opener.getState() == ExternalOpener::FAILED && opener.lastTarget() == dir) {
+            tw::TextColored(tc::bad(), "%s %s", ui_text::T("Could not open the folder:"), opener.message().c_str());
+        }
+    }
+    // message line: what was just saved, with "Open folder" (30 s); after a CSV log
+    // or an I/Q recording ends (however it was stopped) and after a report
+    void setFileNotice(const char* what, const std::string& path) {
+        std::filesystem::path p(path);
+        fileNoticeText = std::string(ui_text::T(what)) + " " + p.filename().string();
+        fileNoticeFolder = p.parent_path().string();
+        fileNoticeT = std::chrono::steady_clock::now();
+        fileNoticeOn = true;
+    }
+    void fileNoticeLoop() {
+        bool logging = meas.isLogging();
+        if (logging) { fileNoticeLog = meas.getLogPath(); }
+        else if (fileNoticeLogging && !fileNoticeLog.empty()) { setFileNotice("CSV log saved:", fileNoticeLog); }
+        fileNoticeLogging = logging;
+        if (fileNoticeRec && !iqRec.recording && !iqRec.file.empty()) { setFileNotice("I/Q recording saved:", iqRec.file); }
+        fileNoticeRec = iqRec.recording;
+        if (fileNoticeOn && std::chrono::steady_clock::now() - fileNoticeT > std::chrono::seconds(30)) { fileNoticeOn = false; }
+        fileNoticeShown = fileNoticeOn;
+    }
+
     // RF / Gain: what is needed often in operation, in a small window that stays
     // open next to the measurement: the RF gain and AFC & level with their live
     // values. The SDR itself (source, device, sample rate) is set in Settings > SDR.
@@ -5239,10 +5401,22 @@ private:
             sigpath::sourceManager.showSelectedMenu();
             sourcemenu::drawFrontEnd();
             break;
-        case 3:
+        case 3: {
             coreSection("Sinks", "Audio output", true);
-            if (gui::menu.entryInstance("Recorder")) { coreSection("Recorder", "Recording", true); }
+            // the recording section is always there; without a (switched on) recorder a button
+            std::string rn = recorderInstance();
+            if (recorderOn(rn)) {
+                coreSection(rn.c_str(), "Recording", true);
+                if (!iqRec.folder.empty()) { folderButtons(iqRec.folder, "rec"); }
+            }
+            else {
+                coreSection(nullptr, "Recording", true);
+                tw::TextDisabled("%s", ui_text::T("The recorder module is off."));
+                if (ImGui::Button(ui_text::L("Switch the recorder on", "_inst_recon_" + name).c_str())) { ensureRecorder(); }
+                if (!recorderErr.empty()) { tw::TextColored(tc::warn(), "%s", recorderErr.c_str()); }
+            }
             break;
+        }
         case 4:
             coreSection(nullptr, "Operator and time correction", true);
             sourcemenu::drawStation();
@@ -5265,6 +5439,7 @@ private:
                 config.conf[name]["logPath"] = logFolder.path;
                 config.release(true);
             }
+            folderButtons(logFolder.expandString(logFolder.path), "log");
             ImGui::Separator();
             drawReport(w);
             break;
@@ -5305,6 +5480,8 @@ private:
         // offset-free EVM as well (EVM = 10^(-MER/20))
         float evm = compOriginOffset ? 100.0f * powf(10.0f, -m.merExclDb / 20.0f) : m.evmPct;
         bool good = m.valid && m.symSync && evm <= TetraConstellationView::RMS_LIMIT * 100.0f;
+        float evmPk = compOriginOffset ? m.evmPeakExclPct : m.evmPeakPct;
+        constView.peakWarn = good && evmPk >= TetraConstellationView::PEAK_LIMIT * 100.0f;
         constView.legendEvm = m.valid ? evm : NAN;
         constView.legendWhat = compOriginOffset ? "EVM w/o I/Q offset" : "EVM";
         // Colours follow the theme if it defines "Constellation*" keys (e.g. "RoSc light", "RoSc dark")
@@ -5322,6 +5499,7 @@ private:
             take("ConstellationRmsRing", p.rmsRing);
             take("ConstellationMarker", p.marker);
             take("ConstellationDotGood", p.dotGood);
+            take("ConstellationDotWarn", p.dotWarn);
             take("ConstellationDotBad", p.dotBad);
             take("ConstellationText", p.text);
             take("ConstellationIdeal", p.ideal);
@@ -6454,7 +6632,7 @@ private:
         tw::TextDisabled("Period: the time span chosen under Trends.");
         if (ImGui::Button(CONCAT("Create report##_tetra_rep_", name), ImVec2(width, 0))) {
             reportPath = makeReport();
-            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         }
         if (!reportPath.empty()) {
             if (reportPath[0] == '!') { tw::TextColored(tc::bad(), "%s", reportPath.c_str() + 1); }
@@ -6462,11 +6640,11 @@ private:
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
                 ImGui::TextDisabled("%s", reportPath.c_str());
                 ImGui::PopTextWrapPos();
-                if (ImGui::SmallButton(CONCAT("Open##_tetra_rep_open_", name))) { opener.open(reportPath); }
-                if (tw::SameSmallButton(CONCAT("Open folder##_tetra_rep_dir_", name))) {
-                    opener.open(std::filesystem::path(reportPath).parent_path().string());
+                if (ImGui::SmallButton(ui_text::L("Open", "_tetra_rep_open_" + name).c_str())) { opener.open(reportPath); }
+                if (tw::SameSmallButton(ui_text::L("Open folder", "_tetra_rep_dir_" + name).c_str())) {
+                    openFolder(std::filesystem::path(reportPath).parent_path().string());
                 }
-                if (tw::SameSmallButton(CONCAT("Copy path##_tetra_rep_copy_", name))) { ImGui::SetClipboardText(reportPath.c_str()); }
+                if (tw::SameSmallButton(ui_text::L("Copy path", "_tetra_rep_copy_" + name).c_str())) { ImGui::SetClipboardText(reportPath.c_str()); }
             }
         }
         drawOpenerStatus(width);
@@ -7407,6 +7585,16 @@ private:
     int instPage = 0;
     int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
     bool rfOpen = false;     // RF / Gain window (instrument UI)
+    // I/Q recording softkey (recorder module): state of the last frame, request of "inst iqrec"
+    RecorderStatus iqRec;
+    std::atomic<bool> iqRecOn{ false }, iqRecAvail{ false };
+    std::atomic<int> iqRecReq{ 0 };
+    std::string recorderErr;
+    // message line notice "... saved: file  [Open folder]"
+    std::string fileNoticeText, fileNoticeFolder, fileNoticeLog;
+    std::chrono::steady_clock::time_point fileNoticeT;
+    bool fileNoticeOn = false, fileNoticeLogging = false, fileNoticeRec = false;
+    std::atomic<bool> fileNoticeShown{false};   // for "inst state" (HTTP thread)
     bool instLeftReg = false;   // content column registered as left panel
     int instViewSeen = -1;      // mode*100+view last seen (an analysis starts with its view)
     // burst, multipath and TX analysis run only while their view is shown: all of

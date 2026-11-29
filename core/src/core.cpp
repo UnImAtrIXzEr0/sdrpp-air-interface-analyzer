@@ -821,7 +821,8 @@ int sdrpp_main(int argc, char* argv[]) {
             json rest = json::array();
             for (auto& e : oldList) {
                 std::string n = e.contains("name") ? e["name"].get<std::string>() : "";
-                if (n == "TETRA Demodulator") { tetra = e; }
+                // "TETRA Analyzer" (v0.24 name, from the defaults) is the same entry
+                if (n == "TETRA Demodulator" || n == "TETRA Analyzer") { if (tetra.is_null()) { tetra = e; } }
                 else if (n == "Sinks") { sinks = e; }
                 else { rest.push_back(e); }
             }

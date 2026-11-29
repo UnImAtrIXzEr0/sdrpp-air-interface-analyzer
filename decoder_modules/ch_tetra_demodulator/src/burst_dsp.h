@@ -205,12 +205,21 @@ public:
             size_t i = processed > base ? (size_t)(processed - base) : 0;
             i = (std::max)(i, preN + SMOOTH);
             const size_t quietN = (size_t)(FS * 0.001);
+            // a mobile station's ramp can cross the threshold briefly before the
+            // burst (short step, dip, then full power): dips shorter than 0.5 ms
+            // belong to the burst, so its start is the first crossing
+            const size_t dipN = (size_t)(FS * 0.0005);
             for (; i + postN < W; i++) {
                 if (!(ps[i - 1] < thr && ps[i] >= thr)) { continue; }
                 bool quiet = true;
                 for (size_t k = i - quietN; k < i; k++) { if (ps[k] >= thr) { quiet = false; break; } }
                 size_t j = i;
-                while (j < W && ps[j] >= thr) { j++; }
+                while (j < W) {
+                    while (j < W && ps[j] >= thr) { j++; }
+                    size_t g = j;
+                    while (g < W && g - j < dipN && ps[g] < thr) { g++; }
+                    if (g < W && g - j < dipN) { j = g; } else { break; }
+                }
                 if (j >= W) { break; }
                 double d = (double)(j - i) / FS;
                 if (quiet && d >= 0.003 && d <= 0.016) { addBurst(ps, p, i, j, fl, d > 0.009 ? 0 : 1, avgN, nowS); }

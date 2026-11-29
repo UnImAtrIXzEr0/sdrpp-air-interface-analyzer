@@ -261,6 +261,8 @@ int main() {
         const int nNub = 60, nCb = 30, nb = nNub + nCb;
         std::vector<cf> stream((size_t)(nb + 8) * 4 * SLOT, cf(0.0f, 0.0f));   // room after the last burst for the window steps
         double sumRms = 0.0, sumRmsNub = 0.0;
+        struct Blip { size_t at; float amp; };
+        std::vector<Blip> blips;
         for (int b = 0; b < nb; b++) {
             Case c = { "", b < nNub ? UL_NUB1 : UL_CB, false, 60.0, 0.02, 0.0, 999.0, false, 0.0, 0.05 };
             std::vector<uint8_t> sent;
@@ -272,6 +274,11 @@ int main() {
             // frequency error continuous over the stream: the burst carries its own phase anyway
             const size_t at = (size_t)(b + 1) * 4 * SLOT;
             for (size_t k = 0; k < y.size() && at + k < stream.size(); k++) { stream[at + k] += y[k]; }
+            // ramp of a real mobile station (recording 29.11.2026): a short step 20 dB
+            // below the burst, a dip, then full power - put in a copy of the stream below
+            double py = 0.0;
+            for (const cf& v : y) { py += std::norm(v); }
+            blips.push_back({ at + (size_t)(40 * SPS) - 80, (float)(0.1 * std::sqrt(py / (NUB_SYM * SPS))) });
         }
         // weak noise everywhere (floor for the power detection)
         std::normal_distribution<float> nd(0.0f, 1.0f);
@@ -311,6 +318,22 @@ int main() {
         printf("-- cell unknown: %d in statistics, CRC-checked %d, decisions %d, other %d, RMS mean %.4f\n", r2.n, r2.chk.n, r2.dec.n, r2.oth.n, r2.dec.rmsMean);
         CHECK(!r2.cellKnown && r2.n == nb && r2.chk.n == 0 && r2.dec.n == nNub && r2.oth.n == nCb && r2.nDecision == nb, "cell unknown: every burst from decisions");
         CHECK(std::fabs(r2.dec.rmsMean - sumRmsNub / nNub) < 0.003, "decisions at E 5 %: RMS as put in");
+        // same stream with a step of 0.2 ms, 0.35 ms before each burst: still every burst
+        std::vector<cf> stream3 = stream;
+        for (const Blip& bl : blips) {
+            for (size_t k = 0; k < 30 && bl.at + k < stream3.size(); k++) { stream3[bl.at + k] += cf(bl.amp, 0.0f); }
+        }
+        TetraBurstDsp dsp3;
+        dsp3.setUlVem(true, scr, 0.0);
+        now = 0.0;
+        for (size_t end = WIN; end <= stream3.size(); end += STEP, now += 0.15) {
+            std::vector<cf> x(stream3.begin() + (end - WIN), stream3.begin() + end);
+            dsp3.process(x, end - WIN, now, 20);
+        }
+        const TetraBurstResult& r3 = dsp3.result();
+        printf("-- step before the ramp: %llu full, %llu half slot bursts, %llu measured, %llu rejected\n",
+               (unsigned long long)r3.nFull, (unsigned long long)r3.nHalf, (unsigned long long)r3.ulVem.measured, (unsigned long long)r3.ulVem.rejected);
+        CHECK((int)(r3.nFull + r3.nHalf) == nb && r3.ulVem.measured == (uint64_t)nb, "step before the ramp: every burst found and measured");
     }
     // nothing in the middle: no burst must be found in pure noise
     {

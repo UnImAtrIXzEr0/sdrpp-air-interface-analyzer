@@ -69,7 +69,8 @@
     "ConstellationRmsZone": "#5AAEEA2E",
     "ConstellationRmsRing": "#5AAEEAB0",
     "ConstellationMarker": "#9CCBFFFF",
-    "ConstellationDotGood": "#BFE2FFFF",
+    "ConstellationDotGood": "#5FD08AFF",
+    "ConstellationDotWarn": "#F5A742FF",
     "ConstellationDotBad": "#FF6B6BFF",
     "ConstellationText": "#9DB0C3FF",
     "VfoBandwidth": "#5AAEEA40",
@@ -85,7 +86,5 @@
     "SpectrumFillTop": "#5AAEEA66",
     "SpectrumFillBottom": "#5AAEEA00",
     "WaterfallColorMap": "Night blue (deep)",
-    "ConstellationIdeal": "#E3A33BFF",
-    "ConstellationLegendGood": "#5FD08AFF",
-    "ConstellationLegendBad": "#FF6B6BFF"
+    "ConstellationIdeal": "#E3A33BFF"
 }
