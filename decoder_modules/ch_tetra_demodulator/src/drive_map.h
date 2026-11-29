@@ -164,6 +164,7 @@ public:
         if (haveData) {
             if (!map) { drawGrid(dl, p0, p1, cx, cy); }
             if (siteValid) { drawSite(dl, p0, p1, cx, cy, true); }
+            if (metric == cov::CELL) { updateCells(pts); }
             drawPoints(dl, p0, p1, cx, cy, pts, hovered);
             drawRadioMarkers(dl, p0, p1, cx, cy, pts);
             if (siteValid) { drawSite(dl, p0, p1, cx, cy, false); }
@@ -278,19 +279,52 @@ private:
         dl->AddText(la, col, lbl);
     }
 
+    // serving cell of every point (cached until the track changes)
+    void updateCells(const std::vector<DrivePoint>& pts) {
+        time_t t0 = pts.empty() ? 0 : pts.front().t;
+        if (pts.size() == cellN && t0 == cellT0 && !cellIdx.empty() == !pts.empty()) { cellBase = pts.data(); return; }
+        cellN = pts.size();
+        cellT0 = t0;
+        cellCols.keys.clear();
+        cellIdx.resize(pts.size());
+        for (size_t i = 0; i < pts.size(); i++) {
+            const DrivePoint& p = pts[i];
+            cellIdx[i] = cellCols.index(cov::cellKey(p.radioCarrier, p.service && p.sdr, p.mcc, p.mnc, p.cc, p.dlHz));
+        }
+        cellBase = pts.data();
+    }
+
     ImU32 pointColor(const DrivePoint& p, bool& draw) const {
         draw = true;
         double v;
+        if (metric == cov::CELL) {
+            size_t i = (size_t)(&p - cellBase);
+            int c = (cellBase && i < cellIdx.size()) ? cellIdx[i] : -1;
+            if (c < 0) {
+                // no serving cell: white spot where there was no service, otherwise nothing
+                if (p.radioNoService || (p.sdr && !p.service)) { return IM_COL32(255, 255, 255, 255); }
+                draw = false;
+                return 0;
+            }
+            int r, g, b;
+            cov::CellColors::color(c, r, g, b);
+            return IM_COL32(r, g, b, 255);
+        }
         if (metric == cov::RADIO) {
             // level of the radio's own measurement: independent of the SDR's "no service"
             v = p.radioRssi;
-            if (std::isnan(v)) { draw = false; return 0; }
+            if (std::isnan(v)) {
+                if (p.radioNoService) { return IM_COL32(255, 255, 255, 255); }   // white spot
+                draw = false;
+                return 0;
+            }
             cov::Scale s = cov::scaleFor(metric, true, crcLimit);
             int r, g, b;
             cov::ramp(s.norm(v), r, g, b);
             return IM_COL32(r, g, b, 255);
         }
-        if (!p.service) { return IM_COL32(0, 0, 0, 255); }
+        if (!p.sdr) { draw = false; return 0; }   // radio only: no SDR value here
+        if (!p.service) { return IM_COL32(255, 255, 255, 255); }   // no service: white spot
         switch (metric) {
         case cov::LEVEL: v = p.level; break;
         case cov::MER: v = p.mer; break;
@@ -331,7 +365,6 @@ private:
             }
         }
         float r = 3.5f * us;
-        ImU32 rim = IM_COL32(200, 200, 200, 255);
         for (auto it = drawn.rbegin(); it != drawn.rend(); ++it) {
             const DrivePoint& p = pts[*it];
             bool ok;
@@ -341,8 +374,8 @@ private:
             project(p.lat, p.lon, x, y);
             ImVec2 s((float)(cx + x), (float)(cy + y));
             dl->AddCircleFilled(s, r, c, 10);
-            // thin rim so that the colours stand out on a map: dark, light for "no service"
-            dl->AddCircle(s, r, p.service ? IM_COL32(20, 20, 20, 200) : rim, 10, 1.0f);
+            // thin dark rim so that the colours (and white for "no service") stand out on a map
+            dl->AddCircle(s, r, IM_COL32(20, 20, 20, 220), 10, 1.0f);
         }
         if (hoverIdx >= 0) {
             double x, y;
@@ -467,6 +500,7 @@ private:
         float us = style::uiScale;
         cov::Scale s = cov::scaleFor(metric, lastDbm, crcLimit);
         float lh = ImGui::GetTextLineHeight(), pad = 8 * us, bw = 200 * us, bh = 12 * us;
+        if (metric == cov::CELL) { drawCellLegend(dl, p0, p1); return; }
         float h = pad + lh + 4 * us + bh + 4 * us + lh + 4 * us + lh + pad;
         if (hasRadio) { h += 3 * (lh + 4 * us); }
         ImVec2 a(p0.x + 10 * us, p1.y - 10 * us - h);
@@ -491,8 +525,8 @@ private:
         dl->AddText(ImVec2(a.x + pad + bw - hs.x, y), tcol, s.hiText.c_str());
         y += lh + 4 * us;
         ImVec2 dc(a.x + pad + 6 * us, y + lh * 0.5f);
-        dl->AddCircleFilled(dc, 5 * us, IM_COL32(0, 0, 0, 255), 12);
-        dl->AddCircle(dc, 5 * us, IM_COL32(200, 200, 200, 255), 12, 1.0f);
+        dl->AddCircleFilled(dc, 5 * us, IM_COL32(255, 255, 255, 255), 12);
+        dl->AddCircle(dc, 5 * us, IM_COL32(20, 20, 20, 220), 12, 1.0f);
         dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T("no service"));
         if (hasRadio) {
             static const char* t[3] = { "Radio (PEI): no network", "Radio (PEI): registered again", "Radio (PEI): location area change" };
@@ -501,6 +535,41 @@ private:
                 radioSymbol(dl, ImVec2(a.x + pad + 6 * us, y + lh * 0.5f), k + 1, 5 * us);
                 dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T(t[k]));
             }
+        }
+    }
+
+    // legend of the serving cells: one coloured dot per cell (up to 8, then grey), white = no service
+    void drawCellLegend(ImDrawList* dl, ImVec2 p0, ImVec2 p1) {
+        float us = style::uiScale;
+        float lh = ImGui::GetTextLineHeight(), pad = 8 * us;
+        int n = (std::min)((int)cellCols.keys.size(), 9);
+        std::vector<std::string> lbl;
+        for (int i = 0; i < n; i++) {
+            std::string k = i < 8 ? cellCols.keys[i] : std::string(ui_text::T("further cells"));
+            if (i < 8 && k.rfind("Carrier ", 0) == 0) { k = std::string(ui_text::T("Carrier")) + k.substr(7); }
+            lbl.push_back(k);
+        }
+        lbl.push_back(ui_text::T("no service"));
+        float w = ImGui::CalcTextSize(ui_text::T("Serving cell")).x;
+        for (auto& l : lbl) { w = (std::max)(w, ImGui::CalcTextSize(l.c_str()).x + 16 * us); }
+        float h = pad + lh + (lh + 4 * us) * (float)lbl.size() + pad;
+        ImVec2 a(p0.x + 10 * us, p1.y - 10 * us - h);
+        ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
+        bg.w = 0.85f;
+        dl->AddRectFilled(a, ImVec2(a.x + w + 2 * pad, a.y + h), ImGui::ColorConvertFloat4ToU32(bg), 4 * us);
+        ImU32 tcol = ImGui::GetColorU32(ImGuiCol_Text);
+        float y = a.y + pad;
+        dl->AddText(ImVec2(a.x + pad, y), tcol, ui_text::T("Serving cell"));
+        y += lh;
+        for (size_t i = 0; i < lbl.size(); i++) {
+            y += 4 * us;
+            int r = 255, g = 255, b = 255;
+            if (i + 1 < lbl.size()) { cov::CellColors::color((int)i, r, g, b); }
+            ImVec2 dc(a.x + pad + 6 * us, y + lh * 0.5f);
+            dl->AddCircleFilled(dc, 5 * us, IM_COL32(r, g, b, 255), 12);
+            dl->AddCircle(dc, 5 * us, IM_COL32(20, 20, 20, 220), 12, 1.0f);
+            dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, lbl[i].c_str());
+            y += lh;
         }
     }
 
@@ -543,6 +612,7 @@ private:
                 else { row("Radio (PEI)", "%s", ui_text::T(pei::regText(p.radioReg))); }
             }
             if (!std::isnan(p.radioRssi)) { row("Radio level", "%.0f dBm, C1 %.0f dB", p.radioRssi, p.radioC1); }
+            if (p.radioCarrier >= 0) { row("Radio carrier", "%d", p.radioCarrier); }
             if (siteValid) { row("Distance to cell site", "%s", drivemap::distText(std::round(drivemap::distanceM(siteLat, siteLon, p.lat, p.lon))).c_str()); }
             ImGui::EndTable();
         }
@@ -552,4 +622,11 @@ private:
 public:
     bool lastDbm = false;         // unit of the level scale (from the newest point)
     bool hasRadio = false;        // the track has values of a radio on the PEI (legend)
+
+private:
+    cov::CellColors cellCols;     // map value "serving cell"
+    std::vector<int> cellIdx;
+    const DrivePoint* cellBase = nullptr;
+    size_t cellN = (size_t)-1;
+    time_t cellT0 = 0;
 };

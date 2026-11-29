@@ -20,6 +20,7 @@ struct DrivePoint {
     float crcPct = NAN;      // % of all CRC checks in this second
     float courseDeg = NAN;   // direction of travel (GPS), NaN unknown
     bool service = false;    // cell received (and matching the lock, if one is set)
+    bool sdr = true;         // the SDR was running (false: radio only, SDR values not measured)
     bool dbm = false;
     int mcc = 0, mnc = 0, cc = 0;
     double dlHz = 0;
@@ -28,6 +29,8 @@ struct DrivePoint {
     int radioLa = -1;        // its location area, -1 unknown / not registered
     float radioRssi = NAN;   // its measurement stream: received level (dBm), NaN none
     float radioC1 = NAN;     // and C1 (dB)
+    int radioCarrier = -1;   // serving carrier of the radio (measurement stream), -1 unknown
+    bool radioNoService = false; // the radio had no network here (stream without level, or not registered)
 };
 
 class DriveTrack {

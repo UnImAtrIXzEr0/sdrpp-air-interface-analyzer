@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 #include "coverage_scale.h"
+#include "drive_stats.h"
 #include "drive_track.h"
 #include "iso_time.h"
 #include "map_tiles.h"
@@ -39,8 +40,8 @@
 
 class CoverageMapExporter {
 public:
-    enum Metric { METRIC_LEVEL = 0, METRIC_MER = 1, METRIC_BER = 2, METRIC_QUALITY = 3, METRIC_RADIO = 4 };
-    static const int METRICS = 5;
+    enum Metric { METRIC_LEVEL = 0, METRIC_MER = 1, METRIC_BER = 2, METRIC_QUALITY = 3, METRIC_RADIO = 4, METRIC_CELL = 5 };
+    static const int METRICS = 6;
     float crcLimit = 1.0f;   // METRIC_QUALITY: good up to this, marginal up to 10x
     std::string fontPath;    // TTF for the legend texts in the KMZ (empty: bar only)
 
@@ -73,11 +74,15 @@ public:
         double level = 0, mer = 0, ber = 0, crcPct = 0, dlHz = 0;
         std::string berS, mcc, mnc, cc;
         bool service = false;  // cell received (and matching the lock, if requested)
+        bool sdr = true;       // SDR values present (empty rx_state: drive with the radio only)
         int la = -1;           // location area of the received cell , -1 unknown or older log
         int radioReg = -1;     // radio on the PEI: registration state, -1 no radio
         int radioLa = -1;      // radio on the PEI: location area, -1 unknown
         double radioRssi = NAN; // measurement stream of the radio: level (dBm), NaN none
         double radioC1 = NAN;   // and C1 (dB)
+        bool radioNoService = false; // radio not registered here (white spot of the radio)
+        int radioCarrier = -1;  // serving carrier of the radio, -1 unknown
+        int cell = -1;          // index of the serving cell (cov::CellColors of the export), -1 none
     };
 
     // Reads the samples with GPS fix of a measurement CSV; returns an error text or ""
@@ -101,7 +106,7 @@ public:
         int cState = col("rx_state"), cMatch = col("cell_match"), cMcc = col("mcc"), cMnc = col("mnc"), cCc = col("cc");
         int cDl = col("dl_freq_hz");
         int cLa = col("la"), cRadioLa = col("radio_la"), cRadioReg = col("radio_reg");
-        int cRadioRssi = col("radio_rssi_dbm"), cRadioC1 = col("radio_c1");
+        int cRadioRssi = col("radio_rssi_dbm"), cRadioC1 = col("radio_c1"), cRadioCar = col("radio_carrier");
         int cCrcOk[4] = { col("crc_bsch_ok"), col("crc_sb2_ok"), col("crc_ndb_ok"), col("crc_schf_ok") };
         int cCrcFail[4] = { col("crc_bsch_fail"), col("crc_sb2_fail"), col("crc_ndb_fail"), col("crc_schf_fail") };
         if (cLat < 0 || cLon < 0) { return "CSV has no position columns (log from v0.5.0 or newer needed)"; }
@@ -121,6 +126,7 @@ public:
             int state = atoi(get(cState).c_str());
             std::string match = get(cMatch);
             r.service = (state == 2) && !(onlyLockedCell && match == "0");
+            r.sdr = cState < 0 || !get(cState).empty();
             std::string dbm = get(cDbm);
             if (!dbm.empty()) { r.level = atof(dbm.c_str()); useDbm = true; }
             else { r.level = atof(get(cDbfs).c_str()); }
@@ -143,6 +149,8 @@ public:
             auto optNum = [&](int c) { std::string v = get(c); return v.empty() ? NAN : atof(v.c_str()); };
             r.radioRssi = optNum(cRadioRssi);
             r.radioC1 = optNum(cRadioC1);
+            r.radioNoService = r.radioReg >= 0 && r.radioReg != 1 && r.radioReg != 5;
+            r.radioCarrier = optInt(cRadioCar);
             rows.push_back(r);
         }
         if (rows.empty()) { return "No samples with GPS position in " + csvPath; }
@@ -156,6 +164,16 @@ public:
         std::string err = readCsv(csvPath, onlyLockedCell, rows, useDbm);
         if (!err.empty()) { return err; }
 
+        // serving cell of every sample, colours in the order of appearance
+        cov::CellColors cells;
+        for (auto& r : rows) {
+            r.cell = cells.index(cov::cellKey(r.radioCarrier, r.service && r.sdr, atoi(r.mcc.c_str()), atoi(r.mnc.c_str()), atoi(r.cc.c_str()), r.dlHz));
+        }
+        // statistics of the selected value over the whole drive (before thinning out)
+        Scale sc[METRICS];
+        for (int m = 0; m < METRICS; m++) { sc[m] = scaleFor((Metric)m, useDbm); }
+        statsHtml = statistics(rows, metric, sc[metric], cells);
+
         // Downsample very long drives so Google Earth / browsers stay responsive
         const size_t MAX_PTS = 20000;
         if (rows.size() > MAX_PTS) {
@@ -165,8 +183,6 @@ public:
             rows.swap(d);
         }
 
-        Scale sc[METRICS];
-        for (int m = 0; m < METRICS; m++) { sc[m] = scaleFor((Metric)m, useDbm); }
 
         // HTML: the selected value only (as before)
         std::vector<Pt> pts;
@@ -176,9 +192,21 @@ public:
             p.lon = r.lon;
             p.v = value(r, metric);
             p.service = r.service;
+            if (metric == METRIC_CELL) {
+                if (r.cell < 0 && !r.radioNoService && !(r.sdr && !r.service)) { continue; }
+                p.service = r.cell >= 0;
+                int cr, cg, cb;
+                cov::CellColors::color(r.cell, cr, cg, cb);
+                char hc[8];
+                snprintf(hc, sizeof(hc), "#%02x%02x%02x", cr, cg, cb);
+                p.color = hc;
+                p.v = 1.0;
+            }
+            else if (metric != METRIC_RADIO && !r.sdr) { continue; }   // no SDR values in this second
             if (metric == METRIC_RADIO) {
-                if (std::isnan(p.v)) { continue; }   // the radio's own level: shown wherever it measured
-                p.service = true;
+                // the radio's own level wherever it measured; white where it had no network
+                if (std::isnan(p.v) && !r.radioNoService) { continue; }
+                p.service = !std::isnan(p.v);
             }
             if (p.service && std::isnan(p.v)) { continue; }
             char lb[256], crc[16];
@@ -187,6 +215,11 @@ public:
                      r.time.c_str(), r.level, useDbm ? "dBm" : "dBFS", r.mer, r.berS.c_str(), crc,
                      r.mcc.c_str(), r.mnc.c_str(), r.cc.c_str(), r.service ? "" : " | NO SERVICE");
             p.label = lb;
+            if (!std::isnan(r.radioRssi)) {
+                snprintf(lb, sizeof(lb), " | Radio %.0f dBm, C1 %.0f dB", r.radioRssi, r.radioC1);
+                p.label += lb;
+            }
+            if (r.cell >= 0) { p.label += " | " + cells.keys[(size_t)r.cell]; }
             pts.push_back(p);
         }
         const Scale& s = sc[metric];
@@ -200,14 +233,15 @@ public:
         std::string docName = documentName(rows);
         std::string fileName = csvPath.substr(csvPath.find_last_of("/\\") == std::string::npos ? 0 : csvPath.find_last_of("/\\") + 1);
 
+        cellKeys = cells.keys;
         if (!writeText(kmlPath, buildKml(rows, sc, metric, false, docName, fileName))) { return "Cannot write " + kmlPath; }
         std::vector<ZipEntry> z;
         z.push_back({ "doc.kml", buildKml(rows, sc, metric, true, docName, fileName), true });
         z.push_back({ "files/dot.png", dotPng(), false });
-        for (int m = 0; m < METRICS; m++) { z.push_back({ "files/" + legendName((Metric)m), legendPng(sc[m]), false }); }
+        for (int m = 0; m < METRICS; m++) { z.push_back({ "files/" + legendName((Metric)m), m == METRIC_CELL ? cellLegendPng(cells.keys) : legendPng(sc[m]), false }); }
         if (!writeZip(kmzPath, z)) { return "Cannot write " + kmzPath; }
-        if (!writeHtml(htmlPath, pts, norm, s.name, s.unit, s.lo, s.hi, s.logScale)) { return "Cannot write " + htmlPath; }
-        size_t noSvc = std::count_if(rows.begin(), rows.end(), [](const Row& r) { return !r.service; });
+        if (!writeHtml(htmlPath, pts, norm, s.name, s.unit, s.lo, s.hi, s.logScale, metric == METRIC_CELL ? &cells : nullptr)) { return "Cannot write " + htmlPath; }
+        size_t noSvc = std::count_if(rows.begin(), rows.end(), [](const Row& r) { return !r.service && r.sdr; });
         return "Exported " + std::to_string(rows.size()) + " points (" + std::to_string(noSvc) + " without service): " +
                kmzPath + ", " + kmlPath + " and " + htmlPath;
     }
@@ -358,19 +392,44 @@ public:
             occ[(size_t)gy * gw + gx] = 1;
             sel.push_back(i);
         }
+        // serving cells: colours in the order of first appearance over the whole drive (as on the screen)
+        cov::CellColors cells;
+        std::vector<int> cellOf;
+        if (sp.metric == cov::CELL) {
+            cellOf.resize(sp.pts.size());
+            for (size_t i = 0; i < sp.pts.size(); i++) {
+                const DrivePoint& p = sp.pts[i];
+                cellOf[i] = cells.index(cov::cellKey(p.radioCarrier, p.service && p.sdr, p.mcc, p.mnc, p.cc, p.dlHz));
+            }
+        }
         for (size_t si = sel.size(); si-- > 0;) {
             const DrivePoint& p = sp.pts[sel[si]];
             double x, y;
             toPx(p.lat, p.lon, x, y);
             double v;
+            if (sp.metric == cov::CELL) {
+                int ci = cellOf[sel[si]];
+                if (ci < 0) {
+                    if (p.radioNoService || (p.sdr && !p.service)) { cv.disc(x, y, 3.5 * k, 255, 255, 255, 20, 20, 20, 0.5 * k); }
+                    continue;
+                }
+                int r, g, b;
+                cov::CellColors::color(ci, r, g, b);
+                cv.disc(x, y, 3.5 * k, r, g, b, 20, 20, 20, 0.5 * k);
+                continue;
+            }
             if (sp.metric == cov::RADIO) {
-                if (std::isnan(p.radioRssi)) { continue; }
+                if (std::isnan(p.radioRssi)) {
+                    if (p.radioNoService) { cv.disc(x, y, 3.5 * k, 255, 255, 255, 20, 20, 20, 0.5 * k); }
+                    continue;
+                }
                 int r, g, b;
                 cov::ramp(sc.norm(p.radioRssi), r, g, b);
                 cv.disc(x, y, 3.5 * k, r, g, b, 20, 20, 20, 0.5 * k);
                 continue;
             }
-            if (!p.service) { cv.disc(x, y, 3.5 * k, 0, 0, 0, 200, 200, 200, 0.5 * k); continue; }
+            if (!p.sdr) { continue; }   // radio only: no SDR value here
+            if (!p.service) { cv.disc(x, y, 3.5 * k, 255, 255, 255, 20, 20, 20, 0.5 * k); continue; }   // white spot
             switch (sp.metric) {
             case cov::LEVEL: v = p.level; break;
             case cov::MER: v = p.mer; break;
@@ -439,7 +498,9 @@ public:
         {
             cov::Scale lsc = sc;
             if (!sp.legendTitle.empty()) { lsc.title = sp.legendTitle; }
-            Canvas big = legendCanvasScaled(lsc, font, k, sp.noServiceLabel);
+            Canvas big = sp.metric == cov::CELL
+                ? cellLegendCanvas(cells.keys, font, k, sp.legendTitle.empty() ? std::string("Serving cell") : sp.legendTitle, sp.noServiceLabel)
+                : legendCanvasScaled(lsc, font, k, sp.noServiceLabel);
             cv.blit(big, (int)(10 * k), H - big.h - (int)(10 * k));
         }
         std::string png = encodePng(cv.px, W, H);
@@ -454,7 +515,109 @@ private:
         double v;      // metric value
         bool service;
         std::string label;
+        std::string color;   // fixed colour (serving cell), "" = from the scale
     };
+    std::vector<std::string> cellKeys;   // serving cells of the current export (KML)
+    std::string statsHtml;               // statistics of the current export (KML description, HTML)
+
+    // number of value ranges of the statistics: 10 dB (level), 5 dB (MER), one decade (BER), the three quality steps
+    static int statRanges(Metric m, const cov::Scale& s) { return m == METRIC_QUALITY || s.steps ? 3 : m == METRIC_BER ? 4 : 5; }
+
+    // boundary k of n of the scale (as the colour ramp splits it)
+    static double statBound(const cov::Scale& s, int k, int n) {
+        double t = (double)k / n;
+        if (s.logScale) { return std::pow(10.0, std::log10(s.lo) + (std::log10(s.hi) - std::log10(s.lo)) * t); }
+        return s.lo + (s.hi - s.lo) * t;
+    }
+
+    // class of a sample for the statistics (as it is drawn on the map)
+    int statClass(const Row& r, Metric m, const cov::Scale& s, int n) const {
+        if (m == METRIC_CELL) {
+            if (r.cell >= 0) { return (std::min)(r.cell, 8); }
+            return (r.radioNoService || (r.sdr && !r.service)) ? drive_stats::NO_SERVICE : drive_stats::NONE;
+        }
+        if (m == METRIC_RADIO) {
+            if (!std::isnan(r.radioRssi)) { return (std::min)(n - 1, (int)std::floor(s.norm(r.radioRssi) * n)); }
+            return r.radioNoService ? drive_stats::NO_SERVICE : drive_stats::NONE;
+        }
+        if (!r.sdr) { return drive_stats::NONE; }
+        if (!r.service) { return drive_stats::NO_SERVICE; }
+        double v = value(r, m);
+        if (std::isnan(v)) { return drive_stats::NONE; }
+        return (std::min)(n - 1, (int)std::floor(s.norm(v) * n));
+    }
+
+    // Statistics of the drive as an HTML fragment: share of the distance per value range (or serving cell),
+    // then the white spots with start, duration and length. Rows of spots carry data-ll="lat,lon".
+    std::string statistics(const std::vector<Row>& rows, Metric m, const cov::Scale& s, const cov::CellColors& cells) const {
+        int n = m == METRIC_CELL ? (int)(std::min)(cells.keys.size(), (size_t)9) : statRanges(m, s);
+        std::vector<drive_stats::Sample> smp;
+        smp.reserve(rows.size());
+        for (size_t i = 0; i < rows.size(); i++) {
+            drive_stats::Sample x;
+            x.t = rows[i].t;
+            x.lat = rows[i].lat;
+            x.lon = rows[i].lon;
+            x.cls = statClass(rows[i], m, s, n);
+            x.ref = i;
+            smp.push_back(x);
+        }
+        drive_stats::Result st = drive_stats::compute(smp, n);
+        std::string unit = s.unit.empty() ? "" : " " + s.unit;
+        auto fmt = [&](double v) {
+            char b[32];
+            if (s.logScale) { snprintf(b, sizeof(b), "%.0e", v); } else { snprintf(b, sizeof(b), "%g", v); }
+            return std::string(b);
+        };
+        std::string o = "<table class=\"st\"><tr><th></th><th>" + xmlEscape(m == METRIC_CELL ? std::string("Serving cell") : s.title) +
+                        "</th><th>Distance</th><th>Share</th><th>Time</th></tr>";
+        char b[256];
+        auto line = [&](int r, int g, int bl, const std::string& label, double metres, double share, double secs) {
+            snprintf(b, sizeof(b), "<tr><td><span style=\"color:#%02x%02x%02x;text-shadow:0 0 1px #000\">&#9679;</span></td><td>", r, g, bl);
+            o += b + xmlEscape(label);
+            snprintf(b, sizeof(b), "</td><td>%s</td><td>%.1f %%</td><td>%s</td></tr>", drive_stats::fmtDistance(metres).c_str(), share,
+                     drive_stats::fmtDuration(secs).c_str());
+            o += b;
+        };
+        // best first
+        for (int c = n - 1; c >= 0; c--) {
+            int r, g, bl;
+            std::string label;
+            if (m == METRIC_CELL) {
+                cov::CellColors::color(c, r, g, bl);
+                label = c < 8 ? cells.keys[(size_t)c] : std::string("further cells");
+            }
+            else {
+                cov::ramp(n == 3 ? c * 0.5 : (c + 0.5) / n, r, g, bl);
+                if (m == METRIC_QUALITY) { label = c == 2 ? s.hiText : c == 0 ? s.loText : "\xE2\x89\xA4 " + fmtNum(10.0 * crcLimit) + " %"; }
+                else if (c == n - 1) { label = (s.hi > s.lo ? "\xE2\x89\xA5 " : "\xE2\x89\xA4 ") + fmt(statBound(s, c, n)) + unit; }
+                else if (c == 0) { label = (s.hi > s.lo ? "< " : "> ") + fmt(statBound(s, 1, n)) + unit; }
+                else { label = fmt(statBound(s, c, n)) + " \xE2\x80\xA6 " + fmt(statBound(s, c + 1, n)) + unit; }
+            }
+            line(r, g, bl, label, st.metres[(size_t)c], st.share(c), st.seconds[(size_t)c]);
+        }
+        line(255, 255, 255, "no service", st.noServiceMetres, st.share(drive_stats::NO_SERVICE), st.noServiceSeconds);
+        snprintf(b, sizeof(b), "<tr><td></td><td><b>Total</b></td><td><b>%s</b></td><td></td><td><b>%s</b></td></tr></table>",
+                 drive_stats::fmtDistance(st.totalMetres).c_str(), drive_stats::fmtDuration(st.totalSeconds).c_str());
+        o += b;
+        if (st.spots.empty()) {
+            o += "<p>No white spots.</p>";
+            return o;
+        }
+        snprintf(b, sizeof(b), "<p><b>White spots (no service): %d</b></p><table class=\"st ws\"><tr><th>Start</th><th>Duration</th><th>Length</th><th>Position</th></tr>",
+                 (int)st.spots.size());
+        o += b;
+        for (auto& w : st.spots) {
+            const Row& r = rows[w.ref];
+            snprintf(b, sizeof(b), "<tr data-ll=\"%.6f,%.6f\"><td>", w.lat, w.lon);
+            o += b + xmlEscape(r.time);
+            snprintf(b, sizeof(b), "</td><td>%s</td><td>%s</td><td>%.5f, %.5f</td></tr>", drive_stats::fmtDuration(w.seconds).c_str(),
+                     drive_stats::fmtDistance(w.metres).c_str(), w.lat, w.lon);
+            o += b;
+        }
+        o += "</table>";
+        return o;
+    }
 
     // Fixed scales so maps of different drives are comparable (coverage_scale.h)
     using Scale = cov::Scale;
@@ -466,12 +629,13 @@ private:
         case METRIC_MER: return r.mer;
         case METRIC_BER: return (r.berS.empty() || r.ber < 0) ? NAN : r.ber;   // -1: not measured
         case METRIC_RADIO: return r.radioRssi;
+        case METRIC_CELL: return r.cell >= 0 ? (double)r.cell : NAN;
         default: return std::isnan(r.crcPct) ? NAN : cov::quality(r.crcPct, crcLimit);
         }
     }
 
     static const char* metricKey(Metric m) {
-        return m == METRIC_LEVEL ? "level" : m == METRIC_MER ? "mer" : m == METRIC_BER ? "ber" : m == METRIC_RADIO ? "radio" : "quality";
+        return m == METRIC_LEVEL ? "level" : m == METRIC_MER ? "mer" : m == METRIC_BER ? "ber" : m == METRIC_RADIO ? "radio" : m == METRIC_CELL ? "cell" : "quality";
     }
 
     static std::string legendName(Metric m) { return std::string("legend_") + metricKey(m) + ".png"; }
@@ -505,8 +669,8 @@ private:
         const char* icon = kmz ? "files/dot.png" : "http://maps.google.com/mapfiles/kml/shapes/shaded_dot.png";
         o += "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<kml xmlns=\"http://www.opengis.net/kml/2.2\">\n<Document>\n";
         o += "<name>" + xmlEscape(docName) + "</name>\n";
-        o += "<description>SDR++ Air Interface Analyzer, " + xmlEscape(fileName) + ", " + std::to_string(rows.size()) +
-             " samples. Black: no service.</description>\n";
+        o += "<description><![CDATA[SDR++ Air Interface Analyzer, " + xmlEscape(fileName) + ", " + std::to_string(rows.size()) +
+             " samples. White: no service." + statsHtml + "]]></description>\n";
         const int BINS = 10;
         for (int i = 0; i <= BINS; i++) {
             int r, g, bl;
@@ -517,9 +681,17 @@ private:
                      i, bl, g, r, icon);
             o += b;
         }
-        snprintf(b, sizeof(b), "<Style id=\"nosvc\"><IconStyle><color>ff000000</color><scale>0.6</scale>"
+        snprintf(b, sizeof(b), "<Style id=\"nosvc\"><IconStyle><color>ffffffff</color><scale>0.6</scale>"
                                "<Icon><href>%s</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n", icon);
         o += b;
+        for (int i = 0; i < 9; i++) {
+            int r, g, bl;
+            cov::CellColors::color(i, r, g, bl);
+            snprintf(b, sizeof(b), "<Style id=\"cell%d\"><IconStyle><color>ff%02x%02x%02x</color><scale>0.6</scale>"
+                                   "<Icon><href>%s</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n",
+                     i, bl, g, r, icon);
+            o += b;
+        }
         o += "<Style id=\"route\"><LineStyle><color>c0ffffff</color><width>2</width></LineStyle></Style>\n";
 
         auto placemark = [&](const Row& r, const std::string& style) {
@@ -559,6 +731,19 @@ private:
             const Scale& s = sc[m];
             o += "<Folder><name>" + xmlEscape(s.title) + "</name>";
             o += std::string("<visibility>") + (m == selected ? "1" : "0") + "</visibility>";
+            if (m == METRIC_CELL) {
+                o += "<description>";
+                for (size_t i = 0; i < cellKeys.size() && i < 9; i++) {
+                    o += (i ? ", " : "") + std::string(i < 8 ? cellKeys[i] : std::string("further cells"));
+                }
+                o += "; white = no service</description>\n";
+                for (auto& r : rows) {
+                    if (r.cell >= 0) { placemark(r, "cell" + std::to_string((std::min)(r.cell, 8))); }
+                    else if (r.radioNoService || (r.sdr && !r.service)) { placemark(r, "nosvc"); }
+                }
+                o += "</Folder>\n";
+                continue;
+            }
             o += "<description>Red = " + xmlEscape(s.loText + (s.unit.empty() || m == METRIC_QUALITY ? "" : " " + s.unit)) +
                  ", green = " + xmlEscape(s.hiText + (s.unit.empty() || m == METRIC_QUALITY ? "" : " " + s.unit)) + "</description>\n";
             if (kmz) {
@@ -568,16 +753,19 @@ private:
                      "<size x=\"0\" y=\"0\" xunits=\"pixels\" yunits=\"pixels\"/></ScreenOverlay>\n";
             }
             for (auto& r : rows) {
-                if (!r.service && m != METRIC_RADIO) { continue; }
+                if ((!r.service || !r.sdr) && m != METRIC_RADIO) { continue; }
                 double v = value(r, (Metric)m);
-                if (std::isnan(v)) { continue; }
+                if (std::isnan(v)) {
+                    if (m == METRIC_RADIO && r.radioNoService) { placemark(r, "nosvc"); }   // white spot of the radio
+                    continue;
+                }
                 placemark(r, "s" + std::to_string((int)std::lround(s.norm(v) * BINS)));
             }
             o += "</Folder>\n";
         }
         o += "<Folder><name>No service</name>\n";
         for (auto& r : rows) {
-            if (r.service) { continue; }
+            if (r.service || !r.sdr) { continue; }
             placemark(r, "nosvc");
         }
         o += "</Folder>\n";
@@ -713,6 +901,37 @@ private:
         return (int)std::lround(pen) - x;
     }
 
+    // legend of the serving cells (KMZ, map image): one coloured dot per cell, white = no service
+    static Canvas cellLegendCanvas(const std::vector<std::string>& keys, const stbtt_fontinfo* font, float k, const std::string& title,
+                                   const std::string& noService) {
+        auto K = [k](double v) { return (int)std::lround(v * k); };
+        size_t n = (std::min)(keys.size(), (size_t)9);
+        const int W = K(280), PAD = K(10), LH = K(22);
+        const int H = font ? PAD + K(24) + (int)(n + 1) * LH + PAD : PAD * 2 + (int)(n + 1) * LH;
+        Canvas cv(W, H);
+        cv.rect(0, 0, W, H, 24, 26, 28, 0.85);
+        int y = PAD;
+        if (font) {
+            drawText(cv, font, 18 * k, PAD, y + K(15), title);
+            y += K(24);
+        }
+        for (size_t i = 0; i <= n; i++) {
+            int r = 255, g = 255, b = 255;
+            if (i < n) { cov::CellColors::color((int)i, r, g, b); }
+            cv.disc(PAD + 6.5 * k, y + 9.5 * k, 6.5 * k, r, g, b, 20, 20, 20, 1.5 * k);
+            if (font) { drawText(cv, font, 15 * k, PAD + K(18), y + K(14), i < n ? (i < 8 ? keys[i] : std::string("further cells")) : noService); }
+            y += LH;
+        }
+        return cv;
+    }
+
+    std::string cellLegendPng(const std::vector<std::string>& keys) const {
+        std::vector<unsigned char> ttf;
+        stbtt_fontinfo fi;
+        Canvas cv = cellLegendCanvas(keys, loadFont(fontPath, ttf, fi), 1.0f, "Serving cell", "no service");
+        return encodePng(cv.px, cv.w, cv.h);
+    }
+
     std::string legendPng(const Scale& s) const {
         std::vector<unsigned char> ttf;
         stbtt_fontinfo fi;
@@ -720,7 +939,7 @@ private:
         return encodePng(cv.px, cv.w, cv.h);
     }
 
-    // Dark box: title, color bar red -> green with the end values, black dot "no service"
+    // Dark box: title, color bar red -> green with the end values, white dot "no service"
     static double drivemapNice(double v) {
         if (v <= 0) { return 1; }
         double e = std::pow(10.0, std::floor(std::log10(v)));
@@ -757,8 +976,8 @@ private:
             int hw = drawText(dummy, font, 15 * k, 0, 0, h, true);
             drawText(cv, font, 15 * k, bx1 - hw, y + K(16), h);
             y += K(22);
-            // black dot with a light rim: no service
-            cv.disc(PAD + 6.5 * k, y + 9.5 * k, 6.5 * k, 0, 0, 0, 200, 200, 200, 1.5 * k);
+            // white dot with a dark rim: no service ("white spot")
+            cv.disc(PAD + 6.5 * k, y + 9.5 * k, 6.5 * k, 255, 255, 255, 20, 20, 20, 1.5 * k);
             drawText(cv, font, 15 * k, PAD + K(18), y + K(14), noService);
         }
         return cv;
@@ -900,7 +1119,7 @@ private:
 
     template <class P, class N>
     bool writeHtml(const std::string& path, const std::vector<P>& pts, N norm, const std::string& name,
-                   const std::string& unit, double lo, double hi, bool logScale) {
+                   const std::string& unit, double lo, double hi, bool logScale, const cov::CellColors* cells = nullptr) {
         FILE* f = fopen(path.c_str(), "w");
         if (!f) { return false; }
         fprintf(f, "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n"
@@ -909,7 +1128,10 @@ private:
                    "<script src=\"https://unpkg.com/leaflet@1.9.4/dist/leaflet.js\"></script>\n"
                    "<script src=\"https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js\"></script>\n"
                    "<style>html,body,#map{height:100%%;margin:0}.lg{background:#fff;padding:6px 8px;font:12px sans-serif;border-radius:4px;box-shadow:0 1px 4px #0004}"
-                   ".bar{width:160px;height:10px;background:linear-gradient(90deg,#e62828,#e6e628,#28e628);margin:4px 0}</style>\n"
+                   ".bar{width:160px;height:10px;background:linear-gradient(90deg,#e62828,#e6e628,#28e628);margin:4px 0}"
+                   ".st{border-collapse:collapse;margin:4px 0}.st td,.st th{padding:1px 6px;text-align:left;white-space:nowrap}.st td:nth-child(n+3){text-align:right}"
+                   ".ws td:nth-child(n+2){text-align:right}.ws tr[data-ll]{cursor:pointer}.ws tr[data-ll]:hover{background:#eef}"
+                   ".sp{max-height:60vh;overflow:auto}</style>\n"
                    "</head><body><div id=\"map\"></div>\n<script>\n",
                 name.c_str());
         // data: [lat, lon, t(0..1) or -1 for no service, label]
@@ -917,22 +1139,50 @@ private:
         for (auto& p : pts) {
             std::string lbl = p.label;
             for (auto& c : lbl) { if (c == '"' || c == '\\') { c = '\''; } }
-            fprintf(f, "[%.6f,%.6f,%.3f,\"%s\"],\n", p.lat, p.lon, p.service ? norm(p.v) : -1.0, lbl.c_str());
+            if (!p.color.empty()) { fprintf(f, "[%.6f,%.6f,%.3f,\"%s\",\"%s\"],\n", p.lat, p.lon, p.service ? 0.5 : -1.0, lbl.c_str(), p.color.c_str()); }
+            else { fprintf(f, "[%.6f,%.6f,%.3f,\"%s\"],\n", p.lat, p.lon, p.service ? norm(p.v) : -1.0, lbl.c_str()); }
         }
         fprintf(f, "];\n");
         fprintf(f, "var map=L.map('map');\n"
                    "L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);\n"
-                   "function col(t){if(t<0)return '#000';var r,g;if(t<0.5){r=230;g=40+400*t}else{r=230-400*(t-0.5);g=230}return 'rgb('+Math.round(r)+','+Math.round(g)+',40)'}\n"
+                   "function col(t){if(t<0)return '#fff';var r,g;if(t<0.5){r=230;g=40+400*t}else{r=230-400*(t-0.5);g=230}return 'rgb('+Math.round(r)+','+Math.round(g)+',40)'}\n"
                    "var dots=L.layerGroup(),b=[];\n"
-                   "pts.forEach(function(p){b.push([p[0],p[1]]);L.circleMarker([p[0],p[1]],{radius:5,weight:0,fillOpacity:0.85,fillColor:col(p[2])}).bindPopup(p[3]).addTo(dots)});\n"
+                   "pts.forEach(function(p){b.push([p[0],p[1]]);L.circleMarker([p[0],p[1]],{radius:5,weight:p[2]<0?1:0,color:'#222',fillOpacity:0.85,fillColor:(p[2]>=0&&p[4])?p[4]:col(p[2])}).bindPopup(p[3]).addTo(dots)});\n"
                    "dots.addTo(map);map.fitBounds(b,{padding:[20,20]});\n"
                    "var heat=L.heatLayer(pts.filter(function(p){return p[2]>=0}).map(function(p){return [p[0],p[1],0.2+0.8*p[2]]}),{radius:18,blur:20,maxZoom:17,max:1.0,"
                    "gradient:{0.2:'#e62828',0.6:'#e6e628',1.0:'#28e628'}});\n"
-                   "var nosvc=L.layerGroup();pts.forEach(function(p){if(p[2]<0)L.circleMarker([p[0],p[1]],{radius:4,weight:0,fillOpacity:0.9,fillColor:'#000'}).addTo(nosvc)});\n"
+                   "var nosvc=L.layerGroup();pts.forEach(function(p){if(p[2]<0)L.circleMarker([p[0],p[1]],{radius:4,weight:1,color:'#222',fillOpacity:0.9,fillColor:'#fff'}).addTo(nosvc)});\n"
                    "L.control.layers(null,{'Points':dots,'Heatmap':heat,'No service only':nosvc}).addTo(map);\n"
                    "var lg=L.control({position:'bottomright'});lg.onAdd=function(){var d=L.DomUtil.create('div','lg');"
-                   "d.innerHTML='<b>%s</b><div class=bar></div>%s%g %s &nbsp;&ndash;&nbsp; %g %s<br><span style=\"color:#000\">&#9679;</span> no service';return d};lg.addTo(map);\n",
+                   "d.innerHTML='<b>%s</b><div class=bar></div>%s%g %s &nbsp;&ndash;&nbsp; %g %s<br><span style=\"color:#fff;text-shadow:0 0 1px #000,0 0 1px #000\">&#9679;</span> no service';return d};lg.addTo(map);\n",
                 name.c_str(), logScale ? "" : "", lo, unit.c_str(), hi, unit.c_str());
+        if (cells) {
+            // serving cells: a coloured dot per cell instead of the colour bar
+            std::string h = "<b>Serving cell</b>";
+            for (size_t i = 0; i < cells->keys.size() && i < 9; i++) {
+                int r, g, bl;
+                cov::CellColors::color((int)i, r, g, bl);
+                char c[160];
+                snprintf(c, sizeof(c), "<br><span style=\"color:#%02x%02x%02x\">&#9679;</span> ", r, g, bl);
+                h += c + xmlEscape(i < 8 ? cells->keys[i] : std::string("further cells"));
+            }
+            h += "<br><span style=\"color:#fff;text-shadow:0 0 1px #000,0 0 1px #000\">&#9679;</span> no service";
+            std::string js;
+            for (char ch : h) { if (ch == '\'' || ch == '\\') { js += '\\'; } js += ch; }
+            fprintf(f, "lg.getContainer().innerHTML='%s';\n", js.c_str());
+        }
+        if (!statsHtml.empty()) {
+            // statistics of the drive (top left, folds up); a click on a white spot shows it on the map
+            std::string js;
+            for (char ch : "<details open><summary><b>Statistics</b></summary><div class=sp>" + statsHtml + "</div></details>") {
+                if (ch == '\'' || ch == '\\') { js += '\\'; }
+                js += ch;
+            }
+            fprintf(f, "var stc=L.control({position:'topleft'});stc.onAdd=function(){var d=L.DomUtil.create('div','lg');d.innerHTML='%s';"
+                       "L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);"
+                       "d.querySelectorAll('tr[data-ll]').forEach(function(r){r.onclick=function(){var p=r.getAttribute('data-ll').split(',');"
+                       "map.setView([+p[0],+p[1]],17)}});return d};stc.addTo(map);\n", js.c_str());
+        }
         fprintf(f, "</script></body></html>\n");
         fclose(f);
         return true;

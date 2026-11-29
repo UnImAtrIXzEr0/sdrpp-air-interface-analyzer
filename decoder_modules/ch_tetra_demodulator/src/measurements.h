@@ -32,6 +32,7 @@
 
 struct TetraMeasSnapshot {
     bool valid = false;
+    bool sdrActive = false;      // samples arrived in the last second (an SDR / file is running)
     time_t timestamp = 0;
 
     // RF / demodulator
@@ -321,6 +322,8 @@ private:
             // (USB drops, CPU overload) show up as a negative deviation.
             auto tnow = std::chrono::steady_clock::now();
             uint64_t cnt = _demod->getSampleCount();
+            // no samples in the last second: no SDR running (a drive test with the radio only)
+            s.sdrActive = !rateHist.empty() && cnt > rateHist.back().second;
             // a stopped / restarted source (e.g. sample rate change) is not a
             // sample loss: start the regression over instead of mixing the gap in
             if (!rateHist.empty()) {
@@ -520,15 +523,21 @@ private:
         if (!logFile) { return; }
         std::string tsS = isoLocalTime(s.timestamp);
         const char* ts = tsS.c_str();
-        fprintf(logFile, "%s;%.1f;%.2f;%.2f;%.1f;%.1f;%.3f;%.0f;%.2f;%d;%u;%u;%u;%.3e;"
-                         "%u;%u;%u;%u;%u;%u;%u;%u;%d;%d;%d;%d;%d;%d;%d;%d;%d;",
-                ts, s.levelDbfs, s.merDb, s.evmPct, s.evmPeakPct, s.carrierOffsetHz, s.carrierPpm, s.refFreqHz,
-                s.symbolRatePpm, s.rxState, s.bursts, s.tolerated, s.syncLost, s.ber,
-                s.crcOk[0], s.crcFail[0], s.crcOk[1], s.crcFail[1], s.crcOk[2], s.crcFail[2], s.crcOk[3], s.crcFail[3],
-                s.mcc, s.mnc, s.cc, s.dlFreq, s.ulFreq, s.ts[0], s.ts[1], s.ts[2], s.ts[3]);
-        if (s.levelCalDb != 0.0f) { fprintf(logFile, "%.1f;", s.levelDbfs + s.levelCalDb); }
-        else { fprintf(logFile, ";"); }
-        fprintf(logFile, "%d;", s.cellMatch);
+        if (!s.sdrActive) {
+            // no SDR running: its 30 columns empty (not "no service"), then level_dbm and cell_match
+            fprintf(logFile, "%s;%s;;", ts, std::string(30, ';').c_str());
+        }
+        else {
+            fprintf(logFile, "%s;%.1f;%.2f;%.2f;%.1f;%.1f;%.3f;%.0f;%.2f;%d;%u;%u;%u;%.3e;"
+                             "%u;%u;%u;%u;%u;%u;%u;%u;%d;%d;%d;%d;%d;%d;%d;%d;%d;",
+                    ts, s.levelDbfs, s.merDb, s.evmPct, s.evmPeakPct, s.carrierOffsetHz, s.carrierPpm, s.refFreqHz,
+                    s.symbolRatePpm, s.rxState, s.bursts, s.tolerated, s.syncLost, s.ber,
+                    s.crcOk[0], s.crcFail[0], s.crcOk[1], s.crcFail[1], s.crcOk[2], s.crcFail[2], s.crcOk[3], s.crcFail[3],
+                    s.mcc, s.mnc, s.cc, s.dlFreq, s.ulFreq, s.ts[0], s.ts[1], s.ts[2], s.ts[3]);
+            if (s.levelCalDb != 0.0f) { fprintf(logFile, "%.1f;", s.levelDbfs + s.levelCalDb); }
+            else { fprintf(logFile, ";"); }
+            fprintf(logFile, "%d;", s.cellMatch);
+        }
         if (s.gps.valid) {
             fprintf(logFile, "1;%.6f;%.6f;%.1f;%.1f;%d;%.1f;", s.gps.lat, s.gps.lon, s.gps.altM, s.gps.speedKmh, s.gps.sats, s.gps.hdop);
         }
@@ -536,13 +545,13 @@ private:
             fprintf(logFile, "0;;;;;%d;;", s.gps.sats);
         }
         for (int t = 0; t < 4; t++) {
-            float pct = trafficPct(s.dlUse[t]);
+            float pct = s.sdrActive ? trafficPct(s.dlUse[t]) : NAN;
             if (std::isnan(pct)) { fprintf(logFile, ";"); }
             else { fprintf(logFile, "%.0f;", pct); }
         }
-        if (s.absErrValid) { fprintf(logFile, "%.2f;", s.absErrHz); } else { fprintf(logFile, ";"); }
+        if (s.absErrValid && s.sdrActive) { fprintf(logFile, "%.2f;", s.absErrHz); } else { fprintf(logFile, ";"); }
         // location area: of the received cell, and of the radio's serving cell (empty when unknown)
-        if (s.la >= 0) { fprintf(logFile, "%d;", s.la); } else { fprintf(logFile, ";"); }
+        if (s.la >= 0 && s.sdrActive) { fprintf(logFile, "%d;", s.la); } else { fprintf(logFile, ";"); }
         if (s.radio.connected && s.radio.la >= 0) { fprintf(logFile, "%d;", s.radio.la); } else { fprintf(logFile, ";"); }
         if (s.radio.connected && s.radio.regStat >= 0) { fprintf(logFile, "%d;", s.radio.regStat); } else { fprintf(logFile, ";"); }
         fprintf(logFile, "%s;", s.radio.connected ? s.radio.mni.c_str() : "");
@@ -620,6 +629,7 @@ private:
         p.crcPct = ok + fail > 0 ? (float)(100.0 * fail / (ok + fail)) : NAN;   // no CRC check: no data
         if (s.gps.speedKmh >= 3.0) { p.courseDeg = (float)s.gps.courseDeg; }
         p.service = (s.rxState == 2) && s.cellMatch != 0;
+        p.sdr = s.sdrActive;
         p.mcc = s.mcc;
         p.mnc = s.mnc;
         p.cc = s.cc;
@@ -633,6 +643,10 @@ private:
             p.radioRssi = (float)s.rstream.rssiDbm;
             p.radioC1 = (float)s.rstream.c1;
         }
+        if (s.rstream.streaming && s.rstream.carrier >= 0) { p.radioCarrier = s.rstream.carrier; }
+        // "white spot" of the radio: stream running without a level, or registration lost
+        p.radioNoService = (s.rstream.streaming && !s.rstream.haveLevel) ||
+                           (s.radio.connected && s.radio.regStat >= 0 && !s.radio.registered());
         driveTrack.add(p);
     }
 

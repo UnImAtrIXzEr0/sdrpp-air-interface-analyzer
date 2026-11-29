@@ -583,6 +583,12 @@ public:
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
+            else if (k == "metric") { mapMetric = std::clamp(atoi(v.c_str()), 0, 5); }   // map value of the drive map
+            else if (k == "replay") {
+                // replay of the loaded drive: "off", or the time in seconds since its start (paused)
+                if (v == "off") { replayOn = replayPlay = false; }
+                else { replayOn = true; replayPlay = false; replayT = atof(v.c_str()); }
+            }
             else if (k == "mapimg") {
                 if (v == "save") { mapImgReq = true; }
                 return "{\"busy\": " + std::string(mapExport.busy() ? "true" : "false") + ", \"status\": \"" + mapExport.status() + "\"}";
@@ -2661,7 +2667,7 @@ private:
         // Map export
         ImGui::Separator();
         ImGui::SetNextItemWidth(menuWidth / 2.0f);
-        if (ImGui::Combo(CONCAT("Map value##_tetra_map_metric_", name), &mapMetric, "Level\0MER\0BER\0Quality (CRC)\0Radio level\0")) {
+        if (ImGui::Combo(CONCAT("Map value##_tetra_map_metric_", name), &mapMetric, "Level\0MER\0BER\0Quality (CRC)\0Radio level\0Serving cell\0")) {
             config.acquire();
             config.conf[name]["mapMetric"] = mapMetric;
             config.release(true);
@@ -3484,7 +3490,7 @@ private:
         bool cal = levelCalEff != 0.0f;
         GpsFix g = posFix();
         char v[6][48];
-        snprintf(v[0], 48, m.valid ? (cal ? "%.1f dBm" : "%.1f dBFS") : "--", m.levelDbfs + (cal ? levelCalEff : 0.0f));
+        snprintf(v[0], 48, (m.valid && m.sdrActive) ? (cal ? "%.1f dBm" : "%.1f dBFS") : "--", m.levelDbfs + (cal ? levelCalEff : 0.0f));
         snprintf(v[1], 48, (m.valid && m.symSync) ? "%.1f dB" : "--", m.merDb);
         snprintf(v[2], 48, (m.valid && m.symSync) ? "%.1f %%" : "--", m.evmPct);
         if (m.absErrValid) { snprintf(v[3], 48, "%+.0f Hz", m.absErrHz); }
@@ -3802,7 +3808,7 @@ private:
         snprintf(b, sizeof(b), "%.4f MHz", mainVfoFreq() / 1e6);
         statusItem("DL", tc::val(), b, "8888.8888 MHz", true);
         bool cal = levelCalEff != 0.0f;
-        if (m.valid) { snprintf(b, sizeof(b), cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f)); }
+        if (m.valid && m.sdrActive) { snprintf(b, sizeof(b), cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f)); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Level", m.valid && m.peakDbfs > -3.0f ? tc::bad() : tc::val(), b, cal ? "-188.8 dBm" : "-188.8 dBFS", true);
         if (m.valid && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
@@ -4971,8 +4977,10 @@ private:
         driveMap.siteLon = propView.bsLon;
 
         // header: value, number of points / file, fit, follow, clear or back to live
-        int m = std::clamp(mapMetric, 0, 4);
-        std::string seg = std::string(ui_text::T("Level")) + '\0' + ui_text::T("MER") + '\0' + ui_text::T("BER") + '\0' + ui_text::T("Quality") + '\0' + ui_text::T("Radio") + '\0' + '\0';
+        int m = std::clamp(mapMetric, 0, 5);
+        // no SDR running but the radio's stream: only the map value "Radio" has values (live track)
+        if (!driveLoaded && !meas.get().sdrActive && rstream.isRunning()) { m = cov::RADIO; }
+        std::string seg = std::string(ui_text::T("Level")) + '\0' + ui_text::T("MER") + '\0' + ui_text::T("BER") + '\0' + ui_text::T("Quality") + '\0' + ui_text::T("Radio") + '\0' + ui_text::T("Cell") + '\0' + '\0';
         if (tw::Segmented(CONCAT("_drv_metric_", name), &m, seg.c_str())) {
             mapMetric = m;
             config.acquire();
@@ -4997,6 +5005,7 @@ private:
         float wr = tw::buttonWidth(mapBtn.c_str()) + tw::buttonWidth(ui_text::T("Fit")) + tw::chipWidth(ui_text::T("Follow")) + tw::buttonWidth(last) + 3 * ImGui::GetStyle().ItemSpacing.x;
         ImGui::SameLine();
         float xr = ImGui::GetWindowContentRegionMax().x - wr;
+        if (xr < ImGui::GetCursorPosX()) { ImGui::NewLine(); }   // narrow: the buttons on their own line, at the right
         if (xr > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(xr); }
         if (ImGui::Button((mapBtn + "##_drv_mapsel_" + name).c_str())) { ImGui::OpenPopup(CONCAT("##_drv_mappop_", name)); }
         if (ImGui::BeginPopup(CONCAT("##_drv_mappop_", name))) {
@@ -5030,11 +5039,12 @@ private:
         ImGui::SameLine();
         if (ImGui::Button(ui_text::L("Fit", "_drv_fit_" + name).c_str())) { driveMap.requestFit(); driveMap.follow = false; }
         ImGui::SameLine();
-        tw::Chip(ui_text::L("Follow", "_drv_follow_" + name).c_str(), &driveMap.follow, !driveLoaded || posRunning());
+        tw::Chip(ui_text::L("Follow", "_drv_follow_" + name).c_str(), &driveMap.follow, !driveLoaded || posRunning() || replayOn);
         ImGui::SameLine();
         if (ImGui::Button((std::string(last) + "##_drv_clr_" + name).c_str())) {
             if (driveLoaded) {
                 driveLoaded = false;
+                replayOn = replayPlay = false;
                 driveLoadedPath.clear();
                 driveSeq = (uint64_t)-1;
                 driveMap.requestFit();
@@ -5050,13 +5060,87 @@ private:
         driveMap.attribution = prov ? prov->attribution : std::string();
         GpsFix g = posFix();
         float course = (g.valid && g.speedKmh >= 3.0) ? (float)g.courseDeg : NAN;
-        driveMap.draw(CONCAT("##_drv_map_", name), ImGui::GetContentRegionAvail(), drivePts, g.valid, g.lat, g.lon, course);
+        if (driveLoaded && !drivePts.empty()) { drawReplayBar(); }
+        if (replayOn && driveLoaded && !drivePts.empty()) {
+            // replay: the drive up to the replay time, the marker at its position
+            const DrivePoint& c = replayPts.back();
+            float rc = NAN;
+            if (replayPts.size() >= 2) {
+                const DrivePoint& b = replayPts[replayPts.size() - 2];
+                double dy = c.lat - b.lat, dx = (c.lon - b.lon) * std::cos(c.lat * 3.14159265358979 / 180.0);
+                if (std::hypot(dx, dy) > 1e-6) { rc = (float)std::fmod(std::atan2(dx, dy) * 180.0 / 3.14159265358979 + 360.0, 360.0); }
+            }
+            driveMap.draw(CONCAT("##_drv_map_", name), ImGui::GetContentRegionAvail(), replayPts, true, c.lat, c.lon, rc);
+        }
+        else {
+            driveMap.draw(CONCAT("##_drv_map_", name), ImGui::GetContentRegionAvail(), drivePts, g.valid, g.lat, g.lon, course);
+        }
         drivePtsShown = (int)drivePts.size();
         mapTexShown = mapTiles.textureCount();
         if (driveMap.siteChanged) {
             driveMap.siteChanged = false;
             setSite(true, driveMap.siteLat, driveMap.siteLon);
         }
+    }
+
+    // replay of a loaded drive: play / pause, speed, time slider, the values at the replay time
+    void drawReplayBar() {
+        tw::Chip(ui_text::L("Replay", "_drv_replay_" + name).c_str(), &replayOn);
+        if (!replayOn) {
+            replayPlay = false;
+            replayPts.clear();
+            return;
+        }
+        // time axis: seconds since the first sample (samples without time: one per second)
+        auto tOf = [this](size_t i) { return (drivePts[i].t && drivePts.front().t) ? difftime(drivePts[i].t, drivePts.front().t) : (double)i; };
+        double tEnd = tOf(drivePts.size() - 1);
+        static const int speeds[3] = { 1, 10, 60 };
+        auto now = std::chrono::steady_clock::now();
+        if (replayPlay) {
+            double dt = std::chrono::duration<double>(now - replayLast).count();
+            replayT += std::min(dt, 0.5) * speeds[std::clamp(replaySpeed, 0, 2)];
+            if (replayT >= tEnd) { replayT = tEnd; replayPlay = false; }
+        }
+        replayLast = now;
+        ImGui::SameLine();
+        const char* pl = replayPlay ? ui_text::T("Pause") : ui_text::T("Play");
+        if (ImGui::Button((std::string(pl) + "##_drv_play_" + name).c_str())) {
+            if (!replayPlay && replayT >= tEnd) { replayT = 0; }
+            replayPlay = !replayPlay;
+        }
+        ImGui::SameLine();
+        tw::Segmented(CONCAT("_drv_rspeed_", name), &replaySpeed, "1x\0" "10x\0" "60x\0\0");
+        ImGui::SameLine();
+        // index of the last sample at or before the replay time
+        replayT = std::clamp(replayT, 0.0, tEnd);
+        size_t lo = 0, hi = drivePts.size();
+        while (hi - lo > 1) {
+            size_t mid = (lo + hi) / 2;
+            if (tOf(mid) <= replayT) { lo = mid; } else { hi = mid; }
+        }
+        const DrivePoint& c = drivePts[lo];
+        std::string when = c.t ? isoLocalTime(c.t).substr(11, 8) : std::to_string(lo + 1);
+        std::string vals = when;
+        char b[96];
+        if (!std::isnan(c.radioRssi)) { snprintf(b, sizeof(b), "  %s %.0f dBm, C1 %.0f dB", ui_text::T("Radio"), c.radioRssi, c.radioC1); vals += b; }
+        else if (c.radioNoService) { vals += std::string("  ") + ui_text::T("Radio") + ": " + ui_text::T("no service"); }
+        if (c.radioCarrier >= 0) { snprintf(b, sizeof(b), ", %s %d", ui_text::T("Carrier"), c.radioCarrier); vals += b; }
+        if (c.sdr) {
+            if (c.service && !std::isnan(c.level)) { snprintf(b, sizeof(b), "  %s %.1f %s", ui_text::T("Level"), c.level, c.dbm ? "dBm" : "dBFS"); vals += b; }
+            else if (!c.service) { vals += std::string("  SDR: ") + ui_text::T("no service"); }
+        }
+        float tw0 = ImGui::CalcTextSize(vals.c_str()).x + ImGui::GetStyle().ItemSpacing.x;
+        float sw = ImGui::GetContentRegionAvail().x - tw0;
+        bool narrow = sw < 160.0f * style::uiScale;   // narrow: the slider to the end of the line, the values below it
+        ImGui::SetNextItemWidth(narrow ? -1.0f : sw);
+        float tf = (float)replayT;
+        if (ImGui::SliderFloat(CONCAT("##_drv_rtime_", name), &tf, 0.0f, (float)tEnd, "")) { replayT = tf; }
+        if (!narrow) { ImGui::SameLine(); }
+        ImGui::TextUnformatted(vals.c_str());
+        // the drive up to there (kept and extended, not copied every frame)
+        size_t n = lo + 1;
+        if (replayPts.size() > n) { replayPts.resize(n); }
+        else if (replayPts.size() < n) { replayPts.insert(replayPts.end(), drivePts.begin() + replayPts.size(), drivePts.begin() + n); }
     }
 
     // the drive map as PNG (twice the screen resolution) next to the CSV logs
@@ -5070,7 +5154,7 @@ private:
         sp.cLon = driveMap.centerLon();
         sp.mpp = driveMap.metersPerPixel() / k;
         sp.pts = drivePts;
-        sp.metric = std::clamp(mapMetric, 0, 4);
+        sp.metric = std::clamp(driveMap.metric, 0, 5);   // as shown (also the forced radio value)
         sp.siteValid = propView.bsValid;
         sp.siteLat = propView.bsLat;
         sp.siteLon = propView.bsLon;
@@ -5082,7 +5166,7 @@ private:
             sp.attribution = prov->attribution;
         }
         std::string now = isoLocalTime(time(nullptr));
-        static const char* mt[5] = { "Level", "MER", "BER", "Quality", "Radio level" };
+        static const char* mt[6] = { "Level", "MER", "BER", "Quality", "Radio level", "Serving cell" };
         sp.siteLabel = ui_text::T("Cell site");
         sp.noServiceLabel = ui_text::T("no service");
         sp.legendTitle = ui_text::T(cov::scaleFor(sp.metric, !sp.pts.empty() && sp.pts.back().dbm, evalView.crcLimit).title.c_str());
@@ -5132,10 +5216,14 @@ private:
             p.radioLa = r.radioLa;
             p.radioRssi = (float)r.radioRssi;
             p.radioC1 = (float)r.radioC1;
+            p.radioCarrier = r.radioCarrier;
+            p.radioNoService = r.radioNoService;
+            p.sdr = r.sdr;
             drivePts.push_back(p);
         }
         driveLoaded = true;
         driveLoadedPath = path;
+        replayOn = replayPlay = false;
         driveMap.follow = false;
         driveMap.requestFit();
     }
@@ -7850,6 +7938,12 @@ private:
     std::vector<DrivePoint> drivePts;
     uint64_t driveSeq = (uint64_t)-1;
     bool driveLoaded = false;
+    // replay of a loaded drive
+    bool replayOn = false, replayPlay = false;
+    int replaySpeed = 1;                      // 1x, 10x, 60x
+    double replayT = 0;                       // seconds since the first sample
+    std::chrono::steady_clock::time_point replayLast;
+    std::vector<DrivePoint> replayPts;        // the drive up to the replay time
     std::string driveLoadedPath, driveLoadErr;
     bool gpsDlgOpen = false, siteDlgOpen = false;
     double siteEdLat = 0, siteEdLon = 0;
