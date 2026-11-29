@@ -6063,7 +6063,9 @@ private:
             if (tw::SameSmallButton(CONCAT("MS class 4/4L##_tetra_lp2_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.1 (below 700 MHz): -55 / -70 / -70 dBc"); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz##_tetra_lp3_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -65.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (75 kHz: -70 dBc for BS classes 1-3 and MS 1/1L)"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)"); }
+            if (tw::SameSmallButton(CONCAT("> 700 MHz, BS 1-3 / MS 1, 1L##_tetra_lp4_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -70.0f; ch = true; }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3 with note 1: -55 / -65 / -70 dBc"); }
             if (ch) { saveTxaConfig(); }
             // TS 100 394-1 V4.1.1 8.3 times the measurement to the useful part of normal
             // downlink bursts with training sequence 1; this spectrum is not gated
