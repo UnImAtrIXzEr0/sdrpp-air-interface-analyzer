@@ -28,6 +28,7 @@
 #include "coverage_scale.h"
 #include "drive_stats.h"
 #include "drive_track.h"
+#include "pei.h"
 #include "iso_time.h"
 #include "map_tiles.h"
 
@@ -83,6 +84,8 @@ public:
         bool radioNoService = false; // radio not registered here (white spot of the radio)
         int radioCarrier = -1;  // serving carrier of the radio, -1 unknown
         int cell = -1;          // index of the serving cell (cov::CellColors of the export), -1 none
+        int ping = -1;          // SDS ping finished in this second (pei::PING_*), -1 none
+        double pingMs = NAN;    // its round-trip time to the echo, ms
     };
 
     // Reads the samples with GPS fix of a measurement CSV; returns an error text or ""
@@ -107,6 +110,7 @@ public:
         int cDl = col("dl_freq_hz");
         int cLa = col("la"), cRadioLa = col("radio_la"), cRadioReg = col("radio_reg");
         int cRadioRssi = col("radio_rssi_dbm"), cRadioC1 = col("radio_c1"), cRadioCar = col("radio_carrier");
+        int cPing = col("ping_result"), cPingMs = col("ping_rtt_ms");
         int cCrcOk[4] = { col("crc_bsch_ok"), col("crc_sb2_ok"), col("crc_ndb_ok"), col("crc_schf_ok") };
         int cCrcFail[4] = { col("crc_bsch_fail"), col("crc_sb2_fail"), col("crc_ndb_fail"), col("crc_schf_fail") };
         if (cLat < 0 || cLon < 0) { return "CSV has no position columns (log from v0.5.0 or newer needed)"; }
@@ -151,6 +155,8 @@ public:
             r.radioC1 = optNum(cRadioC1);
             r.radioNoService = r.radioReg >= 0 && r.radioReg != 1 && r.radioReg != 5;
             r.radioCarrier = optInt(cRadioCar);
+            r.ping = pei::pingFromKey(get(cPing));
+            if (r.ping >= 0) { r.pingMs = optNum(cPingMs); }
             rows.push_back(r);
         }
         if (rows.empty()) { return "No samples with GPS position in " + csvPath; }
@@ -172,7 +178,9 @@ public:
         // statistics of the selected value over the whole drive (before thinning out)
         Scale sc[METRICS];
         for (int m = 0; m < METRICS; m++) { sc[m] = scaleFor((Metric)m, useDbm); }
-        statsHtml = statistics(rows, metric, sc[metric], cells);
+        statsHtml = statistics(rows, metric, sc[metric], cells) + pingStatistics(rows);
+        pingRows.clear();
+        for (auto& r : rows) { if (r.ping >= 0) { pingRows.push_back(r); } }   // all of them, also on long drives
 
         // Downsample very long drives so Google Earth / browsers stay responsive
         const size_t MAX_PTS = 20000;
@@ -519,6 +527,51 @@ private:
     };
     std::vector<std::string> cellKeys;   // serving cells of the current export (KML)
     std::string statsHtml;               // statistics of the current export (KML description, HTML)
+    std::vector<Row> pingRows;           // seconds with a finished SDS ping (KML folder)
+
+    // SDS pings of the radio: counts, success rate, round-trip times, list of the failed ones with place
+    static std::string pingStatistics(const std::vector<Row>& rows) {
+        int n[4] = { 0, 0, 0, 0 };
+        std::vector<double> ms;
+        std::vector<const Row*> bad;
+        for (auto& r : rows) {
+            if (r.ping < 0 || r.ping > 3) { continue; }
+            n[r.ping]++;
+            if (r.ping == pei::PING_OK && std::isfinite(r.pingMs)) { ms.push_back(r.pingMs); }
+            if (r.ping == pei::PING_FAILED || r.ping == pei::PING_NO_ECHO) { bad.push_back(&r); }
+        }
+        int total = n[0] + n[1] + n[2] + n[3];
+        if (!total) { return ""; }
+        char b[256];
+        std::string o = "<p><b>SDS ping</b></p><table class=\"st\">";
+        auto line = [&](const char* k, int c) {
+            snprintf(b, sizeof(b), "<tr><td>%s</td><td>%d</td><td>%.1f %%</td></tr>", k, c, 100.0 * c / total);
+            o += b;
+        };
+        line("answered (echo)", n[pei::PING_OK]);
+        if (n[pei::PING_SENT]) { line("sent (other address, no echo expected)", n[pei::PING_SENT]); }
+        line("no echo within 10 s", n[pei::PING_NO_ECHO]);
+        line("failed", n[pei::PING_FAILED]);
+        snprintf(b, sizeof(b), "<tr><td><b>Total</b></td><td><b>%d</b></td><td></td></tr>", total);
+        o += b;
+        if (!ms.empty()) {
+            std::sort(ms.begin(), ms.end());
+            double med = ms.size() % 2 ? ms[ms.size() / 2] : 0.5 * (ms[ms.size() / 2 - 1] + ms[ms.size() / 2]);
+            snprintf(b, sizeof(b), "<tr><td>Round-trip time median / min / max</td><td colspan=\"2\">%.0f / %.0f / %.0f ms</td></tr>", med, ms.front(), ms.back());
+            o += b;
+        }
+        o += "</table>";
+        if (bad.empty()) { return o; }
+        o += "<table class=\"st ws\"><tr><th>Time</th><th>Result</th><th>Position</th></tr>";
+        for (const Row* r : bad) {
+            snprintf(b, sizeof(b), "<tr data-ll=\"%.6f,%.6f\"><td>", r->lat, r->lon);
+            o += b + xmlEscape(r->time);
+            snprintf(b, sizeof(b), "</td><td>%s</td><td>%.5f, %.5f</td></tr>", pei::pingText(r->ping), r->lat, r->lon);
+            o += b;
+        }
+        o += "</table>";
+        return o;
+    }
 
     // number of value ranges of the statistics: 10 dB (level), 5 dB (MER), one decade (BER), the three quality steps
     static int statRanges(Metric m, const cov::Scale& s) { return m == METRIC_QUALITY || s.steps ? 3 : m == METRIC_BER ? 4 : 5; }
@@ -692,6 +745,10 @@ private:
                      i, bl, g, r, icon);
             o += b;
         }
+        o += "<Style id=\"pingok\"><IconStyle><color>ffffff00</color><scale>0.8</scale><Icon><href>" + std::string(icon) +
+             "</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n";
+        o += "<Style id=\"pingbad\"><IconStyle><color>ffff00ff</color><scale>1.0</scale><Icon><href>" + std::string(icon) +
+             "</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n";
         o += "<Style id=\"route\"><LineStyle><color>c0ffffff</color><width>2</width></LineStyle></Style>\n";
 
         auto placemark = [&](const Row& r, const std::string& style) {
@@ -720,6 +777,11 @@ private:
             if (!std::isnan(r.radioRssi)) {
                 snprintf(b, sizeof(b), "%.0f dBm, C1 %.0f dB", r.radioRssi, r.radioC1);
                 data("Radio level", b);
+            }
+            if (r.ping >= 0) {
+                if (std::isfinite(r.pingMs)) { snprintf(b, sizeof(b), "%s, %.0f ms", pei::pingText(r.ping), r.pingMs); }
+                else { snprintf(b, sizeof(b), "%s", pei::pingText(r.ping)); }
+                data("SDS ping", b);
             }
             snprintf(b, sizeof(b), "</ExtendedData><Point><coordinates>%.6f,%.6f,0</coordinates></Point></Placemark>\n", r.lon, r.lat);
             o += b;
@@ -769,6 +831,12 @@ private:
             placemark(r, "nosvc");
         }
         o += "</Folder>\n";
+        if (!pingRows.empty()) {
+            // SDS pings of the radio: cyan answered, magenta failed or without echo
+            o += "<Folder><name>SDS ping</name><description>Cyan: answered, magenta: failed or no echo</description>\n";
+            for (auto& r : pingRows) { placemark(r, r.ping == pei::PING_FAILED || r.ping == pei::PING_NO_ECHO ? "pingbad" : "pingok"); }
+            o += "</Folder>\n";
+        }
         o += "<Folder><name>Route</name><Placemark><name>Route</name><styleUrl>#route</styleUrl><LineString><tessellate>1</tessellate><coordinates>\n";
         for (auto& r : rows) {
             snprintf(b, sizeof(b), "%.6f,%.6f,0\n", r.lon, r.lat);

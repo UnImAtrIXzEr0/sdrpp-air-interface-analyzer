@@ -31,6 +31,8 @@ struct DrivePoint {
     float radioC1 = NAN;     // and C1 (dB)
     int radioCarrier = -1;   // serving carrier of the radio (measurement stream), -1 unknown
     bool radioNoService = false; // the radio had no network here (stream without level, or not registered)
+    int ping = -1;           // SDS ping finished in this second (pei::PING_*), -1 none
+    float pingMs = NAN;      // its round-trip time to the echo, ms
 };
 
 class DriveTrack {

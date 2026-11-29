@@ -179,8 +179,12 @@ public:
             dl->AddText(ImVec2((float)cx - ts.x * 0.5f, (float)cy - ts.y * 0.5f), dimCol, t);
         }
         if (!pts.empty()) { lastDbm = pts.back().dbm; }
-        hasRadio = false;
-        for (auto& p : pts) { if (p.radioReg >= 0) { hasRadio = true; break; } }
+        hasRadio = hasPing = false;
+        for (auto& p : pts) {
+            if (p.radioReg >= 0) { hasRadio = true; }
+            if (p.ping >= 0) { hasPing = true; }
+            if (hasRadio && hasPing) { break; }
+        }
         drawLegend(dl, p0, p1);
         if (picking) {
             const char* t = ui_text::T("Click on the map to set the cell site (right click: cancel)");
@@ -401,10 +405,23 @@ private:
             dl->AddCircle(s, r, edge, 16, 4.0f * us);
             dl->AddCircle(s, r, ImGui::ColorConvertFloat4ToU32(tc::good()), 16, 2.5f * us);
         }
-        else {
+        else if (kind == 3) {
             ImVec2 q[4] = { ImVec2(s.x, s.y - r), ImVec2(s.x + r, s.y), ImVec2(s.x, s.y + r), ImVec2(s.x - r, s.y) };
             dl->AddConvexPolyFilled(q, 4, ImGui::ColorConvertFloat4ToU32(tc::val()));
             dl->AddPolyline(q, 4, edge, ImDrawFlags_Closed, 1.0f * us);
+        }
+        else if (kind == 4) {
+            // SDS ping answered: small square outline
+            // (small: on a long drive there is one every few hundred metres)
+            float d = r * 0.4f;
+            dl->AddRect(ImVec2(s.x - d, s.y - d), ImVec2(s.x + d, s.y + d), edge, 0, 0, 2.5f * us);
+            dl->AddRect(ImVec2(s.x - d, s.y - d), ImVec2(s.x + d, s.y + d), ImGui::ColorConvertFloat4ToU32(tc::cyan()), 0, 0, 1.2f * us);
+        }
+        else {
+            // SDS ping failed or without echo: triangle
+            ImVec2 q[3] = { ImVec2(s.x, s.y - r), ImVec2(s.x + r * 0.9f, s.y + r * 0.7f), ImVec2(s.x - r * 0.9f, s.y + r * 0.7f) };
+            dl->AddConvexPolyFilled(q, 3, ImGui::ColorConvertFloat4ToU32(tc::magenta()));
+            dl->AddPolyline(q, 3, edge, ImDrawFlags_Closed, 1.0f * us);
         }
     }
 
@@ -425,6 +442,19 @@ private:
             ImVec2 s((float)(cx + x), (float)(cy + y));
             if (s.x < p0.x - r || s.y < p0.y - r || s.x > p1.x + r || s.y > p1.y + r) { continue; }
             radioSymbol(dl, s, kind, r);
+        }
+        // SDS pings: answered (square), failed or without echo (triangle) on top
+        for (int pass = 0; pass < 2; pass++) {
+            for (const DrivePoint& b : pts) {
+                if (b.ping < 0) { continue; }
+                bool bad = b.ping == pei::PING_FAILED || b.ping == pei::PING_NO_ECHO;
+                if (bad != (pass == 1)) { continue; }
+                double x, y;
+                project(b.lat, b.lon, x, y);
+                ImVec2 s((float)(cx + x), (float)(cy + y));
+                if (s.x < p0.x - r || s.y < p0.y - r || s.x > p1.x + r || s.y > p1.y + r) { continue; }
+                radioSymbol(dl, s, bad ? 5 : 4, r);
+            }
         }
     }
 
@@ -503,6 +533,7 @@ private:
         if (metric == cov::CELL) { drawCellLegend(dl, p0, p1); return; }
         float h = pad + lh + 4 * us + bh + 4 * us + lh + 4 * us + lh + pad;
         if (hasRadio) { h += 3 * (lh + 4 * us); }
+        if (hasPing) { h += 2 * (lh + 4 * us); }
         ImVec2 a(p0.x + 10 * us, p1.y - 10 * us - h);
         ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
         bg.w = 0.85f;
@@ -533,6 +564,14 @@ private:
             for (int k = 0; k < 3; k++) {
                 y += lh + 4 * us;
                 radioSymbol(dl, ImVec2(a.x + pad + 6 * us, y + lh * 0.5f), k + 1, 5 * us);
+                dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T(t[k]));
+            }
+        }
+        if (hasPing) {
+            static const char* t[2] = { "SDS ping answered", "SDS ping failed / no echo" };
+            for (int k = 0; k < 2; k++) {
+                y += lh + 4 * us;
+                radioSymbol(dl, ImVec2(a.x + pad + 6 * us, y + lh * 0.5f), k + 4, 5 * us);
                 dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T(t[k]));
             }
         }
@@ -613,6 +652,10 @@ private:
             }
             if (!std::isnan(p.radioRssi)) { row("Radio level", "%.0f dBm, C1 %.0f dB", p.radioRssi, p.radioC1); }
             if (p.radioCarrier >= 0) { row("Radio carrier", "%d", p.radioCarrier); }
+            if (p.ping >= 0) {
+                if (std::isfinite(p.pingMs)) { row("SDS ping", "%s, %.0f ms", ui_text::T(pei::pingText(p.ping)), p.pingMs); }
+                else { row("SDS ping", "%s", ui_text::T(pei::pingText(p.ping))); }
+            }
             if (siteValid) { row("Distance to cell site", "%s", drivemap::distText(std::round(drivemap::distanceM(siteLat, siteLon, p.lat, p.lon))).c_str()); }
             ImGui::EndTable();
         }
@@ -622,6 +665,7 @@ private:
 public:
     bool lastDbm = false;         // unit of the level scale (from the newest point)
     bool hasRadio = false;        // the track has values of a radio on the PEI (legend)
+    bool hasPing = false;         // the track has SDS pings (legend)
 
 private:
     cov::CellColors cellCols;     // map value "serving cell"

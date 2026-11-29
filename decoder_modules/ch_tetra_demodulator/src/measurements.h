@@ -94,6 +94,8 @@ struct TetraMeasSnapshot {
 
     // TETRA radio on its PEI (optional)
     PeiState radio;
+    int pingResult = -1;         // SDS ping finished in this second (pei::PING_*), -1 none
+    float pingMs = NAN;          // its round-trip time to the echo, ms
     // its measurement stream (optional)
     RadioStreamState rstream;
 
@@ -248,7 +250,7 @@ public:
                          "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz;"
                          "la;radio_la;radio_reg;radio_mni;radio_rssi_dbm;radio_c1;radio_carrier;"
                          "ul_vem_n;ul_chk_n;ul_chk_rms_max_pct;ul_chk_peak_pct;ul_chk_c0_max_pct;ul_dec_n;ul_dec_rms_max_pct;ul_oth_n;"
-                         "ul_freq_mean_hz;ul_freq_max_abs_hz;ul_ms_vs_bs_hz\n");
+                         "ul_freq_mean_hz;ul_freq_max_abs_hz;ul_ms_vs_bs_hz;ping_result;ping_rtt_ms\n");
         fflush(logFile);
         eventFile = fopen((logPath.substr(0, logPath.size() - 4) + "_events.csv").c_str(), "w");
         if (eventFile) { fprintf(eventFile, "time;event\n"); fflush(eventFile); }
@@ -492,6 +494,7 @@ private:
         if (_pei) {
             s.radio = _pei->get();
             radioEvents(s.radio);
+            pingEvents(s);
         }
         if (_rstream) {
             s.rstream = _rstream->get();
@@ -566,9 +569,12 @@ private:
             fprintf(logFile, "%d;", ulLog.decN);
             pct(ulLog.decRmsMax);
             fprintf(logFile, "%d;%.2f;%.2f;", ulLog.othN, ulLog.freqMean, ulLog.freqMaxAbs);
-            if (std::isfinite(ulLog.msVsBs)) { fprintf(logFile, "%.2f\n", ulLog.msVsBs); } else { fprintf(logFile, "\n"); }
+            if (std::isfinite(ulLog.msVsBs)) { fprintf(logFile, "%.2f;", ulLog.msVsBs); } else { fprintf(logFile, ";"); }
         }
-        else { fprintf(logFile, ";;;;;;;;;;\n"); }
+        else { fprintf(logFile, ";;;;;;;;;;;"); }
+        // SDS ping of the radio finished in this second: result and round-trip time (empty otherwise)
+        fprintf(logFile, "%s;", pei::pingKey(s.pingResult));
+        if (s.pingResult >= 0 && std::isfinite(s.pingMs)) { fprintf(logFile, "%.0f\n", s.pingMs); } else { fprintf(logFile, "\n"); }
         if (trafficFile && _subs) {
             bool en = _stationsEnabled ? _stationsEnabled() : true;
             auto tr = _subs->takeNewTraffic();
@@ -647,6 +653,8 @@ private:
         // "white spot" of the radio: stream running without a level, or registration lost
         p.radioNoService = (s.rstream.streaming && !s.rstream.haveLevel) ||
                            (s.radio.connected && s.radio.regStat >= 0 && !s.radio.registered());
+        p.ping = s.pingResult;
+        p.pingMs = s.pingMs;
         driveTrack.add(p);
     }
 
@@ -669,6 +677,23 @@ private:
         }
         prevRadioReg = r.regStat;
         if (r.la >= 0) { prevRadioLa = r.la; }
+    }
+
+    // SDS ping: the result that finished since the last second, event log entries for switching and failures
+    void pingEvents(TetraMeasSnapshot& s) {
+        const PeiState& r = s.radio;
+        if (r.pingOn != prevPingOn) {
+            addEvent(r.pingOn ? "SDS ping on (the radio transmits)" : "SDS ping off");
+            prevPingOn = r.pingOn;
+        }
+        if (r.pingSeq < prevPingSeq) { prevPingSeq = r.pingSeq; }   // radio reconnected: counting starts again
+        if (r.pingSeq == prevPingSeq) { return; }
+        prevPingSeq = r.pingSeq;
+        s.pingResult = r.pingLast;
+        s.pingMs = (float)r.pingLastMs;
+        if (r.pingLast == pei::PING_FAILED || r.pingLast == pei::PING_NO_ECHO) {
+            addEvent(std::string("SDS ping to ") + r.pingTarget + ": " + pei::pingText(r.pingLast));
+        }
     }
 
     // event log entries: measurement stream on/off, identity of the radio once per log file
@@ -730,6 +755,8 @@ private:
     RadioMeasStream* _rstream = nullptr;
     bool prevStreaming = false;
     std::atomic<bool> identityLogged { false };
+    bool prevPingOn = false;
+    uint32_t prevPingSeq = 0;
     std::atomic<float> levelCal { 0.0f };
     std::mutex lockMtx;
     CellLock cellLock;

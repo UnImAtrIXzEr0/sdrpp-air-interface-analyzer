@@ -241,6 +241,11 @@ public:
         if (config.conf[name].contains("peiBaud")) { peiBaud = config.conf[name]["peiBaud"]; }
         if (config.conf[name].contains("rstreamPort")) { rstreamPort = config.conf[name]["rstreamPort"]; }
         if (config.conf[name].contains("posSource")) { posSource = std::clamp((int)config.conf[name]["posSource"], 0, 1); }
+        // SDS ping settings (it is never switched on at start: the radio would transmit)
+        if (config.conf[name].contains("pingTarget")) { pingCfg.target = config.conf[name]["pingTarget"]; }
+        if (config.conf[name].contains("pingInterval")) { pingCfg.intervalS = std::clamp((int)config.conf[name]["pingInterval"], 5, 3600); }
+        if (config.conf[name].contains("pingValue")) { pingCfg.value = std::clamp((int)config.conf[name]["pingValue"], 32768, 65535); }
+        pingCfg.on = false;
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
         {
             time_t now = time(nullptr);
@@ -298,6 +303,7 @@ public:
         gpsPorts = NmeaGps::listPorts();
         if (gpsStartNow && !gpsPort.empty()) { gps.start(gpsPort, gpsBaud); }
         pei.setGpsPoll(posSource == 1);
+        pei.setPing(pingCfg);
         if (peiStartNow && !peiPort.empty()) { pei.start(peiPort, peiBaud); }
         if (rstreamStartNow && !rstreamPort.empty() && rstreamPort != peiPort) { rstream.start(rstreamPort); }
 
@@ -583,6 +589,7 @@ public:
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
+            else if (k == "ping") { pingCfg.on = (v == "1"); pei.setPing(pingCfg); }   // SDS ping on/off (tests with a fake radio)
             else if (k == "metric") { mapMetric = std::clamp(atoi(v.c_str()), 0, 5); }   // map value of the drive map
             else if (k == "replay") {
                 // replay of the loaded drive: "off", or the time in seconds since its start (paused)
@@ -2404,7 +2411,64 @@ private:
         ImGui::Separator();
         drawRadioStreamConnect(w);
         ImGui::Separator();
+        drawPingSettings(w);
+        ImGui::Separator();
         tw::TextDisabled("%s", ui_text::T("Radio setup (codeplug, test page): see the manual, chapter 16."));
+    }
+
+    // SDS ping: a status message to an address (default: the radio's own ISSI, echo) every n seconds
+    void drawPingSettings(float w) {
+        tw::TextDisabled("%s", ui_text::T("SDS ping (the radio transmits)"));
+        bool changed = false, save = false;
+        if (ImGui::Checkbox(ui_text::L("SDS ping on", "_tetra_ping_on_" + name).c_str(), &pingCfg.on)) { changed = true; }
+        ImGui::SameLine();
+        tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
+        char tb[24];
+        snprintf(tb, sizeof(tb), "%s", pingCfg.target.c_str());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+        if (ImGui::InputTextWithHint(ui_text::L("Target ISSI", "_tetra_ping_tgt_" + name).c_str(), ui_text::T("own ISSI (echo)"), tb, sizeof(tb),
+                                     ImGuiInputTextFlags_CharsDecimal)) {
+            pingCfg.target = tb;
+            changed = save = true;
+        }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+        if (ImGui::InputInt(ui_text::L("Interval (s)", "_tetra_ping_int_" + name).c_str(), &pingCfg.intervalS, 5, 30)) {
+            pingCfg.intervalS = std::clamp(pingCfg.intervalS, 5, 3600);
+            changed = save = true;
+        }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+        if (ImGui::InputInt(ui_text::L("Status value", "_tetra_ping_val_" + name).c_str(), &pingCfg.value, 1, 100)) {
+            pingCfg.value = std::clamp(pingCfg.value, 32768, 65535);
+            changed = save = true;
+        }
+        ImGui::SameLine();
+        tw::TextDisabled("%s", ui_text::T("32768 ... 65535 (free for network and user)"));
+        if (changed) { pei.setPing(pingCfg); }
+        if (save) {
+            config.acquire();
+            config.conf[name]["pingTarget"] = pingCfg.target;
+            config.conf[name]["pingInterval"] = pingCfg.intervalS;
+            config.conf[name]["pingValue"] = pingCfg.value;
+            config.release(true);
+        }
+        PeiState p = pei.get();
+        if (!pingCfg.on) { return; }
+        if (!p.connected) { tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the radio (PEI)")); return; }
+        if (!p.registered()) { tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the registration of the radio")); return; }
+        drawPingResult(p);
+    }
+
+    // full: "Pings 12 | answered 11 | no echo 1 | failed 0 | last 490 ms"; short: "11/12 answered | last 490 ms"
+    void drawPingResult(const PeiState& p, bool full = true) {
+        uint32_t n = p.pingOk + p.pingNoEcho + p.pingFailed + p.pingSentOnly;
+        if (n == 0) { tw::TextDisabled("%s", ui_text::T(p.pingActive ? "first ping under way" : "first ping in a moment")); return; }
+        ImVec4 c = p.pingLast == pei::PING_OK || p.pingLast == pei::PING_SENT ? tc::good() : tc::bad();
+        if (full) { tw::TextColored(c, ui_text::T("Pings %u | answered %u | no echo %u | failed %u"), n, p.pingOk, p.pingNoEcho, p.pingFailed); }
+        else { tw::TextColored(c, ui_text::T("%u/%u answered"), p.pingOk + p.pingSentOnly, n); }
+        if (p.pingLast >= 0) {
+            if (std::isfinite(p.pingLastMs)) { tw::SameTextDisabled("  | %s %.0f ms", ui_text::T("last"), p.pingLastMs); }
+            else { tw::SameTextDisabled("  | %s %s", ui_text::T("last"), ui_text::T(pei::pingText(p.pingLast))); }
+        }
     }
 
     void drawGpsConnect(float menuWidth) {
@@ -4472,6 +4536,10 @@ private:
                 tw::TextColored(p.registered() ? tc::good() : tc::bad(), "%s", ui_text::T(pei::regText(p.regStat)));
                 if (p.la >= 0) { tw::SameTextDisabled("  LA %d", p.la); }
             }
+            if (p.pingOn) {
+                tw::TextDisabled("%s", ui_text::T("SDS ping:")); ImGui::SameLine();
+                drawPingResult(p, false);
+            }
         }
     }
 
@@ -5218,6 +5286,8 @@ private:
             p.radioC1 = (float)r.radioC1;
             p.radioCarrier = r.radioCarrier;
             p.radioNoService = r.radioNoService;
+            p.ping = r.ping;
+            p.pingMs = (float)r.pingMs;
             p.sdr = r.sdr;
             drivePts.push_back(p);
         }
@@ -8073,6 +8143,7 @@ private:
     RadioMeasStream rstream;
     std::string rstreamPort;
     int posSource = 0;   // 0 GPS mouse, 1 the radio's GPS over the PEI
+    PeiRadio::PingConfig pingCfg;   // SDS ping (switched on only by the user)
 
     // position of the drive test from the chosen source
     bool posRunning() { return posSource == 1 ? pei.isRunning() : gps.isRunning(); }

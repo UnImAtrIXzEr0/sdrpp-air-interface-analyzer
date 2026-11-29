@@ -7,12 +7,28 @@
 // The radio appears as a serial port: COMx on Windows (driver of the radio
 // maker), /dev/ttyUSB* on Linux (vendor-class USB interfaces, bound to the
 // usbserial "generic" driver by the udev rule in docs/udev) or /dev/ttyACM*.
-// The port is opened in its own thread. Nothing is ever sent that makes the
-// radio transmit: only queries and the switch-on of unsolicited +CREG reports.
+// The port is opened in its own thread. Nothing is sent that makes the radio
+// transmit (only queries and the switch-on of unsolicited +CREG reports),
+// except the SDS ping, which the user switches on explicitly:
+//
+// SDS ping: a pre-coded status (16 bit, EN 300 392-5 6.17.3 AI service 13)
+// to an individual address, by default the radio's own (echo), every n s:
+//   AT+CTSDS=13,<0 SSI | 1 TSI>            (6.14.6), the previous setting restored after
+//   AT+CMGS=<called party>,16<CR><LF>      (6.13.2) - a short pause (the radio drops data sent at once)
+//   <4 hex digits><CtrlZ>
+//   -> +CMGS: <SDS instance> / OK           accepted by the radio
+//   -> +CMGS: <SDS instance>,4 | 5          sent on the air interface | failed (6.17.51)
+//   -> +CTSDSR: <AI service>,<calling>,..,16 <CR><LF><data>   the echo (6.13.3)
+// Only values 32768..65535 ("available for network and user specific
+// definitions", TS 100 392-2 table 14.72) are sent; 0 would be an emergency.
 
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cmath>
+#include <cstdint>
+#include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -41,11 +57,59 @@ struct PeiState {
     // when the radio is the position source); speed and course derived from consecutive positions
     bool gpsAnswered = false; // the radio answered +GPSPOS at least once (with or without a fix)
     GpsFix gps;
+    // SDS ping
+    bool pingOn = false;      // switched on (and the radio connected)
+    bool pingActive = false;  // a ping is under way
+    uint32_t pingSeq = 0;     // number of finished pings since connect
+    uint32_t pingOk = 0, pingNoEcho = 0, pingFailed = 0, pingSentOnly = 0;
+    int pingLast = -1;        // result of the last finished ping (pei::PING_*), -1 none
+    double pingLastMs = NAN;  // its round-trip time to the echo, ms
+    std::string pingTarget;   // address actually used
 
     bool registered() const { return regStat == 1 || regStat == 5; }
 };
 
 namespace pei {
+    // results of an SDS ping
+    enum { PING_OK = 0, PING_NO_ECHO = 1, PING_FAILED = 2, PING_SENT = 3 };
+    inline const char* pingText(int r) {
+        switch (r) {
+        case PING_OK: return "ok";
+        case PING_NO_ECHO: return "no echo";
+        case PING_FAILED: return "failed";
+        case PING_SENT: return "sent";
+        default: return "-";
+        }
+    }
+    inline const char* pingKey(int r) {
+        switch (r) {
+        case PING_OK: return "ok";
+        case PING_NO_ECHO: return "no_echo";
+        case PING_FAILED: return "failed";
+        case PING_SENT: return "sent";
+        default: return "";
+        }
+    }
+    inline int pingFromKey(const std::string& k) {
+        for (int r = 0; r <= PING_SENT; r++) { if (k == pingKey(r)) { return r; } }
+        return -1;
+    }
+
+    // equal hex strings, upper or lower case
+    inline bool sameHex(const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) { return false; }
+        for (size_t i = 0; i < a.size(); i++) { if (toupper((unsigned char)a[i]) != toupper((unsigned char)b[i])) { return false; } }
+        return true;
+    }
+
+    // SSI part of an ITSI as +CNUMF gives it (MNI digits followed by 8 SSI digits), "" unknown
+    inline std::string ssiOf(const std::string& itsi) {
+        if (itsi.size() <= 8) { return itsi; }
+        std::string s = itsi.substr(itsi.size() - 8);
+        size_t nz = s.find_first_not_of('0');
+        return nz == std::string::npos ? std::string("0") : s.substr(nz);
+    }
+
     // <Reg stat> as text (EN 300 392-5 6.17.46)
     inline const char* regText(int s) {
         switch (s) {
@@ -145,6 +209,12 @@ public:
             line.clear();
             pending.clear();
             cnumfNext = false;
+            pingStage = PS_IDLE;
+            sdsrNext = false;
+            ctsdsSaved.clear();
+            restoreCtsds = false;
+            lastPing = std::chrono::steady_clock::time_point();
+            st.pingOn = ping.on;
         }
         if (!openPort(port, baud)) { return false; }
         running = true;
@@ -209,6 +279,24 @@ public:
     // poll the radio's GPS position once per second (radio as position source)
     void setGpsPoll(bool on) { gpsPoll = on; }
 
+    // SDS ping: target "" = the radio's own ISSI (echo); digits only (SSI up to 8, TSI more)
+    struct PingConfig {
+        bool on = false;
+        std::string target;
+        int intervalS = 30;
+        int value = 65000;
+    };
+    void setPing(const PingConfig& c) {
+        std::lock_guard<std::mutex> lck(mtx);
+        ping = c;
+        ping.intervalS = (std::max)(5, (std::min)(3600, ping.intervalS));
+        if (ping.value < 32768 || ping.value > 65535) { ping.value = 65000; }   // never 0 (emergency) or a reserved value
+        std::string t;
+        for (char ch : ping.target) { if (ch >= '0' && ch <= '9') { t += ch; } }
+        ping.target = t.size() > 18 ? std::string() : t;
+        st.pingOn = ping.on;
+    }
+
     // position like the GPS mouse: valid while the last fix is younger than 5 s
     GpsFix getFix() {
         PeiState s = get();
@@ -226,7 +314,43 @@ private:
         lastLine = std::chrono::steady_clock::now();
         auto after = [&](const char* tag) { return pei::trim(s.substr(strlen(tag))); };
         if (s.rfind("AT", 0) == 0) { return; }   // command echo
-        if (s == "OK") { pending.clear(); cnumfNext = false; return; }
+        if (sdsrNext) {
+            // data line of +CTSDSR: the echo of the running ping?
+            sdsrNext = false;
+            if (pingStage == PS_WAIT && !pingHex.empty() && pei::sameHex(s, pingHex) && sdsrFromTarget) {
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pingSentAt).count();
+                finishPing(pei::PING_OK, ms);
+            }
+            return;
+        }
+        if (s.rfind("+CTSDSR:", 0) == 0) {
+            auto f = pei::fields(after("+CTSDSR:"));
+            sdsrNext = true;
+            sdsrFromTarget = f.size() >= 2 && (pingCalled.empty() || f[1] == pingCalled || pei::ssiOf(f[1]) == pei::ssiOf(pingCalled));
+            return;
+        }
+        if (s.rfind("+CMGS:", 0) == 0) {
+            auto f = pei::fields(after("+CMGS:"));
+            if (!f.empty() && f[0].size() && f[0][0] == '(') { return; }   // test command reply
+            if (f.size() >= 2 && !f[1].empty() && pingStage != PS_IDLE) {
+                // delivery report: 4 sent on the air interface, 5 failed (6.17.51)
+                int stv = atoi(f[1].c_str());
+                if (stv == 5) { finishPing(pei::PING_FAILED, NAN); }
+                else if (stv == 4) { pingAirOk = true; }
+            }
+            return;
+        }
+        if (s.rfind("+CTSDS:", 0) == 0) {
+            std::string v = after("+CTSDS:");
+            if (!v.empty() && v[0] != '(') { ctsdsSaved = v; }
+            return;
+        }
+        if (s == "OK") {
+            if (pending == "AT+CMGS") { pingAccepted = true; }
+            pending.clear();
+            cnumfNext = false;
+            return;
+        }
         if (s == "ERROR" || s.rfind("+CME ERROR:", 0) == 0) {
             if (pending == "AT+GPSPOS?") {
                 // "not supported" while the receiver has no fix: no position, not a fault
@@ -234,6 +358,7 @@ private:
                 st.gps.valid = false;
             }
             else if (!pending.empty()) { st.lastError = pending + ": " + s; }   // not the answer to the bare CR
+            if (pending == "AT+CMGS" || (pending.rfind("AT+CTSDS=", 0) == 0 && pingStage != PS_IDLE)) { finishPing(pei::PING_FAILED, NAN); }
             pending.clear();
             cnumfNext = false;
             return;
@@ -313,6 +438,23 @@ private:
         }
     }
 
+    // a ping has ended (called with mtx held)
+    void finishPing(int result, double ms) {
+        if (pingStage == PS_IDLE) { return; }
+        pingStage = PS_IDLE;
+        st.pingActive = false;
+        st.pingSeq++;
+        st.pingLast = result;
+        st.pingLastMs = ms;
+        switch (result) {
+        case pei::PING_OK: st.pingOk++; break;
+        case pei::PING_NO_ECHO: st.pingNoEcho++; break;
+        case pei::PING_FAILED: st.pingFailed++; break;
+        default: st.pingSentOnly++; break;
+        }
+        restoreCtsds = true;
+    }
+
     void setError(const std::string& e) {
         std::lock_guard<std::mutex> lck(mtx);
         error = e;
@@ -364,6 +506,59 @@ private:
                 queue.push_back("AT+CTOM?");
                 lastPoll = now;
             }
+            // SDS ping (only when switched on, registered, and nothing else under way)
+            {
+                std::unique_lock<std::mutex> lck(mtx);
+                bool reg = st.regStat == 1 || st.regStat == 5;
+                // switched off: a ping not yet sent is dropped (one already sent is still followed)
+                if (!ping.on && pingStage == PS_SETUP) { pingStage = PS_IDLE; st.pingActive = false; restoreCtsds = true; }
+                if (pingStage == PS_IDLE && ping.on && reg && !waiting && queue.empty() && now - lastPing >= std::chrono::seconds(ping.intervalS)) {
+                    std::string called = ping.target.empty() ? pei::ssiOf(st.itsi) : ping.target;
+                    if (!called.empty()) {
+                        lastPing = now;
+                        pingCalled = called;
+                        st.pingTarget = called;
+                        char hx[8];
+                        snprintf(hx, sizeof(hx), "%04X", ping.value & 0xffff);
+                        pingHex = hx;
+                        pingEcho = ping.target.empty() || pei::ssiOf(called) == pei::ssiOf(st.itsi);
+                        pingAccepted = pingAirOk = false;
+                        pingStage = PS_SETUP;
+                        st.pingActive = true;
+                        lck.unlock();
+                        if (ctsdsSaved.empty()) { queue.push_back("AT+CTSDS?"); }
+                        queue.push_back(std::string("AT+CTSDS=13,") + (called.size() > 8 ? "1" : "0"));
+                    }
+                }
+                else if (pingStage == PS_SETUP && !waiting && queue.empty()) {
+                    // the first line, a pause, then the data with CtrlZ on its own
+                    lck.unlock();
+                    sent("AT+CMGS");
+                    if (!writeAll("AT+CMGS=" + pingCalled + ",16\r\n")) { setError("Cannot write to the radio"); running = false; break; }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                    writeAll(pingHex);
+                    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                    writeAll("\x1a");
+                    std::lock_guard<std::mutex> l2(mtx);
+                    pingSentAt = clk::now();
+                    pingStage = PS_WAIT;
+                    sentAt = pingSentAt;
+                    waiting = true;
+                }
+                else if (pingStage == PS_WAIT && now - pingSentAt > std::chrono::seconds(10)) {
+                    // no echo within 10 s: sent (air interface) without echo, or nothing at all
+                    if (!pingEcho && (pingAccepted || pingAirOk)) { finishPing(pei::PING_SENT, NAN); }
+                    else if (pingAirOk || pingAccepted) { finishPing(pei::PING_NO_ECHO, NAN); }
+                    else { finishPing(pei::PING_FAILED, NAN); }
+                }
+                else if (pingStage == PS_WAIT && !pingEcho && pingAirOk) {
+                    finishPing(pei::PING_SENT, NAN);   // another address: no echo expected
+                }
+                if (restoreCtsds && pingStage == PS_IDLE) {
+                    restoreCtsds = false;
+                    if (!ctsdsSaved.empty()) { queue.push_back("AT+CTSDS=" + ctsdsSaved); }
+                }
+            }
             if (!waiting && !queue.empty()) {
                 std::string cmd = queue.front();
                 queue.pop_front();
@@ -395,4 +590,12 @@ private:
     std::chrono::steady_clock::time_point lastLine;
     std::chrono::steady_clock::time_point lastFix;
     std::atomic<bool> gpsPoll { false };
+    // SDS ping
+    enum { PS_IDLE, PS_SETUP, PS_WAIT };
+    PingConfig ping;
+    int pingStage = PS_IDLE;
+    std::string pingCalled, pingHex, ctsdsSaved;
+    bool pingEcho = true, pingAccepted = false, pingAirOk = false, restoreCtsds = false;
+    bool sdsrNext = false, sdsrFromTarget = false;
+    std::chrono::steady_clock::time_point pingSentAt, lastPing;
 };
