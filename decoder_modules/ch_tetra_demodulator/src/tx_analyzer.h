@@ -27,6 +27,7 @@
 #include <thread>
 #include <vector>
 #include "tx_analysis_math.h"
+#include "acp_gated.h"
 
 struct TxAnalysisResult {
     bool valid = false;
@@ -40,8 +41,13 @@ struct TxAnalysisResult {
     double chanPowerDbfs = -200.0;  // TETRA-filtered channel power
     double peakDbfs = -200.0;       // sample peak of the analysis tap
     // ACP at -75,-50,-25,+25,+50,+75 kHz (dBc) and the floor for each
+    // TS 100 394-1 8.3 (useful part of normal downlink bursts with training
+    // sequence 1, 200 bursts) when such bursts are found (acpBursts > 0),
+    // otherwise from the averaged spectrum (acpSpecDbc)
     double acpDbc[6] = { 0 };
     double acpFloorDbc[6] = { 0 };
+    double acpSpecDbc[6] = { 0 };
+    int acpBursts = 0;
     double obwHz = 0.0, obwIdealHz = 0.0;
     double bw26Hz = 0.0, bw26IdealHz = 0.0;
     double shoulderLoDb = 0.0, shoulderHiDb = 0.0;      // dB relative to in-band density
@@ -73,6 +79,7 @@ public:
             ring.assign(RING, std::complex<float>(0.0f, 0.0f));
             ringW = 0;
             ringFill = 0;
+            total = 0;
         }
         if (!tap->subscribe(this, false, handler, offset)) { return; }
         stopFlag = false;
@@ -98,19 +105,22 @@ public:
     void setOffset(double offset) {
         if (!running) { return; }
         if (std::fabs(offset - curOffset) < 0.5) { return; }
+        // the spectrum restarts; the burst-gated ACP keeps its bursts unless the
+        // tap was retuned (more than an AFC step)
+        if (std::fabs(offset - curOffset) > 2000.0) { acpResetReq.store(true); }
         curOffset = offset;
         tap->setOffset(offset);
-        resetAverage();
+        resetReq.store(true);
     }
 
     void setFftSize(int n) {
         if (n != 4096 && n != 8192 && n != 16384) { n = 8192; }
-        if (n != fftSizeReq.load()) { fftSizeReq.store(n); resetAverage(); }
+        if (n != fftSizeReq.load()) { fftSizeReq.store(n); resetReq.store(true); }
     }
     int getFftSize() const { return fftSizeReq.load(); }
     void setAverages(int n) { avgReq.store((std::max)(1, (std::min)(200, n))); }
     void setCarrierOffsetHz(double hz) { carrierHz.store(hz); }
-    void resetAverage() { resetReq.store(true); }
+    void resetAverage() { resetReq.store(true); acpResetReq.store(true); }
 
     // reference floor: current averaged spectrum (e.g. with the input terminated)
     void storeFloor() { storeFloorReq.store(true); }
@@ -140,6 +150,7 @@ private:
         for (int i = 0; i < count; i++) {
             _this->ring[_this->ringW] = data[i];
             _this->ringW = (_this->ringW + 1) & (RING - 1);
+            _this->total++;
             float a = std::norm(data[i]);
             if (a > pk) { pk = a; }
         }
@@ -153,6 +164,8 @@ private:
         int avgN = 0;
         double obwI, bw26I, slopeI;
         TxMath::idealFigures(obwI, bw26I, slopeI);
+        etsi_acp::Engine acpEng;
+        const size_t ACP_W = 100800;   // 0.35 s
         while (true) {
             {
                 std::unique_lock<std::mutex> lck(cvMtx);
@@ -171,6 +184,23 @@ private:
                 for (size_t i = 0; i < need; i++) { x[i] = ring[(start + i) & (RING - 1)]; }
                 peak = peakAcc;
                 peakAcc = 0.0f;
+            }
+            // gated ACP (8.3): newest 0.35 s, absolute start index even (144 kS/s grid)
+            {
+                std::vector<std::complex<float>> xa;
+                uint64_t start = 0;
+                {
+                    std::lock_guard<std::mutex> lck(ringMtx);
+                    if (ringFill >= ACP_W + 1) {
+                        start = (total - ACP_W) & ~(uint64_t)1;
+                        size_t back = (size_t)(total - start);
+                        xa.resize(ACP_W);
+                        size_t s0 = (ringW + RING - back) & (RING - 1);
+                        for (size_t i = 0; i < ACP_W; i++) { xa[i] = ring[(s0 + i) & (RING - 1)]; }
+                    }
+                }
+                if (acpResetReq.exchange(false)) { acpEng.reset(); }
+                if (!xa.empty()) { acpEng.process(xa, start, carrierHz.load()); }
             }
             std::vector<double> p;
             double enbw = 2.0;
@@ -221,7 +251,13 @@ private:
             }
             r.chanPowerDbfs = 10.0 * std::log10((std::max)(m.chan, 1e-30));
             r.peakDbfs = 10.0 * std::log10((std::max)((double)peak, 1e-30));
-            for (int i = 0; i < 6; i++) { r.acpDbc[i] = m.acp[i]; r.acpFloorDbc[i] = m.acpFloor[i]; }
+            const etsi_acp::Stats& ga = acpEng.stats();
+            r.acpBursts = ga.n;
+            for (int i = 0; i < 6; i++) {
+                r.acpSpecDbc[i] = m.acp[i];
+                r.acpDbc[i] = ga.n > 0 ? ga.acpDbc[i] : m.acp[i];
+                r.acpFloorDbc[i] = m.acpFloor[i];
+            }
             r.obwHz = m.obw;
             r.obwIdealHz = obwI;
             r.bw26Hz = m.bw26;
@@ -247,6 +283,7 @@ private:
     std::mutex ringMtx;
     std::vector<std::complex<float>> ring;
     size_t ringW = 0, ringFill = 0, newSamples = 0;
+    uint64_t total = 0;   // samples received since start (absolute index)
     float peakAcc = 0.0f;
 
     std::thread worker;
@@ -258,6 +295,7 @@ private:
     std::atomic<int> avgReq { 20 };
     std::atomic<double> carrierHz { 0.0 };
     std::atomic<bool> resetReq { false };
+    std::atomic<bool> acpResetReq { false };
     std::atomic<bool> storeFloorReq { false };
     std::mutex floorMtx;
     std::vector<double> floorLin;
