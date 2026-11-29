@@ -250,7 +250,7 @@ sdrpp</pre></li>
 <figure><img src="shots/inst_const_en.png" style="max-height:105mm"><figcaption>Fig. 4 – Mode <span class="ui">Measure</span>, view <span class="ui">Constellation</span>: measured values, short trends and last analysis results on the left.</figcaption></figure>
 
 <h3>Drive test</h3>
-<p>The main view shows the map of the drive; above it you choose the map value (<span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span>) and the map background (button <span class="ui">Map: …</span>). The softkeys:</p>
+<p>The main view shows the map of the drive; above it you choose the map value (<span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span> | <span class="ui">Radio</span>) and the map background (button <span class="ui">Map: …</span>). The softkeys:</p>
 <ul>
   <li><span class="ui">Lock cell</span> can only be used while the decoder is locked to a cell; afterwards the softkey reads <span class="ui">Unlock cell</span>.</li>
   <li><span class="ui">Export map</span> makes KMZ, KML and HTML map from the current or last CSV log, or from the file loaded with <span class="ui">Load drive...</span>. Usable as soon as a log is running or has run, or a drive is loaded.</li>
@@ -302,7 +302,7 @@ sdrpp</pre></li>
 <h2 id="s3-4">Controls, themes, fonts</h2>
 <ul>
   <li><b>On/off on the measuring surface:</b> softkeys with <b>: ON</b> / <b>: OFF</b> or <b>chips</b> – rounded switches, filled = on, outlined = off. Chips choose e.g. the curves of the trends (<span class="ui">Show:</span> <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">CRC errors</span>, <span class="ui">Carrier offset</span>, <span class="ui">Timeslots</span>, <span class="ui">Bursts/s</span>) or <span class="ui">Follow</span> on the map of the drive test.</li>
-  <li><b>Either/or:</b> segmented buttons, the chosen one is highlighted: map value of the drive test <span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span>; time span of the trends <span class="ui">10 min</span> | <span class="ui">1 h</span> | <span class="ui">6 h</span> | <span class="ui">12 h</span> | <span class="ui">24 h</span> | <span class="ui">All</span>; <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span>; <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span>; frequency of the burst analysis <span class="ui">Uplink (SYSINFO)</span> | <span class="ui">Manual frequency</span> | <span class="ui">TETRA VFO</span>; new entry of the priority list <span class="ui">Group</span> | <span class="ui">Station</span>.</li>
+  <li><b>Either/or:</b> segmented buttons, the chosen one is highlighted: map value of the drive test <span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span> | <span class="ui">Radio</span>; time span of the trends <span class="ui">10 min</span> | <span class="ui">1 h</span> | <span class="ui">6 h</span> | <span class="ui">12 h</span> | <span class="ui">24 h</span> | <span class="ui">All</span>; <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span>; <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span>; frequency of the burst analysis <span class="ui">Uplink (SYSINFO)</span> | <span class="ui">Manual frequency</span> | <span class="ui">TETRA VFO</span>; new entry of the priority list <span class="ui">Group</span> | <span class="ui">Station</span>.</li>
   <li><b>Tooltips:</b> almost every measured value explains itself when the mouse rests on it.</li>
   <li><b>Tables:</b> drag columns to move or resize them, right-click the header to show/hide columns. A click on a column header sorts ascending, a second one descending, a third one removes the sorting (arrow in the header). Cells stay on one line; text that is too long ends with “…”, the full text is in the tooltip. If the table is wider than its space, it can be scrolled sideways while the header row stays. The arrangement is saved.</li>
 </ul>
@@ -801,19 +801,28 @@ sdrpp</pre></li>
 </ol>
 <p><b>On the map</b> symbols mark where the state of the radio changes: red cross = network lost, green ring = registered again, diamond = LA change. The legend shows them as soon as the drive contains values of the radio; the tooltip of a point gives state and LA. The changes are also written to <code>_events.csv</code>. If the radio does not answer for 25 s, its values count as unknown.</p>
 
+<h3>Measurement stream of the radio (optional)</h3>
+<p>Some TETRA radios continuously output, in their test mode, what they measure on the air interface as a data stream on a second USB port. The program reads the <b>received level</b> of the serving cell (dBm), the <b>path loss criterion C1</b> (dB) and the <b>serving carrier</b> from it, and on connecting also the model, serial number, software and codeplug version and ISSI of the radio. There is no published description of this stream: the format comes from observing what the radio itself sends (frames and check byte are verified on every frame). So far only the values named are decoded; neighbour cells and further fields follow once recordings of them are available. The radio sends nothing over the air because of this.</p>
+<ol>
+  <li><b>Set up the radio</b> (tested with Motorola MXP600/MXP660): in the codeplug switch on <span class="ui">Feature Flags → Test Page</span>. On the radio open the test page and under <span class="ui">Data Svc → Airtracer</span> choose the port: <span class="ui">USB #2</span>, so that the first port stays free for the PEI. The setting lasts until the radio is switched off.</li>
+  <li><b>Connect</b> as for the PEI (Linux: udev rule). On Linux the second port is usually <code>/dev/ttyUSB1</code>, on Windows the radio's second COM port.</li>
+  <li><b>Connect in the program:</b> in the window <span class="ui">GPS receiver</span> or in the section <span class="ui">GPS &amp; coverage map</span> under <span class="ui">Radio measurement stream</span> choose the port and press <span class="ui">Connect</span>. The program switches the stream on itself and off again on disconnecting; if it stays off, it tries again every 10 s. Shown are level, C1, carrier, the number of frames with check and sequence errors and the identity of the radio. The ports of the GPS mouse and of the PEI cannot be chosen.</li>
+</ol>
+<p><b>Logging:</b> level, C1 and carrier number are in the CSV columns <code>radio_rssi_dbm</code>, <code>radio_c1</code> and <code>radio_carrier</code> (empty without the stream). The identity of the radio is written as the comment line <code># Radio: …</code> at the top of the CSV file (when known at the start of the log) and as an event in <code>_events.csv</code>, as are start and end of the stream. These files therefore contain the radio's serial number; remove it before passing them on if needed. On the map the map value <span class="ui">Radio</span> shows the level of the radio, also where the SDR had no service; the tooltip gives level and C1.</p>
+
 <h2 id="s16-1">Map of the drive test</h2>
 <p>In the background the program records a point with the measured values for every second with a GPS fix – independent of the CSV log and of the chosen mode, up to 24 hours (after that the oldest points are dropped). This track is kept in memory only and starts empty after a restart; for a permanent record let the CSV log run. The main view of the drive test shows it as a map.</p>
 <figure><img src="shots/inst_drivemap_en.png" style="max-height:100mm"><figcaption>Fig. 20 – Mode <span class="ui">Drive test</span> with the map of a loaded drive, map value <span class="ui">Level</span>, cell site with distance rings, no map background (synthetic example drive).</figcaption></figure>
 <table>
 <tr><th style="width:26%">Header</th><th>Meaning</th></tr>
-<tr><td><span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span></td><td>Map value. It also applies to <span class="ui">Save image</span> and decides which folder is visible in the export; it is saved.</td></tr>
+<tr><td><span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span> | <span class="ui">Radio</span></td><td>Map value (Level, MER, BER, Quality, Radio). It also applies to <span class="ui">Save image</span> and decides which folder is visible in the export; it is saved.</td></tr>
 <tr><td>“n points”</td><td>Number of points; for a loaded drive preceded by the file name. Red next to it: error while loading. Yellow <span class="ui">Map: offline</span>: map tiles cannot be loaded at the moment.</td></tr>
 <tr><td><span class="ui">Map: …</span></td><td>Shows the map background and opens its menu (see below). Default: <span class="ui">Map: Off</span>.</td></tr>
 <tr><td><span class="ui">Fit</span></td><td>Fits the whole drive with the current position into the view and switches <span class="ui">Follow</span> off.</td></tr>
 <tr><td><span class="ui">Follow</span></td><td>Chip: keeps the current GPS position in the centre. With a loaded drive usable only with GPS connected.</td></tr>
 <tr><td><span class="ui">Clear</span> / <span class="ui">Live</span></td><td><span class="ui">Clear</span> deletes the recorded track (not the CSV log). With a loaded drive the button reads <span class="ui">Live</span>: back to the running recording.</td></tr>
 </table>
-<p><b>Operation:</b> The <b>mouse wheel</b> zooms around the mouse position, with <span class="ui">Follow</span> around the current position (0.2 m to 20 km per pixel). <b>Dragging</b> with the left mouse button moves the map and switches <span class="ui">Follow</span> off. A <b>double click</b> fits the whole drive like <span class="ui">Fit</span>. With the mouse on a point, a tooltip shows all values of that second: <span class="ui">Time</span>, <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (if measured), <span class="ui">CRC errors</span>, <span class="ui">Cell</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Location area (LA)</span>, <span class="ui">Service</span> (yes/no), with a radio <span class="ui">Radio (PEI)</span> and – with the cell site set – <span class="ui">Distance to cell site</span>.</p>
+<p><b>Operation:</b> The <b>mouse wheel</b> zooms around the mouse position, with <span class="ui">Follow</span> around the current position (0.2 m to 20 km per pixel). <b>Dragging</b> with the left mouse button moves the map and switches <span class="ui">Follow</span> off. A <b>double click</b> fits the whole drive like <span class="ui">Fit</span>. With the mouse on a point, a tooltip shows all values of that second: <span class="ui">Time</span>, <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (if measured), <span class="ui">CRC errors</span>, <span class="ui">Cell</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Location area (LA)</span>, <span class="ui">Service</span> (yes/no), with a radio <span class="ui">Radio (PEI)</span> or <span class="ui">Radio level</span> (with C1) and – with the cell site set – <span class="ui">Distance to cell site</span>.</p>
 <p><b>Colours:</b> The points go from red (poor) through yellow to green (good). The scales are fixed so that drives are comparable, and the same as in the export:</p>
 <table class="plain nobreak">
 <tr><th style="width:26%">Map value</th><th>red … green</th></tr>
@@ -821,6 +830,7 @@ sdrpp</pre></li>
 <tr><td>MER</td><td>5 … 30 dB</td></tr>
 <tr><td>BER</td><td>1·10⁻¹ … 1·10⁻⁵, logarithmic; seconds without a BER value are not drawn</td></tr>
 <tr><td>Quality</td><td>three steps by the share of CRC errors in the second: green up to the <span class="ui">CRC limit</span> (<a href="#s10">chapter 10</a>, default 1 %), yellow up to ten times that, red above</td></tr>
+<tr><td>Radio</td><td>−115 … −65 dBm, level from the radio's measurement stream; drawn where the radio measured, independent of the SDR's service</td></tr>
 <tr><td>no service</td><td>black with a light rim: the decoder was not locked or, with a locked cell, received another cell</td></tr>
 </table>
 <ul>
@@ -885,7 +895,7 @@ sdrpp</pre></li>
 <tr><th style="width:36%">File</th><th>Content</th></tr>
 <tr><td><code>tetra_20261109_073200.kmz</code></td><td>For Google Earth; works without internet (point symbol and legends are included).</td></tr>
 <tr><td><code>tetra_20261109_073200.kml</code></td><td>The same data as text; Google Earth loads the point symbol from the internet, legends are missing.</td></tr>
-<tr><td><code>tetra_20261109_073200_level_map.html</code></td><td>Map for the browser with the chosen map value (<code>_level</code>, <code>_mer</code>, <code>_ber</code> or <code>_quality</code>).</td></tr>
+<tr><td><code>tetra_20261109_073200_level_map.html</code></td><td>Map for the browser with the chosen map value (<code>_level</code>, <code>_mer</code>, <code>_ber</code>, <code>_quality</code> or <code>_radio</code>).</td></tr>
 </table>
 <p>Afterwards the message line shows “Map exported: …” for 15 s, unless a more important message is pending. Drives with more than 20 000 points are thinned out evenly for the export. If a cell lock is active during the export, “no service” is decided as when loading a drive.</p>
 <div class="cols">
@@ -893,7 +903,7 @@ sdrpp</pre></li>
 <h3>In Google Earth (KMZ/KML)</h3>
 <p>Open the KMZ file in Google Earth (Google Earth Pro: <i>File → Open</i>; web: <i>Projects → Import KML file</i>). The document name gives cell, downlink frequency and date, e.g. “TETRA coverage - MCC 901 MNC 9999 CC 1, 438.2375 MHz, 2026-11-09” (the cell received most often). It contains:</p>
 <ul>
-  <li>one folder per map value – <i>Level (dBm)</i> or <i>Level (dBFS)</i>, <i>MER (dB)</i>, <i>BER</i>, <i>Quality (CRC errors)</i> – with coloured points on the same scales as on the screen and (KMZ) its legend; the map value chosen at export is visible, the others are switched on with their check box. Seconds without a BER value are left out of the folder <i>BER</i>.</li>
+  <li>one folder per map value – <i>Level (dBm)</i> or <i>Level (dBFS)</i>, <i>MER (dB)</i>, <i>BER</i>, <i>Quality (CRC errors)</i>, with the radio's measurement stream also <i>Radio level (dBm)</i> – with coloured points on the same scales as on the screen and (KMZ) its legend; the map value chosen at export is visible, the others are switched on with their check box. Seconds without a BER value are left out of the folder <i>BER</i>.</li>
   <li><i>No service</i> – the points without service (black),</li>
   <li><i>Route</i> – the route driven as a line.</li>
 </ul>
@@ -1057,6 +1067,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>carrier_vs_sysinfo_hz</code></td><td>carrier minus SYSINFO frequency</td></tr>
 <tr><td><code>la</code></td><td>location area of the received cell from D-MLE-SYSINFO; empty before the first SYSINFO</td></tr>
 <tr><td><code>radio_la</code>, <code>radio_reg</code>, <code>radio_mni</code></td><td>TETRA radio on the PEI: LA (only when registered), registration state per EN 300 392-5 (1 = home network, 5 = visited network, 0 = searching, 2 = no network, 3 = rejected), network identity as sent; empty without a radio</td></tr>
+<tr><td><code>radio_rssi_dbm</code>, <code>radio_c1</code>, <code>radio_carrier</code></td><td>Measurement stream of the radio: received level of the serving cell (dBm), C1 (dB), number of the serving carrier; empty without the stream</td></tr>
 </table>
 
 <h2 id="s19-3">Glossary</h2>

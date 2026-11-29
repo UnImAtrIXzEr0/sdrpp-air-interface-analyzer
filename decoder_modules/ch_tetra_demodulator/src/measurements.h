@@ -25,6 +25,7 @@
 #include "subscribers.h"
 #include "gps.h"
 #include "pei.h"
+#include "radio_stream.h"
 #include "trend.h"
 
 #define TETRA_PLUGIN_VERSION "0.25.1"
@@ -91,6 +92,8 @@ struct TetraMeasSnapshot {
 
     // TETRA radio on its PEI (optional)
     PeiState radio;
+    // its measurement stream (optional)
+    RadioStreamState rstream;
 
     // Cell lock: -1 = no lock set, 0 = other/no cell received, 1 = locked cell
     int cellMatch = -1;
@@ -168,6 +171,7 @@ public:
 
     void setGps(NmeaGps* gps) { _gps = gps; }
     void setPei(PeiRadio* pei) { _pei = pei; }
+    void setRadioStream(RadioMeasStream* rs) { _rstream = rs; }
     void setLevelCal(float db) { levelCal.store(db); }
 
     // Cell lock for coverage measurements (0 = don't care for that field)
@@ -213,13 +217,18 @@ public:
             return false;
         }
         fprintf(logFile, "# TETRA Analyzer v" TETRA_PLUGIN_VERSION "\n");
+        if (_rstream) {
+            RadioStreamState rs = _rstream->get();
+            if (rs.hasIdentity()) { fprintf(logFile, "# Radio: %s\n", rs.identityText().c_str()); }
+        }
+        identityLogged = false;   // once more into the event log of this file
         fprintf(logFile, "time;level_dbfs;mer_db;evm_rms_pct;evm_peak_pct;carrier_offset_hz;carrier_ppm;ref_freq_hz;"
                          "symbol_rate_ppm;rx_state;bursts;bursts_tolerated;sync_lost;ber;"
                          "crc_bsch_ok;crc_bsch_fail;crc_sb2_ok;crc_sb2_fail;crc_ndb_ok;crc_ndb_fail;crc_schf_ok;crc_schf_fail;"
                          "mcc;mnc;cc;dl_freq_hz;ul_freq_hz;ts1;ts2;ts3;ts4;"
                          "level_dbm;cell_match;gps_fix;lat;lon;alt_m;speed_kmh;sats;hdop;"
                          "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz;"
-                         "la;radio_la;radio_reg;radio_mni\n");
+                         "la;radio_la;radio_reg;radio_mni;radio_rssi_dbm;radio_c1;radio_carrier\n");
         fflush(logFile);
         eventFile = fopen((logPath.substr(0, logPath.size() - 4) + "_events.csv").c_str(), "w");
         if (eventFile) { fprintf(eventFile, "time;event\n"); fflush(eventFile); }
@@ -458,6 +467,10 @@ private:
             s.radio = _pei->get();
             radioEvents(s.radio);
         }
+        if (_rstream) {
+            s.rstream = _rstream->get();
+            streamEvents(s.rstream);
+        }
         {
             CellLock l = getCellLock();
             if (l.active) {
@@ -509,7 +522,10 @@ private:
         if (s.la >= 0) { fprintf(logFile, "%d;", s.la); } else { fprintf(logFile, ";"); }
         if (s.radio.connected && s.radio.la >= 0) { fprintf(logFile, "%d;", s.radio.la); } else { fprintf(logFile, ";"); }
         if (s.radio.connected && s.radio.regStat >= 0) { fprintf(logFile, "%d;", s.radio.regStat); } else { fprintf(logFile, ";"); }
-        fprintf(logFile, "%s\n", s.radio.connected ? s.radio.mni.c_str() : "");
+        fprintf(logFile, "%s;", s.radio.connected ? s.radio.mni.c_str() : "");
+        // measurement stream of the radio: level, C1, serving carrier (empty without the stream)
+        if (s.rstream.haveLevel) { fprintf(logFile, "%d;%d;", s.rstream.rssiDbm, s.rstream.c1); } else { fprintf(logFile, ";;"); }
+        if (s.rstream.streaming && s.rstream.carrier >= 0) { fprintf(logFile, "%d\n", s.rstream.carrier); } else { fprintf(logFile, "\n"); }
         if (trafficFile && _subs) {
             bool en = _stationsEnabled ? _stationsEnabled() : true;
             auto tr = _subs->takeNewTraffic();
@@ -579,6 +595,10 @@ private:
             p.radioReg = s.radio.regStat;
             p.radioLa = s.radio.la;
         }
+        if (s.rstream.haveLevel) {
+            p.radioRssi = (float)s.rstream.rssiDbm;
+            p.radioC1 = (float)s.rstream.c1;
+        }
         driveTrack.add(p);
     }
 
@@ -601,6 +621,23 @@ private:
         }
         prevRadioReg = r.regStat;
         if (r.la >= 0) { prevRadioLa = r.la; }
+    }
+
+    // event log entries: measurement stream on/off, identity of the radio once per log file
+    void streamEvents(const RadioStreamState& r) {
+        if (r.streaming != prevStreaming) {
+            addEvent(r.streaming ? "Radio measurement stream started" : "Radio measurement stream stopped");
+            prevStreaming = r.streaming;
+        }
+        bool logging;
+        {
+            std::lock_guard<std::mutex> lck(logMtx);
+            logging = logFile != nullptr;
+        }
+        if (logging && !identityLogged && r.hasIdentity()) {
+            addEvent("Radio: " + r.identityText());
+            identityLogged = true;
+        }
     }
 
     void addTrend(const TetraMeasSnapshot& s) {
@@ -641,6 +678,9 @@ private:
     PeiRadio* _pei = nullptr;
     int prevRadioReg = -1, prevRadioLa = -1;
     bool prevRadioConn = false;
+    RadioMeasStream* _rstream = nullptr;
+    bool prevStreaming = false;
+    std::atomic<bool> identityLogged { false };
     std::atomic<float> levelCal { 0.0f };
     std::mutex lockMtx;
     CellLock cellLock;

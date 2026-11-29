@@ -9,7 +9,8 @@
 #include <string>
 
 namespace cov {
-    enum Metric { LEVEL = 0, MER = 1, BER = 2, QUALITY = 3 };
+    enum Metric { LEVEL = 0, MER = 1, BER = 2, QUALITY = 3, RADIO = 4 };
+    const int METRICS = 5;
 
     struct Scale {
         std::string name, unit, title, loText, hiText;
@@ -44,6 +45,14 @@ namespace cov {
             s.title = "Level (" + s.unit + ")";
             s.loText = fmtNum(s.lo);
             s.hiText = fmtNum(s.hi);
+        }
+        else if (m == RADIO) {
+            // received level reported by the TETRA radio itself (measurement stream)
+            s.lo = -115; s.hi = -65; s.unit = "dBm";
+            s.name = "Radio level";
+            s.title = "Radio level (dBm)";
+            s.loText = "-115";
+            s.hiText = "-65";
         }
         else if (m == MER) {
             s.lo = 5; s.hi = 30; s.unit = "dB"; s.name = "MER";

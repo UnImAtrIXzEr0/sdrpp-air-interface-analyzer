@@ -280,8 +280,17 @@ private:
 
     ImU32 pointColor(const DrivePoint& p, bool& draw) const {
         draw = true;
-        if (!p.service) { return IM_COL32(0, 0, 0, 255); }
         double v;
+        if (metric == cov::RADIO) {
+            // level of the radio's own measurement: independent of the SDR's "no service"
+            v = p.radioRssi;
+            if (std::isnan(v)) { draw = false; return 0; }
+            cov::Scale s = cov::scaleFor(metric, true, crcLimit);
+            int r, g, b;
+            cov::ramp(s.norm(v), r, g, b);
+            return IM_COL32(r, g, b, 255);
+        }
+        if (!p.service) { return IM_COL32(0, 0, 0, 255); }
         switch (metric) {
         case cov::LEVEL: v = p.level; break;
         case cov::MER: v = p.mer; break;
@@ -533,6 +542,7 @@ private:
                 if (p.radioLa >= 0) { row("Radio (PEI)", "%s, LA %d", ui_text::T(pei::regText(p.radioReg)), p.radioLa); }
                 else { row("Radio (PEI)", "%s", ui_text::T(pei::regText(p.radioReg))); }
             }
+            if (!std::isnan(p.radioRssi)) { row("Radio level", "%.0f dBm, C1 %.0f dB", p.radioRssi, p.radioC1); }
             if (siteValid) { row("Distance to cell site", "%s", drivemap::distText(std::round(drivemap::distanceM(siteLat, siteLon, p.lat, p.lon))).c_str()); }
             ImGui::EndTable();
         }

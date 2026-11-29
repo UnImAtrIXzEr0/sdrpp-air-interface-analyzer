@@ -26,6 +26,8 @@ struct DrivePoint {
     int la = -1;             // location area of the received cell, -1 unknown
     int radioReg = -1;       // TETRA radio on the PEI: +CREG <Reg stat>, -1 no radio
     int radioLa = -1;        // its location area, -1 unknown / not registered
+    float radioRssi = NAN;   // its measurement stream: received level (dBm), NaN none
+    float radioC1 = NAN;     // and C1 (dB)
 };
 
 class DriveTrack {

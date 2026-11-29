@@ -59,6 +59,7 @@
 #include "radioid.h"
 #include "gps.h"
 #include "pei.h"
+#include "radio_stream.h"
 #include "propagation.h"
 #include "map_export.h"
 #include "drive_map.h"
@@ -233,6 +234,7 @@ public:
         if (config.conf[name].contains("gpsBaud")) { gpsBaud = config.conf[name]["gpsBaud"]; }
         if (config.conf[name].contains("peiPort")) { peiPort = config.conf[name]["peiPort"]; }
         if (config.conf[name].contains("peiBaud")) { peiBaud = config.conf[name]["peiBaud"]; }
+        if (config.conf[name].contains("rstreamPort")) { rstreamPort = config.conf[name]["rstreamPort"]; }
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
         {
             time_t now = time(nullptr);
@@ -267,6 +269,7 @@ public:
         }
         bool gpsStartNow = config.conf[name].contains("gpsEnabled") && config.conf[name]["gpsEnabled"];
         bool peiStartNow = config.conf[name].contains("peiEnabled") && config.conf[name]["peiEnabled"];
+        bool rstreamStartNow = config.conf[name].contains("rstreamEnabled") && config.conf[name]["rstreamEnabled"];
         if (config.conf[name].contains("hamMode")) {
             hamMode = config.conf[name]["hamMode"];
         }
@@ -285,6 +288,7 @@ public:
         gpsPorts = NmeaGps::listPorts();
         if (gpsStartNow && !gpsPort.empty()) { gps.start(gpsPort, gpsBaud); }
         if (peiStartNow && !peiPort.empty()) { pei.start(peiPort, peiBaud); }
+        if (rstreamStartNow && !rstreamPort.empty() && rstreamPort != peiPort) { rstream.start(rstreamPort); }
 
         vfo = sigpath::vfoManager.createVFO(name, ImGui::WaterfallVFO::REF_CENTER, 0, VFO_BANDWIDTH, VFO_SAMPLERATE, VFO_BANDWIDTH, VFO_BANDWIDTH, true);
 
@@ -746,6 +750,7 @@ private:
     void startMeasurements() {
         meas.setGps(&gps);
         meas.setPei(&pei);
+        meas.setRadioStream(&rstream);
         meas.setLevelCal(levelCalEff);
         meas.setStationSource(&subscribers,
             [this](uint32_t ssi) -> std::string {
@@ -2352,7 +2357,7 @@ private:
         if (running) { style::endDisabled(); }
         tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect")));
         if (!running) {
-            bool can = !peiPort.empty() && peiPort != gpsPort;
+            bool can = !peiPort.empty() && peiPort != gpsPort && !(rstream.isRunning() && peiPort == rstreamPort);
             if (!can) { style::beginDisabled(); }
             if (ImGui::Button(ui_text::L("Connect", "_tetra_pei_on_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
                 pei.start(peiPort, peiBaud);
@@ -2391,12 +2396,81 @@ private:
         }
     }
 
+    // measurement stream of the TETRA radio (second USB port): port, connect, level and identity
+    void drawRadioStreamConnect(float menuWidth) {
+        bool running = rstream.isRunning();
+        tw::TextDisabled("%s", ui_text::T("Radio measurement stream"));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Optional: received level and C1 as measured by the TETRA radio itself,\n"
+                                               "from its measurement stream (test mode, second USB port).\n"
+                                               "The radio sends nothing over the air because of this."));
+        }
+        if (running) { style::beginDisabled(); }
+        std::string preview = rstreamPort.empty() ? std::string(ui_text::T("(select radio port)")) : rstreamPort;
+        ImGui::SetNextItemWidth(menuWidth - ImGui::GetFontSize() * 6);
+        if (ImGui::BeginCombo(CONCAT("##_tetra_rstream_port_", name), preview.c_str())) {
+            for (auto& p : gpsPorts) {
+                if (ImGui::Selectable(p.c_str(), p == rstreamPort)) {
+                    rstreamPort = p;
+                    config.acquire();
+                    config.conf[name]["rstreamPort"] = rstreamPort;
+                    config.release(true);
+                }
+            }
+            if (gpsPorts.empty()) { tw::TextDisabled("%s", ui_text::T("no serial ports found")); }
+            ImGui::EndCombo();
+        }
+        if (tw::SameButton(ui_text::L("Rescan", "_tetra_rstream_scan_" + name).c_str())) { gpsPorts = NmeaGps::listPorts(); }
+        if (running) { style::endDisabled(); }
+        tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect")));
+        if (!running) {
+            bool can = !rstreamPort.empty() && rstreamPort != gpsPort && !(pei.isRunning() && rstreamPort == peiPort);
+            if (!can) { style::beginDisabled(); }
+            if (ImGui::Button(ui_text::L("Connect", "_tetra_rstream_on_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
+                rstream.start(rstreamPort);
+                config.acquire();
+                config.conf[name]["rstreamEnabled"] = true;
+                config.release(true);
+            }
+            if (!can) { style::endDisabled(); }
+        }
+        else {
+            if (ImGui::Button(ui_text::L("Disconnect", "_tetra_rstream_off_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
+                rstream.stop();
+                config.acquire();
+                config.conf[name]["rstreamEnabled"] = false;
+                config.release(true);
+            }
+        }
+
+        RadioStreamState r = rstream.get();
+        std::string err = rstream.getError();
+        if (!err.empty() && !running) {
+            tw::TextColored(tc::bad(), "%s", err.c_str());
+        }
+        else if (running && !r.streaming) {
+            tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the stream (test page of the radio: Data Svc > Airtracer = USB #2?)"));
+        }
+        else if (running) {
+            if (r.haveLevel) {
+                tw::TextColored(tc::good(), "%d dBm", r.rssiDbm);
+                tw::SameTextDisabled("  C1 %d dB", r.c1);
+            }
+            else { tw::TextColored(tc::warn(), "%s", ui_text::T("Stream running, no level yet")); }
+            if (r.carrierMHz() > 0) { tw::SameTextDisabled("  %.4f MHz (%d)", r.carrierMHz(), r.carrier); }
+            tw::TextDisabled(ui_text::T("%u frames, %u check errors, %u lost"), r.frames, r.crcErrors, r.seqGaps);
+        }
+        if (running && r.hasIdentity()) { tw::TextDisabled("%s", r.identityText().c_str()); }
+    }
+
     void drawGpsCoverage(float menuWidth) {
         ImVec4 good = tc::good();
         ImVec4 bad = tc::bad();
         drawGpsConnect(menuWidth);
         ImGui::Separator();
         drawPeiConnect(menuWidth);
+        ImGui::Separator();
+        drawRadioStreamConnect(menuWidth);
 
         // Cell lock
         ImGui::Separator();
@@ -2430,7 +2504,7 @@ private:
         // Map export
         ImGui::Separator();
         ImGui::SetNextItemWidth(menuWidth / 2.0f);
-        if (ImGui::Combo(CONCAT("Map value##_tetra_map_metric_", name), &mapMetric, "Level\0MER\0BER\0Quality (CRC)\0")) {
+        if (ImGui::Combo(CONCAT("Map value##_tetra_map_metric_", name), &mapMetric, "Level\0MER\0BER\0Quality (CRC)\0Radio level\0")) {
             config.acquire();
             config.conf[name]["mapMetric"] = mapMetric;
             config.release(true);
@@ -4459,8 +4533,8 @@ private:
         driveMap.siteLon = propView.bsLon;
 
         // header: value, number of points / file, fit, follow, clear or back to live
-        int m = std::clamp(mapMetric, 0, 3);
-        std::string seg = std::string(ui_text::T("Level")) + '\0' + ui_text::T("MER") + '\0' + ui_text::T("BER") + '\0' + ui_text::T("Quality") + '\0' + '\0';
+        int m = std::clamp(mapMetric, 0, 4);
+        std::string seg = std::string(ui_text::T("Level")) + '\0' + ui_text::T("MER") + '\0' + ui_text::T("BER") + '\0' + ui_text::T("Quality") + '\0' + ui_text::T("Radio") + '\0' + '\0';
         if (tw::Segmented(CONCAT("_drv_metric_", name), &m, seg.c_str())) {
             mapMetric = m;
             config.acquire();
@@ -4558,7 +4632,7 @@ private:
         sp.cLon = driveMap.centerLon();
         sp.mpp = driveMap.metersPerPixel() / k;
         sp.pts = drivePts;
-        sp.metric = std::clamp(mapMetric, 0, 3);
+        sp.metric = std::clamp(mapMetric, 0, 4);
         sp.siteValid = propView.bsValid;
         sp.siteLat = propView.bsLat;
         sp.siteLon = propView.bsLon;
@@ -4570,7 +4644,7 @@ private:
             sp.attribution = prov->attribution;
         }
         std::string now = isoLocalTime(time(nullptr));
-        static const char* mt[4] = { "Level", "MER", "BER", "Quality" };
+        static const char* mt[5] = { "Level", "MER", "BER", "Quality", "Radio level" };
         sp.siteLabel = ui_text::T("Cell site");
         sp.noServiceLabel = ui_text::T("no service");
         sp.legendTitle = ui_text::T(cov::scaleFor(sp.metric, !sp.pts.empty() && sp.pts.back().dbm, evalView.crcLimit).title.c_str());
@@ -4618,6 +4692,8 @@ private:
             p.la = r.la;
             p.radioReg = r.radioReg;
             p.radioLa = r.radioLa;
+            p.radioRssi = (float)r.radioRssi;
+            p.radioC1 = (float)r.radioC1;
             drivePts.push_back(p);
         }
         driveLoaded = true;
@@ -4837,6 +4913,8 @@ private:
             drawGpsConnect(ImGui::GetContentRegionAvail().x);
             ImGui::Separator();
             drawPeiConnect(ImGui::GetContentRegionAvail().x);
+            ImGui::Separator();
+            drawRadioStreamConnect(ImGui::GetContentRegionAvail().x);
             ImGui::Spacing();
             if (ImGui::Button(ui_text::L("Close", "_gps_dlg_close_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
@@ -6960,6 +7038,8 @@ private:
     PeiRadio pei;
     std::string peiPort;
     int peiBaud = 9600;
+    RadioMeasStream rstream;
+    std::string rstreamPort;
     CoverageMapExporter mapExport;
     int mapMetric = 0;
     // instrument UI (test version)

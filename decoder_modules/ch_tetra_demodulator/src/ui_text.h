@@ -248,6 +248,21 @@ namespace ui_text {
             { "Radio (PEI): no network", "Funkgerät (PEI): kein Netz" },
             { "Radio (PEI): registered again", "Funkgerät (PEI): wieder registriert" },
             { "Radio (PEI): location area change", "Funkgerät (PEI): LA-Wechsel" },
+            // measurement stream of the radio
+            { "Radio measurement stream", "Messstrom des Funkgeräts" },
+            { "Optional: received level and C1 as measured by the TETRA radio itself,\n"
+              "from its measurement stream (test mode, second USB port).\n"
+              "The radio sends nothing over the air because of this.",
+              "Optional: Empfangspegel und C1, wie das TETRA-Funkgerät selbst sie misst,\n"
+              "aus seinem Messstrom (Testmodus, zweiter USB-Port).\n"
+              "Das Funkgerät sendet dafür nichts über die Luftschnittstelle." },
+            { "Waiting for the stream (test page of the radio: Data Svc > Airtracer = USB #2?)",
+              "Warte auf den Messstrom (Testseite des Funkgeräts: Data Svc > Airtracer = USB #2?)" },
+            { "Stream running, no level yet", "Messstrom läuft, noch kein Pegel" },
+            { "%u frames, %u check errors, %u lost", "%u Rahmen, %u Prüffehler, %u verloren" },
+            { "Radio level", "Pegel Funkgerät" },
+            { "Radio level (dBm)", "Pegel Funkgerät (dBm)" },
+            { "Radio", "Funkgerät" },
             { "Decoder EVM", "Decoder-EVM" },
             { "Stations", "Stationen" },
             { "no fix (%d sat)", "kein Fix (%d Sat.)" },

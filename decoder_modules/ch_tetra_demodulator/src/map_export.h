@@ -39,7 +39,8 @@
 
 class CoverageMapExporter {
 public:
-    enum Metric { METRIC_LEVEL = 0, METRIC_MER = 1, METRIC_BER = 2, METRIC_QUALITY = 3 };
+    enum Metric { METRIC_LEVEL = 0, METRIC_MER = 1, METRIC_BER = 2, METRIC_QUALITY = 3, METRIC_RADIO = 4 };
+    static const int METRICS = 5;
     float crcLimit = 1.0f;   // METRIC_QUALITY: good up to this, marginal up to 10x
     std::string fontPath;    // TTF for the legend texts in the KMZ (empty: bar only)
 
@@ -75,6 +76,8 @@ public:
         int la = -1;           // location area of the received cell , -1 unknown or older log
         int radioReg = -1;     // radio on the PEI: registration state, -1 no radio
         int radioLa = -1;      // radio on the PEI: location area, -1 unknown
+        double radioRssi = NAN; // measurement stream of the radio: level (dBm), NaN none
+        double radioC1 = NAN;   // and C1 (dB)
     };
 
     // Reads the samples with GPS fix of a measurement CSV; returns an error text or ""
@@ -98,6 +101,7 @@ public:
         int cState = col("rx_state"), cMatch = col("cell_match"), cMcc = col("mcc"), cMnc = col("mnc"), cCc = col("cc");
         int cDl = col("dl_freq_hz");
         int cLa = col("la"), cRadioLa = col("radio_la"), cRadioReg = col("radio_reg");
+        int cRadioRssi = col("radio_rssi_dbm"), cRadioC1 = col("radio_c1");
         int cCrcOk[4] = { col("crc_bsch_ok"), col("crc_sb2_ok"), col("crc_ndb_ok"), col("crc_schf_ok") };
         int cCrcFail[4] = { col("crc_bsch_fail"), col("crc_sb2_fail"), col("crc_ndb_fail"), col("crc_schf_fail") };
         if (cLat < 0 || cLon < 0) { return "CSV has no position columns (log from v0.5.0 or newer needed)"; }
@@ -136,6 +140,9 @@ public:
             r.la = optInt(cLa);
             r.radioLa = optInt(cRadioLa);
             r.radioReg = optInt(cRadioReg);
+            auto optNum = [&](int c) { std::string v = get(c); return v.empty() ? NAN : atof(v.c_str()); };
+            r.radioRssi = optNum(cRadioRssi);
+            r.radioC1 = optNum(cRadioC1);
             rows.push_back(r);
         }
         if (rows.empty()) { return "No samples with GPS position in " + csvPath; }
@@ -158,8 +165,8 @@ public:
             rows.swap(d);
         }
 
-        Scale sc[4];
-        for (int m = 0; m < 4; m++) { sc[m] = scaleFor((Metric)m, useDbm); }
+        Scale sc[METRICS];
+        for (int m = 0; m < METRICS; m++) { sc[m] = scaleFor((Metric)m, useDbm); }
 
         // HTML: the selected value only (as before)
         std::vector<Pt> pts;
@@ -169,6 +176,10 @@ public:
             p.lon = r.lon;
             p.v = value(r, metric);
             p.service = r.service;
+            if (metric == METRIC_RADIO) {
+                if (std::isnan(p.v)) { continue; }   // the radio's own level: shown wherever it measured
+                p.service = true;
+            }
             if (p.service && std::isnan(p.v)) { continue; }
             char lb[256], crc[16];
             if (std::isnan(r.crcPct)) { snprintf(crc, sizeof(crc), "-"); } else { snprintf(crc, sizeof(crc), "%.1f %%", r.crcPct); }
@@ -182,7 +193,7 @@ public:
         auto norm = [&](double v) { return s.norm(v); };
 
         std::string base = csvPath.size() > 4 ? csvPath.substr(0, csvPath.size() - 4) : csvPath;
-        std::string suffix = (metric == METRIC_LEVEL ? "_level" : metric == METRIC_MER ? "_mer" : metric == METRIC_QUALITY ? "_quality" : "_ber");
+        std::string suffix = std::string("_") + metricKey(metric);
         std::string kmlPath = base + ".kml";
         std::string kmzPath = base + ".kmz";
         std::string htmlPath = base + suffix + "_map.html";
@@ -193,7 +204,7 @@ public:
         std::vector<ZipEntry> z;
         z.push_back({ "doc.kml", buildKml(rows, sc, metric, true, docName, fileName), true });
         z.push_back({ "files/dot.png", dotPng(), false });
-        for (int m = 0; m < 4; m++) { z.push_back({ "files/" + legendName((Metric)m), legendPng(sc[m]), false }); }
+        for (int m = 0; m < METRICS; m++) { z.push_back({ "files/" + legendName((Metric)m), legendPng(sc[m]), false }); }
         if (!writeZip(kmzPath, z)) { return "Cannot write " + kmzPath; }
         if (!writeHtml(htmlPath, pts, norm, s.name, s.unit, s.lo, s.hi, s.logScale)) { return "Cannot write " + htmlPath; }
         size_t noSvc = std::count_if(rows.begin(), rows.end(), [](const Row& r) { return !r.service; });
@@ -351,8 +362,15 @@ public:
             const DrivePoint& p = sp.pts[sel[si]];
             double x, y;
             toPx(p.lat, p.lon, x, y);
-            if (!p.service) { cv.disc(x, y, 3.5 * k, 0, 0, 0, 200, 200, 200, 0.5 * k); continue; }
             double v;
+            if (sp.metric == cov::RADIO) {
+                if (std::isnan(p.radioRssi)) { continue; }
+                int r, g, b;
+                cov::ramp(sc.norm(p.radioRssi), r, g, b);
+                cv.disc(x, y, 3.5 * k, r, g, b, 20, 20, 20, 0.5 * k);
+                continue;
+            }
+            if (!p.service) { cv.disc(x, y, 3.5 * k, 0, 0, 0, 200, 200, 200, 0.5 * k); continue; }
             switch (sp.metric) {
             case cov::LEVEL: v = p.level; break;
             case cov::MER: v = p.mer; break;
@@ -447,12 +465,13 @@ private:
         case METRIC_LEVEL: return r.level;
         case METRIC_MER: return r.mer;
         case METRIC_BER: return (r.berS.empty() || r.ber < 0) ? NAN : r.ber;   // -1: not measured
+        case METRIC_RADIO: return r.radioRssi;
         default: return std::isnan(r.crcPct) ? NAN : cov::quality(r.crcPct, crcLimit);
         }
     }
 
     static const char* metricKey(Metric m) {
-        return m == METRIC_LEVEL ? "level" : m == METRIC_MER ? "mer" : m == METRIC_BER ? "ber" : "quality";
+        return m == METRIC_LEVEL ? "level" : m == METRIC_MER ? "mer" : m == METRIC_BER ? "ber" : m == METRIC_RADIO ? "radio" : "quality";
     }
 
     static std::string legendName(Metric m) { return std::string("legend_") + metricKey(m) + ".png"; }
@@ -526,11 +545,17 @@ private:
                 data("Downlink", b);
             }
             data("Service", r.service ? "yes" : "no");
+            if (!std::isnan(r.radioRssi)) {
+                snprintf(b, sizeof(b), "%.0f dBm, C1 %.0f dB", r.radioRssi, r.radioC1);
+                data("Radio level", b);
+            }
             snprintf(b, sizeof(b), "</ExtendedData><Point><coordinates>%.6f,%.6f,0</coordinates></Point></Placemark>\n", r.lon, r.lat);
             o += b;
         };
 
-        for (int m = 0; m < 4; m++) {
+        bool anyRadio = std::any_of(rows.begin(), rows.end(), [](const Row& r) { return !std::isnan(r.radioRssi); });
+        for (int m = 0; m < METRICS; m++) {
+            if (m == METRIC_RADIO && !anyRadio) { continue; }   // no radio stream in this log
             const Scale& s = sc[m];
             o += "<Folder><name>" + xmlEscape(s.title) + "</name>";
             o += std::string("<visibility>") + (m == selected ? "1" : "0") + "</visibility>";
@@ -543,7 +568,7 @@ private:
                      "<size x=\"0\" y=\"0\" xunits=\"pixels\" yunits=\"pixels\"/></ScreenOverlay>\n";
             }
             for (auto& r : rows) {
-                if (!r.service) { continue; }
+                if (!r.service && m != METRIC_RADIO) { continue; }
                 double v = value(r, (Metric)m);
                 if (std::isnan(v)) { continue; }
                 placemark(r, "s" + std::to_string((int)std::lround(s.norm(v) * BINS)));
