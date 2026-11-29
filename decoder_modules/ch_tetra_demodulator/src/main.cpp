@@ -235,6 +235,7 @@ public:
         if (config.conf[name].contains("peiPort")) { peiPort = config.conf[name]["peiPort"]; }
         if (config.conf[name].contains("peiBaud")) { peiBaud = config.conf[name]["peiBaud"]; }
         if (config.conf[name].contains("rstreamPort")) { rstreamPort = config.conf[name]["rstreamPort"]; }
+        if (config.conf[name].contains("posSource")) { posSource = std::clamp((int)config.conf[name]["posSource"], 0, 1); }
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
         {
             time_t now = time(nullptr);
@@ -287,6 +288,7 @@ public:
         radioid.loadAsync();
         gpsPorts = NmeaGps::listPorts();
         if (gpsStartNow && !gpsPort.empty()) { gps.start(gpsPort, gpsBaud); }
+        pei.setGpsPoll(posSource == 1);
         if (peiStartNow && !peiPort.empty()) { pei.start(peiPort, peiBaud); }
         if (rstreamStartNow && !rstreamPort.empty() && rstreamPort != peiPort) { rstream.start(rstreamPort); }
 
@@ -560,7 +562,7 @@ public:
             else if (k == "settings") {
                 int pg = atoi(v.c_str());
                 if (pg < 0) { settingsCloseReq = true; }
-                else { settingsPage = std::clamp(pg, 0, 9); settingsOpen = true; }
+                else { settingsPage = std::clamp(pg, 0, 11); settingsOpen = true; }
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
@@ -749,6 +751,7 @@ private:
 
     void startMeasurements() {
         meas.setGps(&gps);
+        meas.setPositionSource([this]() { return posFix(); });
         meas.setPei(&pei);
         meas.setRadioStream(&rstream);
         meas.setLevelCal(levelCalEff);
@@ -1662,9 +1665,9 @@ private:
         listenLoop();
         snapLoop();
         double propT = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (gps.isRunning() && propView.due(propT)) {
+        if (posRunning() && propView.due(propT)) {
             // propagation diagram: level / MER with position (only the locked cell, if locked)
-            GpsFix pf = gps.get();
+            GpsFix pf = posFix();
             TetraMeasSnapshot pm = meas.get();
             bool cellOk = !meas.getCellLock().active || pm.cellMatch == 1;
             float lv = (pm.valid && cellOk) ? pm.levelDbfs + levelCalEff : NAN;
@@ -1772,7 +1775,7 @@ private:
         // ---- movement (automatic gain mode): GPS speed averaged over ~10 s ----
         if (std::chrono::duration<double>(now - gainMoveLast).count() >= 1.0) {
             gainMoveLast = now;
-            GpsFix f = gps.isRunning() ? gps.get() : GpsFix();
+            GpsFix f = posFix();
             bool ok = f.valid && f.ageS < 5.0;
             gainSpeedAvg = ok ? gainSpeedAvg + (f.speedKmh - gainSpeedAvg) / 10.0 : 0.0;
             if (ok && gainSpeedAvg > 5.0) {
@@ -2245,6 +2248,47 @@ private:
     // ---------------- GPS, cell lock and coverage map ----------------
 
     // GPS receiver: port, baud rate, connect and state (classic layout and the GPS dialog)
+    // where the position of the drive test comes from: GPS mouse or the radio's GPS (PEI)
+    void drawPositionSource(float menuWidth) {
+        (void)menuWidth;
+        tw::TextDisabled("%s", ui_text::T("Position source"));
+        int ps = posSource;
+        std::string seg = std::string(ui_text::T("GPS mouse")) + '\0' + ui_text::T("TETRA radio (PEI)") + '\0' + '\0';
+        if (tw::Segmented(CONCAT("_tetra_possrc_", name), &ps, seg.c_str())) {
+            posSource = ps;
+            pei.setGpsPoll(posSource == 1);
+            config.acquire();
+            config.conf[name]["posSource"] = posSource;
+            config.release(true);
+        }
+        if (posSource != 1) { return; }
+        GpsFix f = posFix();
+        if (!pei.isRunning()) {
+            tw::TextColored(tc::warn(), "%s", ui_text::T("Connect the radio on the page TETRA radio (PEI)."));
+        }
+        else if (!f.connected) {
+            tw::TextColored(tc::warn(), "%s", ui_text::T("Waiting for the radio's position (+GPSPOS)"));
+        }
+        else if (!f.valid) {
+            tw::TextColored(tc::warn(), "%s", ui_text::T("The radio has no GPS fix yet"));
+        }
+        else {
+            tw::TextColored(tc::good(), "%.5f, %.5f", f.lat, f.lon);
+            tw::SameTextDisabled(" %d sat, %.0f km/h", f.sats, f.speedKmh);
+        }
+    }
+
+    // settings page of the TETRA radio: PEI, measurement stream
+    void drawRadioPage(float w) {
+        tw::TextDisabled("%s", ui_text::T("Optional: a TETRA radio as a second receiver of the drive test, with or without the SDR."));
+        ImGui::Spacing();
+        drawPeiConnect(w);
+        ImGui::Separator();
+        drawRadioStreamConnect(w);
+        ImGui::Separator();
+        tw::TextDisabled("%s", ui_text::T("Radio setup (codeplug, test page): see the manual, chapter 16."));
+    }
+
     void drawGpsConnect(float menuWidth) {
         ImVec4 good = tc::good();
         ImVec4 warn = tc::warn();
@@ -2467,6 +2511,7 @@ private:
         ImVec4 good = tc::good();
         ImVec4 bad = tc::bad();
         drawGpsConnect(menuWidth);
+        drawPositionSource(menuWidth);
         ImGui::Separator();
         drawPeiConnect(menuWidth);
         ImGui::Separator();
@@ -3319,7 +3364,7 @@ private:
     void drawBigValues(float w) {
         TetraMeasSnapshot m = meas.get();
         bool cal = levelCalEff != 0.0f;
-        GpsFix g = gps.isRunning() ? gps.get() : GpsFix();
+        GpsFix g = posFix();
         char v[6][48];
         snprintf(v[0], 48, m.valid ? (cal ? "%.1f dBm" : "%.1f dBFS") : "--", m.levelDbfs + (cal ? levelCalEff : 0.0f));
         snprintf(v[1], 48, (m.valid && m.symSync) ? "%.1f dB" : "--", m.merDb);
@@ -3328,7 +3373,7 @@ private:
         else if (m.valid && m.symSync) { snprintf(v[3], 48, "%+.0f Hz*", m.carrierOffsetHz); }
         else { snprintf(v[3], 48, "--"); }
         snprintf(v[4], 48, "%d", (int)subscribers.snapshot().size());
-        if (!gps.isRunning()) { snprintf(v[5], 48, "%s", ui_text::T("off")); }
+        if (!posRunning()) { snprintf(v[5], 48, "%s", ui_text::T("off")); }
         else if (!g.valid) { snprintf(v[5], 48, ui_text::T("no fix (%d sat)"), g.sats); }
         else { snprintf(v[5], 48, ui_text::T("fix, %d sat"), g.sats); }
         static const char* keys[6] = { "Level", "MER", "Decoder EVM", "Freq. error", "Stations", "GPS" };
@@ -3655,8 +3700,8 @@ private:
         const char* rl = "Playing";
         if (instMode == IM_DRIVE) {
             rl = "GPS";
-            GpsFix g = gps.isRunning() ? gps.get() : GpsFix();
-            if (!gps.isRunning()) { right = ui_text::T("off"); rc = tc::grey(); }
+            GpsFix g = posFix();
+            if (!posRunning()) { right = ui_text::T("off"); rc = tc::grey(); }
             else if (!g.valid) { snprintf(b, sizeof(b), "no fix (%d sat)", g.sats); right = b; rc = tc::warn(); }
             else { snprintf(b, sizeof(b), "fix, %d sat", g.sats); right = b; rc = tc::good(); }
         }
@@ -4151,15 +4196,40 @@ private:
         ImGui::PopFont();
     }
 
+    // live values of the TETRA radio beside the drive map (only when connected)
+    void drawRadioLive() {
+        if (rstream.isRunning()) {
+            RadioStreamState r = rstream.get();
+            tw::TextDisabled("%s", ui_text::T("Radio level:")); ImGui::SameLine();
+            if (r.haveLevel) {
+                tw::TextColored(tc::val(), "%d dBm", r.rssiDbm);
+                tw::SameTextDisabled("  C1 %d dB", r.c1);
+                if (r.carrierMHz() > 0) { tw::SameTextDisabled("  %.4f MHz", r.carrierMHz()); }
+            }
+            else { tw::TextColored(tc::warn(), "%s", ui_text::T(r.streaming ? "no level" : "no stream")); }
+        }
+        if (pei.isRunning()) {
+            PeiState p = pei.get();
+            tw::TextDisabled("%s", ui_text::T("Radio (PEI):")); ImGui::SameLine();
+            if (!p.connected) { tw::TextColored(tc::warn(), "%s", ui_text::T("not answering")); }
+            else {
+                tw::TextColored(p.registered() ? tc::good() : tc::bad(), "%s", ui_text::T(pei::regText(p.regStat)));
+                if (p.la >= 0) { tw::SameTextDisabled("  LA %d", p.la); }
+            }
+        }
+    }
+
     void drawInstDriveSide(float w) {
         drawBigValues(w);
         ImGui::Spacing();
-        GpsFix g = gps.isRunning() ? gps.get() : GpsFix();
+        GpsFix g = posFix();
         if (g.valid) {
             tw::TextDisabled("Position:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.5f, %.5f", g.lat, g.lon);
-            tw::TextDisabled("Speed / HDOP:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h | %.1f", g.speedKmh, g.hdop);
+            if (g.hdop > 0) { tw::TextDisabled("Speed / HDOP:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h | %.1f", g.speedKmh, g.hdop); }
+            else { tw::TextDisabled("Speed:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h", g.speedKmh); }   // radio: no HDOP
         }
         TetraMeasurements::CellLock lock = meas.getCellLock();
+        drawRadioLive();
         if (lock.active) {
             TetraMeasSnapshot m = meas.get();
             tw::TextDisabled("%s", ui_text::T("Cell lock:")); ImGui::SameLine();
@@ -4592,7 +4662,7 @@ private:
         ImGui::SameLine();
         if (ImGui::Button(ui_text::L("Fit", "_drv_fit_" + name).c_str())) { driveMap.requestFit(); driveMap.follow = false; }
         ImGui::SameLine();
-        tw::Chip(ui_text::L("Follow", "_drv_follow_" + name).c_str(), &driveMap.follow, !driveLoaded || gps.isRunning());
+        tw::Chip(ui_text::L("Follow", "_drv_follow_" + name).c_str(), &driveMap.follow, !driveLoaded || posRunning());
         ImGui::SameLine();
         if (ImGui::Button((std::string(last) + "##_drv_clr_" + name).c_str())) {
             if (driveLoaded) {
@@ -4610,7 +4680,7 @@ private:
         mapTiles.setProvider(prov);
         driveMap.tiles = &mapTiles;
         driveMap.attribution = prov ? prov->attribution : std::string();
-        GpsFix g = gps.isRunning() ? gps.get() : GpsFix();
+        GpsFix g = posFix();
         float course = (g.valid && g.speedKmh >= 3.0) ? (float)g.courseDeg : NAN;
         driveMap.draw(CONCAT("##_drv_map_", name), ImGui::GetContentRegionAvail(), drivePts, g.valid, g.lat, g.lon, course);
         drivePtsShown = (int)drivePts.size();
@@ -4773,7 +4843,7 @@ private:
         ImGui::InputText(("##_mk_name_" + name).c_str(), mkName, sizeof(mkName));
         tw::Text("%s", ui_text::T("Map")); ImGui::SameLine(lw);
         tw::Segmented(CONCAT("_mk_src_", name), &mkSrc, srcItems.c_str());
-        GpsFix g = gps.isRunning() ? gps.get() : GpsFix();
+        GpsFix g = posFix();
         tw::Text("%s", ui_text::T("Centre")); ImGui::SameLine(lw);
         std::string ci = std::string(ui_text::T("GPS position")) + '\0' + ui_text::T("Map centre") + '\0' + ui_text::T("Coordinates") + '\0' + '\0';
         int prevCentre = mkCentre;
@@ -4910,12 +4980,16 @@ private:
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         bool open = true;
         if (ImGui::BeginPopupModal((std::string(ui_text::T("GPS receiver")) + "###_inst_gps_dlg_" + name).c_str(), &open)) {
+            drawPositionSource(ImGui::GetContentRegionAvail().x);
+            ImGui::Separator();
             drawGpsConnect(ImGui::GetContentRegionAvail().x);
-            ImGui::Separator();
-            drawPeiConnect(ImGui::GetContentRegionAvail().x);
-            ImGui::Separator();
-            drawRadioStreamConnect(ImGui::GetContentRegionAvail().x);
             ImGui::Spacing();
+            if (ImGui::Button(ui_text::L("TETRA radio...", "_gps_dlg_radio_" + name).c_str())) {
+                settingsPage = 11;
+                settingsOpen = true;
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
             if (ImGui::Button(ui_text::L("Close", "_gps_dlg_close_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
             ImGui::EndPopup();
         }
@@ -5047,11 +5121,14 @@ private:
         if (settingsCloseReq.exchange(false)) { ImGui::CloseCurrentPopup(); }
         static const char* pages[] = { "Display & operation", "SDR & calibration", "Audio & recording", "Logging & report",
                                        "Limits & alarms", "Modules", "Network: ETSI / amateur radio", "Duplex tables",
-                                       "Name lists", "Decoder / NETSYMS" };
-        const int nPages = (int)(sizeof(pages) / sizeof(pages[0]));
+                                       "Name lists", "Decoder / NETSYMS", "GPS receiver", "TETRA radio" };
+        // order in the list (GPS and radio beside the SDR); the numbers stay those of the remote control
+        static const int order[] = { 0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9 };
+        const int nPages = (int)(sizeof(order) / sizeof(order[0]));
         float navW = (std::max)(190.0f * style::uiScale, ImGui::GetFontSize() * 14.0f);
         ImGui::BeginChild(CONCAT("##_inst_set_nav_", name), ImVec2(navW, 0), true);
-        for (int i = 0; i < nPages; i++) {
+        for (int oi = 0; oi < nPages; oi++) {
+            int i = order[oi];
             if (i == 0) { ImGui::TextDisabled("%s", ui_text::T("Device")); }
             if (i == 6) { ImGui::Spacing(); ImGui::TextDisabled("%s", ui_text::T("Application TETRA")); }
             if (ImGui::Selectable(ui_text::L(pages[i], std::string("_inst_setp_") + std::to_string(i) + name).c_str(), settingsPage == i)) { settingsPage = i; }
@@ -5124,6 +5201,13 @@ private:
             if (hamMode && decoder_mode == 0) { drawSubscribersBody(w, 3); }
             else { tw::TextDisabled("Only in amateur radio mode."); }
             break;
+        case 10:
+            drawPositionSource(w);
+            ImGui::Separator();
+            tw::TextDisabled("%s", ui_text::T("GPS mouse (NMEA)"));
+            drawGpsConnect(w);
+            break;
+        case 11: drawRadioPage(w); break;
         case 9:
             tw::TextDisabled("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off.");
             drawNetsyms(w);
@@ -7040,6 +7124,14 @@ private:
     int peiBaud = 9600;
     RadioMeasStream rstream;
     std::string rstreamPort;
+    int posSource = 0;   // 0 GPS mouse, 1 the radio's GPS over the PEI
+
+    // position of the drive test from the chosen source
+    bool posRunning() { return posSource == 1 ? pei.isRunning() : gps.isRunning(); }
+    GpsFix posFix() {
+        if (posSource == 1) { return pei.isRunning() ? pei.getFix() : GpsFix(); }
+        return gps.isRunning() ? gps.get() : GpsFix();
+    }
     CoverageMapExporter mapExport;
     int mapMetric = 0;
     // instrument UI (test version)

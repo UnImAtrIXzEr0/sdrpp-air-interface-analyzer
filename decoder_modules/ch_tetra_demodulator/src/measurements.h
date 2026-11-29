@@ -170,6 +170,8 @@ public:
     }
 
     void setGps(NmeaGps* gps) { _gps = gps; }
+    // position of each sample: GPS mouse or the radio (PEI); empty = the GPS mouse
+    void setPositionSource(std::function<GpsFix()> f) { _posSource = f; }
     void setPei(PeiRadio* pei) { _pei = pei; }
     void setRadioStream(RadioMeasStream* rs) { _rstream = rs; }
     void setLevelCal(float db) { levelCal.store(db); }
@@ -462,7 +464,8 @@ private:
             s.refFreqHz = _vfoFreq();
         }
         s.levelCalDb = levelCal.load();
-        if (_gps) { s.gps = _gps->get(); }
+        if (_posSource) { s.gps = _posSource(); }
+        else if (_gps) { s.gps = _gps->get(); }
         if (_pei) {
             s.radio = _pei->get();
             radioEvents(s.radio);
@@ -675,6 +678,7 @@ private:
     std::function<double()> _vfoFreq;
     std::function<bool()> _decoderActive;
     NmeaGps* _gps = nullptr;
+    std::function<GpsFix()> _posSource;
     PeiRadio* _pei = nullptr;
     int prevRadioReg = -1, prevRadioLa = -1;
     bool prevRadioConn = false;

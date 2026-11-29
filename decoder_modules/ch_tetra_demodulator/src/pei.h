@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "gps.h"
 #include "serial_port.h"
 
 struct PeiState {
@@ -36,6 +37,10 @@ struct PeiState {
     std::string itsi;        // +CNUMF num type 0
     std::string lastError;   // last "+CME ERROR" / "ERROR" with the command
     double ageS = 1e9;       // seconds since the last line from the radio
+    // position from the radio's GPS receiver (+GPSPOS, manufacturer command, polled once per second
+    // when the radio is the position source); speed and course derived from consecutive positions
+    bool gpsAnswered = false; // the radio answered +GPSPOS at least once (with or without a fix)
+    GpsFix gps;
 
     bool registered() const { return regStat == 1 || regStat == 5; }
 };
@@ -86,6 +91,32 @@ namespace pei {
         return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
     }
 
+    // "N: 48_08.2200" / "E: 011_34.5000" (degrees_minutes) or "N: 4808.2200" (ddmm.mmmm) -> degrees
+    inline bool gpsCoord(const std::string& f, double& deg) {
+        std::string s = trim(f);
+        if (s.empty()) { return false; }
+        char h = s[0];
+        if (h != 'N' && h != 'S' && h != 'E' && h != 'W') { return false; }
+        size_t c = s.find(':');
+        std::string v = trim(c == std::string::npos ? s.substr(1) : s.substr(c + 1));
+        if (v.empty()) { return false; }
+        size_t u = v.find('_');
+        double d, m;
+        if (u != std::string::npos) {
+            d = atof(v.substr(0, u).c_str());
+            m = atof(v.substr(u + 1).c_str());
+        }
+        else {
+            double x = atof(v.c_str());
+            d = std::floor(x / 100.0);
+            m = x - d * 100.0;
+        }
+        if (m < 0 || m >= 60) { return false; }
+        deg = d + m / 60.0;
+        if (h == 'S' || h == 'W') { deg = -deg; }
+        return true;
+    }
+
     inline std::vector<std::string> fields(const std::string& s) {
         std::vector<std::string> f;
         size_t start = 0;
@@ -110,6 +141,7 @@ public:
             error.clear();
             st = PeiState();
             lastLine = std::chrono::steady_clock::time_point();
+            lastFix = std::chrono::steady_clock::time_point();
             line.clear();
             pending.clear();
             cnumfNext = false;
@@ -137,6 +169,9 @@ public:
         std::lock_guard<std::mutex> lck(mtx);
         PeiState s = st;
         s.running = running;
+        if (lastFix.time_since_epoch().count() != 0) {
+            s.gps.ageS = std::chrono::duration<double>(std::chrono::steady_clock::now() - lastFix).count();
+        }
         if (lastLine.time_since_epoch().count() != 0) {
             s.ageS = std::chrono::duration<double>(std::chrono::steady_clock::now() - lastLine).count();
         }
@@ -171,6 +206,18 @@ public:
         return !pending.empty();
     }
 
+    // poll the radio's GPS position once per second (radio as position source)
+    void setGpsPoll(bool on) { gpsPoll = on; }
+
+    // position like the GPS mouse: valid while the last fix is younger than 5 s
+    GpsFix getFix() {
+        PeiState s = get();
+        GpsFix f = s.gps;
+        f.connected = s.connected && s.gpsAnswered;
+        if (!s.connected || f.ageS > 5.0) { f.valid = false; }
+        return f;
+    }
+
 private:
     void parseLine(const std::string& raw) {
         std::string s = pei::trim(raw);
@@ -181,7 +228,12 @@ private:
         if (s.rfind("AT", 0) == 0) { return; }   // command echo
         if (s == "OK") { pending.clear(); cnumfNext = false; return; }
         if (s == "ERROR" || s.rfind("+CME ERROR:", 0) == 0) {
-            if (!pending.empty()) { st.lastError = pending + ": " + s; }   // not the answer to the bare CR
+            if (pending == "AT+GPSPOS?") {
+                // "not supported" while the receiver has no fix: no position, not a fault
+                st.gpsAnswered = true;
+                st.gps.valid = false;
+            }
+            else if (!pending.empty()) { st.lastError = pending + ": " + s; }   // not the answer to the bare CR
             pending.clear();
             cnumfNext = false;
             return;
@@ -211,6 +263,36 @@ private:
                 st.bsService = f[1];
                 st.secClass = f[2].empty() ? -1 : atoi(f[2].c_str());
             }
+            return;
+        }
+        if (s.rfind("+GPSPOS:", 0) == 0) {
+            // +GPSPOS: hh:mm:ss,N: dd_mm.mmmm,E: ddd_mm.mmmm,<n> (last field: satellites, as observed)
+            auto f = pei::fields(after("+GPSPOS:"));
+            st.gpsAnswered = true;
+            double lat, lon;
+            if (f.size() >= 3 && pei::gpsCoord(f[1], lat) && pei::gpsCoord(f[2], lon) && std::fabs(lat) <= 90 && std::fabs(lon) <= 180) {
+                auto now = std::chrono::steady_clock::now();
+                GpsFix& g = st.gps;
+                if (g.valid && lastFix.time_since_epoch().count() != 0) {
+                    double dt = std::chrono::duration<double>(now - lastFix).count();
+                    double dN = (lat - g.lat) * 111195.0, dE = (lon - g.lon) * 111195.0 * std::cos(lat * M_PI / 180.0);
+                    double dist = std::sqrt(dN * dN + dE * dE);
+                    if (dt > 0.5 && dt < 5.0) {
+                        g.speedKmh = dist / dt * 3.6;
+                        if (dist > 1.0) { g.courseDeg = std::fmod(std::atan2(dE, dN) * 180.0 / M_PI + 360.0, 360.0); }
+                    }
+                }
+                else { g.speedKmh = 0.0; }
+                g.lat = lat;
+                g.lon = lon;
+                g.valid = true;
+                g.sats = f.size() >= 4 ? atoi(f[3].c_str()) : 0;
+                g.quality = 1;
+                g.utc.clear();
+                for (char c : f[0]) { if (c >= '0' && c <= '9') { g.utc += c; } }
+                lastFix = now;
+            }
+            else { st.gps.valid = false; }
             return;
         }
         if (s.rfind("+CTOM:", 0) == 0) {
@@ -253,6 +335,7 @@ private:
         // (otherwise the first command is answered with a syntax error).
         std::deque<std::string> queue = { "", "AT+GCAP", "AT+CREG=2", "AT+CREG?", "AT+CTOM?", "AT+CTBCT?", "AT+CNUMF?" };
         auto lastPoll = clk::now();
+        auto lastGpsPoll = clk::now();
         auto sentAt = clk::now();
         bool waiting = false;
         char buf[256];
@@ -268,6 +351,11 @@ private:
             if (waiting && (!busy() || now - sentAt > std::chrono::seconds(3))) {
                 waiting = false;
                 sent("");   // timeout: forget the command
+            }
+            // position once per second when the radio is the position source
+            if (gpsPoll && queue.empty() && !waiting && now - lastGpsPoll > std::chrono::seconds(1)) {
+                queue.push_back("AT+GPSPOS?");
+                lastGpsPoll = now;
             }
             // keep-alive: registration state and cell broadcast every 10 s
             if (queue.empty() && now - lastPoll > std::chrono::seconds(10)) {
@@ -305,4 +393,6 @@ private:
     std::string pending;
     bool cnumfNext = false;
     std::chrono::steady_clock::time_point lastLine;
+    std::chrono::steady_clock::time_point lastFix;
+    std::atomic<bool> gpsPoll { false };
 };
