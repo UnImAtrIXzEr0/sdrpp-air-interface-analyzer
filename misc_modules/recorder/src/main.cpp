@@ -183,6 +183,7 @@ public:
             flog::error("Failed to open file for recording: {0}", expandedPath);
             return;
         }
+        lastFile = expandedPath;
 
         // Open audio stream or baseband
         if (recMode == RECORDER_MODE_AUDIO) {
@@ -604,12 +605,15 @@ private:
             st->samples = _this->recording ? _this->writer.getSamplesWritten() : 0;
             st->samplerate = _this->samplerate;
             st->bytes = st->samples * (uint64_t)_this->recBytesPerFrame;
+            st->folder = _this->expandString(_this->folderSelect.path);
+            st->file = _this->lastFile;
         }
     }
 
     std::string name;
     bool enabled = true;
     int recBytesPerFrame = 4;   // bytes per sample frame of the current recording
+    std::string lastFile;       // path of the current or last recording
     std::string root;
     char nameTemplate[1024];
 

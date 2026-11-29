@@ -606,6 +606,7 @@ public:
                        ", \"mapTextures\": " + std::to_string(mapTexShown.load()) +
                        ", \"iqrec\": " + (iqRecOn.load() ? "true" : "false") +
                        ", \"iqrecAvail\": " + (iqRecAvail.load() ? "true" : "false") +
+                       ", \"fileNotice\": " + (fileNoticeShown.load() ? "true" : "false") +
                        ", \"overflow\": \"" + overflowText() + "\"}";
             }
             else { return "{\"status\": \"error\", \"message\": \"inst ui|mode|view|lang|settings|rf|drive|site|tiles|state <value>\"}"; }
@@ -1731,6 +1732,7 @@ private:
     void frameWork() {
         frameCount++;
         iqRecLoop();
+        fileNoticeLoop();
         refreshThemeValues();
         txaLoop();
         extraLoops();
@@ -3681,8 +3683,23 @@ private:
         bool logging = meas.isLogging();
         std::string r = std::string(ui_text::T("Log")) + ": " + ui_text::T(logging ? "running" : "off") + "   " + tb;
         float rw = ImGui::CalcTextSize(r.c_str()).x;
+        // just saved: file name and "Open folder" left of the log state (the file
+        // name is left out if the line is too short)
+        std::string fb = ui_text::L("Open folder", "_msg_fld_" + name);
+        float bw = fileNoticeOn ? ImGui::CalcTextSize(ui_text::T("Open folder")).x + 2.0f * ImGui::GetStyle().FramePadding.x : 0.0f;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        float nw = fileNoticeOn ? ImGui::CalcTextSize(fileNoticeText.c_str()).x + sp : 0.0f;
         ImGui::SameLine();
         float x = ImGui::GetWindowContentRegionMax().x - rw - 6.0f * k;
+        if (fileNoticeOn) {
+            float xb = x - bw - 2.0f * sp;
+            bool withText = xb - nw > ImGui::GetCursorPosX();
+            if (withText) { ImGui::SetCursorPosX(xb - nw); ImGui::TextColored(tc::good(), "%s", fileNoticeText.c_str()); ImGui::SameLine(); }
+            else if (xb > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(xb); }
+            if (ImGui::SmallButton(fb.c_str())) { openFolder(fileNoticeFolder); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", fileNoticeFolder.c_str()); }
+            ImGui::SameLine();
+        }
         if (x > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(x); }
         ImGui::TextColored(logging ? tc::bad() : tc::grey(), "%s", r.c_str());
     }
@@ -3958,7 +3975,7 @@ private:
     }
     void instReport() {
         reportPath = makeReport();
-        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         else if (!reportPath.empty()) { meas.addEvent(reportPath.substr(1)); }
     }
 
@@ -5245,6 +5262,41 @@ private:
         return b;
     }
 
+    // ---- storage folders: open them in the file manager ----
+    // a folder that does not exist yet is created first (the file manager would fail)
+    void openFolder(const std::string& dir) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        opener.open(dir);
+    }
+    // "Open folder" and "Copy path" under a folder selection (Settings)
+    void folderButtons(const std::string& dir, const char* id) {
+        if (ImGui::SmallButton(ui_text::L("Open folder", std::string("_fld_open_") + id + name).c_str())) { openFolder(dir); }
+        if (tw::SameSmallButton(ui_text::L("Copy path", std::string("_fld_copy_") + id + name).c_str())) { ImGui::SetClipboardText(dir.c_str()); }
+        if (opener.getState() == ExternalOpener::FAILED && opener.lastTarget() == dir) {
+            tw::TextColored(tc::bad(), "%s %s", ui_text::T("Could not open the folder:"), opener.message().c_str());
+        }
+    }
+    // message line: what was just saved, with "Open folder" (30 s); after a CSV log
+    // or an I/Q recording ends (however it was stopped) and after a report
+    void setFileNotice(const char* what, const std::string& path) {
+        std::filesystem::path p(path);
+        fileNoticeText = std::string(ui_text::T(what)) + " " + p.filename().string();
+        fileNoticeFolder = p.parent_path().string();
+        fileNoticeT = std::chrono::steady_clock::now();
+        fileNoticeOn = true;
+    }
+    void fileNoticeLoop() {
+        bool logging = meas.isLogging();
+        if (logging) { fileNoticeLog = meas.getLogPath(); }
+        else if (fileNoticeLogging && !fileNoticeLog.empty()) { setFileNotice("CSV log saved:", fileNoticeLog); }
+        fileNoticeLogging = logging;
+        if (fileNoticeRec && !iqRec.recording && !iqRec.file.empty()) { setFileNotice("I/Q recording saved:", iqRec.file); }
+        fileNoticeRec = iqRec.recording;
+        if (fileNoticeOn && std::chrono::steady_clock::now() - fileNoticeT > std::chrono::seconds(30)) { fileNoticeOn = false; }
+        fileNoticeShown = fileNoticeOn;
+    }
+
     // RF / Gain: what is needed often in operation, in a small window that stays
     // open next to the measurement: the RF gain and AFC & level with their live
     // values. The SDR itself (source, device, sample rate) is set in Settings > SDR.
@@ -5353,7 +5405,10 @@ private:
             coreSection("Sinks", "Audio output", true);
             // the recording section is always there; without a (switched on) recorder a button
             std::string rn = recorderInstance();
-            if (recorderOn(rn) && gui::menu.entryInstance(rn)) { coreSection(rn.c_str(), "Recording", true); }
+            if (recorderOn(rn)) {
+                coreSection(rn.c_str(), "Recording", true);
+                if (!iqRec.folder.empty()) { folderButtons(iqRec.folder, "rec"); }
+            }
             else {
                 coreSection(nullptr, "Recording", true);
                 tw::TextDisabled("%s", ui_text::T("The recorder module is off."));
@@ -5384,6 +5439,7 @@ private:
                 config.conf[name]["logPath"] = logFolder.path;
                 config.release(true);
             }
+            folderButtons(logFolder.expandString(logFolder.path), "log");
             ImGui::Separator();
             drawReport(w);
             break;
@@ -6576,7 +6632,7 @@ private:
         tw::TextDisabled("Period: the time span chosen under Trends.");
         if (ImGui::Button(CONCAT("Create report##_tetra_rep_", name), ImVec2(width, 0))) {
             reportPath = makeReport();
-            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         }
         if (!reportPath.empty()) {
             if (reportPath[0] == '!') { tw::TextColored(tc::bad(), "%s", reportPath.c_str() + 1); }
@@ -6584,11 +6640,11 @@ private:
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
                 ImGui::TextDisabled("%s", reportPath.c_str());
                 ImGui::PopTextWrapPos();
-                if (ImGui::SmallButton(CONCAT("Open##_tetra_rep_open_", name))) { opener.open(reportPath); }
-                if (tw::SameSmallButton(CONCAT("Open folder##_tetra_rep_dir_", name))) {
-                    opener.open(std::filesystem::path(reportPath).parent_path().string());
+                if (ImGui::SmallButton(ui_text::L("Open", "_tetra_rep_open_" + name).c_str())) { opener.open(reportPath); }
+                if (tw::SameSmallButton(ui_text::L("Open folder", "_tetra_rep_dir_" + name).c_str())) {
+                    openFolder(std::filesystem::path(reportPath).parent_path().string());
                 }
-                if (tw::SameSmallButton(CONCAT("Copy path##_tetra_rep_copy_", name))) { ImGui::SetClipboardText(reportPath.c_str()); }
+                if (tw::SameSmallButton(ui_text::L("Copy path", "_tetra_rep_copy_" + name).c_str())) { ImGui::SetClipboardText(reportPath.c_str()); }
             }
         }
         drawOpenerStatus(width);
@@ -7534,6 +7590,11 @@ private:
     std::atomic<bool> iqRecOn{ false }, iqRecAvail{ false };
     std::atomic<int> iqRecReq{ 0 };
     std::string recorderErr;
+    // message line notice "... saved: file  [Open folder]"
+    std::string fileNoticeText, fileNoticeFolder, fileNoticeLog;
+    std::chrono::steady_clock::time_point fileNoticeT;
+    bool fileNoticeOn = false, fileNoticeLogging = false, fileNoticeRec = false;
+    std::atomic<bool> fileNoticeShown{false};   // for "inst state" (HTTP thread)
     bool instLeftReg = false;   // content column registered as left panel
     int instViewSeen = -1;      // mode*100+view last seen (an analysis starts with its view)
     // burst, multipath and TX analysis run only while their view is shown: all of

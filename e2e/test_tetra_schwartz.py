@@ -1041,7 +1041,8 @@ def test_no_scrollbars():
 def test_iq_recording():
     """Softkey I/Q recording: a config without a Recorder instance (as after an
     update) gets one when the key is pressed; the recording runs, shows in the
-    state and leaves a baseband WAV file after the stop."""
+    state and leaves a baseband WAV file after the stop; the message line then
+    offers "Open folder"."""
     stats.test_start("test_iq_recording")
     tmpdir = tempfile.mkdtemp(prefix="tetra_iqrec_")
     rec = os.path.join(tmpdir, "baseband_438240500Hz_12-00-00_01-01-2026.wav")
@@ -1084,12 +1085,15 @@ def test_iq_recording():
         if st.get("iqrec"):
             stats.test_fail("test_iq_recording", "recording did not stop")
             return False
+        if not st.get("fileNotice"):
+            stats.test_fail("test_iq_recording", "no 'saved ... Open folder' notice in the message line")
+            return False
         wavs = [os.path.join(dp, f) for dp, _, fs in os.walk(ctx.temp_dir) for f in fs if f.startswith("baseband_") and f.endswith(".wav")]
         size = max([os.path.getsize(f) for f in wavs] or [0])
         if size < 1000000:
             stats.test_fail("test_iq_recording", "no WAV file written (%d bytes)" % size)
             return False
-    stats.test_pass("test_iq_recording", "recorder created on demand, %.1f MB baseband WAV written, start/stop in the state" % (size / 1e6))
+    stats.test_pass("test_iq_recording", "recorder created on demand, %.1f MB baseband WAV written, start/stop in the state, notice with Open folder" % (size / 1e6))
     return True
 
 
