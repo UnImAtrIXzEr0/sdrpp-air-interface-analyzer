@@ -69,6 +69,11 @@ def base_cfg(rec, ham=True):
     cfg["menuWidth"] = 360
     cfg["source"] = "File"
     cfg["streams"]["TETRA Analyzer"] = {"muted": False, "sink": "None", "volume": 1.0}
+    # pictures in the default theme of new installations (the one-time start-up
+    # migration "hamTetraDefaults3" would otherwise switch to RoSc light)
+    cfg["theme"] = "Night blue amber"
+    cfg["colorMap"] = "Night blue (ember)"
+    cfg["hamTetraDefaults3"] = 1
     # instrument view (standard), amateur radio mode
     # startViewV21: no "Recommended view" retune on the first start (a recording
     # centred on 439 MHz would be moved to 440 MHz - 0.45 x sample rate)

@@ -37,7 +37,7 @@ ConfigManager config;
 
 class FileSourceModule : public ModuleManager::Instance, public FileSourceInterface {
 public:
-    FileSourceModule(std::string name) : fileSelect("", { "Wav IQ Files (*.wav)", "*.wav", "All Files", "*" }) {
+    FileSourceModule(std::string name) : fileSelect("", { "Wav IQ Files (*.wav, *.wav.zst)", "*.wav *.zst", "All Files", "*" }) {
         this->name = name;
         isServer = core::args["server"].b() ? 1 : 0;
 
@@ -97,8 +97,10 @@ public:
 
         // Iterate over the directory entries
         for (const auto& entry : std::filesystem::directory_iterator(wstr::str2wstr(directoryPath))) {
-            // Check if the entry is a file and has a .wav extension
-            if (entry.is_regular_file() && entry.path().extension() == ".wav") {
+            // Check if the entry is a file and has a .wav extension (or is a packed .wav.zst)
+            std::string fn = entry.path().filename().string();
+            bool packed = fn.size() > 8 && fn.compare(fn.size() - 8, 8, ".wav.zst") == 0;
+            if (entry.is_regular_file() && (entry.path().extension() == ".wav" || packed)) {
                 wavFiles.push_back(entry.path().string());
             }
         }
@@ -417,6 +419,7 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         int16_t* inBuf = new int16_t[blockSize * 2];
+        uint64_t wraps = _this->reader->getWraps();
 
         long long samplesRead = 0;
         sigpath::iqFrontEnd.setCurrentStreamTime(_this->streamStartTime);
@@ -426,6 +429,8 @@ private:
         while (true) {
             _this->reader->readSamples(inBuf, blockSize * 2 * sizeof(int16_t));
             volk_16i_s32f_convert_32f((float*)_this->stream.writeBuf, inBuf, 32768.0f, blockSize * 2);
+            // the file starts again: a break in the stream
+            if (_this->reader->getWraps() != wraps) { wraps = _this->reader->getWraps(); sigpath::iqStreamBreaks.fetch_add(1); }
             if (!_this->stream.swap(blockSize)) { break; };
 
             samplesRead += blockSize;
@@ -452,10 +457,12 @@ private:
         double sampleRate = std::max(_this->reader->getSampleRate(), (uint32_t)1);
         int blockSize = std::min((int)(sampleRate / 200.0f), (int)STREAM_BUFFER_SIZE);
         long long samplesRead = 0;
+        uint64_t wraps = _this->reader->getWraps();
         sigpath::iqFrontEnd.setCurrentStreamTime(_this->streamStartTime);
 
         while (true) {
             _this->reader->readSamples(_this->stream.writeBuf, blockSize * sizeof(dsp::complex_t));
+            if (_this->reader->getWraps() != wraps) { wraps = _this->reader->getWraps(); sigpath::iqStreamBreaks.fetch_add(1); }
             if (!_this->stream.swap(blockSize)) { break; };
 
             samplesRead += blockSize;
@@ -479,6 +486,7 @@ private:
         // like baseband_14235774Hz_12-19-14_10-07-2022.wav
 
         if (filename.substr(0, 8) != "baseband") return 0;
+        if (filename.size() > 8 && filename.compare(filename.size() - 8, 8, ".wav.zst") == 0) { filename.resize(filename.size() - 4); }
         if (".wav" != filename.substr(filename.size() - 4, 4)) return 0;
         auto pos = filename.find("Hz");
         if (pos == std::string::npos) return 0;

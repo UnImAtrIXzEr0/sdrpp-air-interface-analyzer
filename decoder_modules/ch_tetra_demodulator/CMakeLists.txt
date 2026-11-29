@@ -243,6 +243,8 @@ endif ()
 include(${SDRPP_MODULE_CMAKE})
 
 target_include_directories(ch_tetra_demodulator PRIVATE BEFORE "src/" "src/decoder/src" "${ETSI_CODEC_DIR}" "${ETSI_CODEC_DIR}/c-code" )
+# interface of the recorder module (I/Q recording softkey)
+target_include_directories(ch_tetra_demodulator PRIVATE "../../misc_modules/recorder/src")
 
 target_link_libraries(ch_tetra_demodulator PRIVATE etsi_codec)
 

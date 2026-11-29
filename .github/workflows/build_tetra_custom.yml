@@ -21,7 +21,46 @@ env:
 
 jobs:
 
+    manuals:
+        # manuals (PDF, German and English) for the release downloads and for the
+        # program itself ("?" button / F1, res/manual/manual_de.pdf and manual_en.pdf);
+        # screenshots from the branch doc-shots (refreshed by the last run on main).
+        # A failure here only leaves the program without the PDFs (it then offers the
+        # release page), it does not stop the builds.
+        runs-on: ubuntu-24.04
+        steps:
+        - uses: actions/checkout@v4
+
+        - name: Manuals (PDF, German and English)
+          continue-on-error: true
+          run: |
+            python3 -m pip install -q --break-system-packages playwright pypdf || python3 -m pip install -q playwright pypdf
+            mkdir -p docs/manual/shots manuals embed
+            git fetch -q origin doc-shots:refs/remotes/origin/doc-shots && git archive refs/remotes/origin/doc-shots | tar -x -C docs/manual/shots || echo "::warning::no screenshots (branch doc-shots)"
+            MANUAL_CHROME="$(command -v google-chrome || command -v chromium || true)" python3 docs/manual/build_manual.py "$PWD/manuals"
+            cp manuals/*Bedienungsanleitung*.pdf embed/manual_de.pdf
+            cp manuals/*User_Manual*.pdf embed/manual_en.pdf
+            ls -la manuals embed
+
+        - name: Read plugin version
+          run: echo "TETRA_VERSION=$(sed -n 's/^#define TETRA_PLUGIN_VERSION "\([^"]*\)".*/\1/p' decoder_modules/ch_tetra_demodulator/src/measurements.h)" >> $GITHUB_ENV
+
+        - name: Save manuals (release downloads)
+          uses: actions/upload-artifact@v4
+          with:
+              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_manuals_pdf
+              path: manuals/*.pdf
+              if-no-files-found: warn
+
+        - name: Save manuals (inside the program)
+          uses: actions/upload-artifact@v4
+          with:
+              name: manual_embed
+              path: embed/*.pdf
+              if-no-files-found: warn
+
     build_appimage:
+        needs: manuals
         runs-on: ubuntu-24.04
 
         steps:
@@ -71,6 +110,13 @@ jobs:
         - name: Read plugin version
           run: echo "TETRA_VERSION=$(sed -n 's/^#define TETRA_PLUGIN_VERSION "\([^"]*\)".*/\1/p' decoder_modules/ch_tetra_demodulator/src/measurements.h)" >> $GITHUB_ENV
 
+        - name: Manuals for the program (res/manual)
+          continue-on-error: true
+          uses: actions/download-artifact@v4
+          with:
+              name: manual_embed
+              path: root/res/manual
+
         - name: Package AppImage
           run: |
             bash .github/scripts/fetch_cached.sh linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
@@ -98,7 +144,8 @@ jobs:
             export E2E_ROOT_DEV="$PWD/e2eroot" E2E_BUILD_DIR="$PWD/build" E2E_BINARY="$PWD/AppDir/usr/bin/sdrpp"
             export LD_LIBRARY_PATH="$PWD/AppDir/usr/lib" SDRPP_APPDIR="$PWD/AppDir" LIBGL_ALWAYS_SOFTWARE=1
             set +e
-            xvfb-run -a -s "-screen 0 1600x1400x24" python3 e2e/test_tetra_schwartz.py 2>&1 | tee e2e.log
+            # screen wide enough for the 1920 x 1010 window of test_no_scrollbars
+            xvfb-run -a -s "-screen 0 1920x1400x24" python3 e2e/test_tetra_schwartz.py 2>&1 | tee e2e.log
             rc=${PIPESTATUS[0]}
             set -e
             grep -E "FAIL|PASS|last measurements" e2e.log | sed 's/^/::notice::/' | head -20 || true
@@ -136,29 +183,6 @@ jobs:
             git add -A
             git -c user.name=UnImAtrIXzEr0 -c user.email=UnImAtrIXzEr0@users.noreply.github.com commit -qm "Screenshots for the manual"
             git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" doc-shots
-
-        # test versions are published without manuals (faster runs)
-        - name: Manuals (PDF, German and English)
-          if: ${{ !contains(env.TETRA_VERSION, '-test') }}
-          continue-on-error: true
-          run: |
-            python3 -m pip install -q --break-system-packages playwright pypdf || python3 -m pip install -q playwright pypdf
-            mkdir -p docs/manual/shots manuals
-            if ls docshots/*.png > /dev/null 2>&1; then cp docshots/*.png docs/manual/shots/
-            else
-              git fetch -q origin doc-shots:refs/remotes/origin/doc-shots && git archive refs/remotes/origin/doc-shots | tar -x -C docs/manual/shots || true
-            fi
-            MANUAL_CHROME="$(command -v google-chrome || command -v chromium || true)" python3 docs/manual/build_manual.py "$PWD/manuals"
-            ls -la manuals
-
-        - name: Save manuals
-          if: always() && !contains(env.TETRA_VERSION, '-test')
-          continue-on-error: true
-          uses: actions/upload-artifact@v4
-          with:
-              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_manuals_pdf
-              path: manuals/*.pdf
-              if-no-files-found: ignore
 
     build_windows:
         if: ${{ !contains(github.ref_name, 'macos') }}
@@ -479,6 +503,21 @@ jobs:
             mkdir -p rel
             cp dl/*windows_x64/sdrpp_windows_x64.zip "rel/SDRPP-AIA_${V}_windows_x64.zip"
             cp dl/*linux_appimage_x86_64/*.AppImage "rel/SDRPP-AIA_${V}_x86_64.AppImage"
+            # manuals for the program (res/manual) into the Windows zip; the AppImage has them already
+            if ls dl/manual_embed/*.pdf > /dev/null 2>&1; then
+              python3 - "rel/SDRPP-AIA_${V}_windows_x64.zip" dl/manual_embed <<'PY'
+            import os, sys, zipfile
+            z, d = sys.argv[1], sys.argv[2]
+            names = zipfile.ZipFile(z).namelist()
+            top = names[0].split("/")[0] + "/"
+            top = top if all(n.startswith(top) for n in names) else ""
+            with zipfile.ZipFile(z, "a", zipfile.ZIP_DEFLATED) as f:
+                for p in sorted(os.listdir(d)):
+                    f.write(os.path.join(d, p), top + "res/manual/" + p)
+            PY
+            else
+              echo "::warning::no manuals for the program in this run"
+            fi
             cp dl/*manuals_pdf/*.pdf rel/ 2>/dev/null || echo "::warning::no manuals in this run"
             (cd rel && sha256sum * > SHA256SUMS.txt)
             ls -la rel
@@ -518,9 +557,24 @@ jobs:
             mkdir -p rel
             cp dl/*windows_x64/sdrpp_windows_x64.zip "rel/SDRPP-AIA_${V}_windows_x64.zip"
             cp dl/*linux_appimage_x86_64/*.AppImage "rel/SDRPP-AIA_${V}_x86_64.AppImage"
+            # manuals for the program (res/manual) into the Windows zip; the AppImage has them already
+            if ls dl/manual_embed/*.pdf > /dev/null 2>&1; then
+              python3 - "rel/SDRPP-AIA_${V}_windows_x64.zip" dl/manual_embed <<'PY'
+            import os, sys, zipfile
+            z, d = sys.argv[1], sys.argv[2]
+            names = zipfile.ZipFile(z).namelist()
+            top = names[0].split("/")[0] + "/"
+            top = top if all(n.startswith(top) for n in names) else ""
+            with zipfile.ZipFile(z, "a", zipfile.ZIP_DEFLATED) as f:
+                for p in sorted(os.listdir(d)):
+                    f.write(os.path.join(d, p), top + "res/manual/" + p)
+            PY
+            else
+              echo "::warning::no manuals for the program in this run"
+            fi
             (cd rel && sha256sum * > SHA256SUMS.txt)
             ls -la rel
-            NOTES="Test version of the new user interface - not the recommended download. It uses its own settings folder (Linux AppImage: ~/.config/sdrpp_aia_appimage_test, Windows: subfolder config-test next to sdrpp.exe), so it can be used next to the stable version without changing the stable settings. The stable beta stays the recommended download. Windows: unpack the zip and start sdrpp.exe. Linux: chmod +x the AppImage and start it. No manuals for test versions: see the manuals of the stable beta. Check the downloads with SHA256SUMS.txt."
+            NOTES="Test version of the new user interface - not the recommended download. It uses its own settings folder (Linux AppImage: ~/.config/sdrpp_aia_appimage_test, Windows: subfolder config-test next to sdrpp.exe), so it can be used next to the stable version without changing the stable settings. The stable beta stays the recommended download. Windows: unpack the zip and start sdrpp.exe. Linux: chmod +x the AppImage and start it. The manual (German / English) is inside the program: \"?\" button at the top right or F1. Check the downloads with SHA256SUMS.txt."
             # a rebuild of the same version replaces its pre-release (tag on the newest commit)
             if gh release view "$V" > /dev/null 2>&1; then gh release delete "$V" --cleanup-tag -y; fi
             gh release create "$V" rel/* --target "$GITHUB_SHA" --title "SDR++ Air Interface Analyzer $V (test version)" --notes "$NOTES" --prerelease --latest=false

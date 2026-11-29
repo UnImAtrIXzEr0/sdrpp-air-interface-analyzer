@@ -1,5 +1,5 @@
 #pragma once
-// Modulation accuracy of the downlink per EN 300 394-1 10.1.3 (see etsi_vem.h):
+// Modulation accuracy of the downlink per TS 100 394-1 10.1.3 (see etsi_vem.h):
 // own tap at the TETRA VFO (144 kS/s, DSP only), TETRA filter, slot grid from
 // the training sequences, exact ideal symbols from CRC-checked bursts,
 // statistics over the last 200 bursts (10.1.3 b).
@@ -37,8 +37,9 @@ public:
     bool isRunning() const { return running; }
     std::string status;
 
-    // freq: TETRA VFO; mcc/mnc/cc of the cell from the decoder (0: learn from BSCH)
-    void loop(bool enable, double freq, uint16_t mcc, uint16_t mnc, uint8_t cc) {
+    // freq: TETRA VFO; mcc/mnc/cc of the cell from the decoder (0: learn from BSCH);
+    // nominal: downlink frequency announced in SYSINFO (0: unknown)
+    void loop(bool enable, double freq, uint16_t mcc, uint16_t mnc, uint8_t cc, double nominal = 0.0) {
         bool sdr = gui::mainWindow.sdrIsRunning();
         double center = gui::waterfall.getCenterFrequency();
         double sr = sigpath::iqFrontEnd.getSampleRate();
@@ -48,6 +49,8 @@ public:
         if (!sdr) { status = "SDR stopped"; stop(); return; }
         if (!(sr > 0) || std::fabs(off) > sr / 2.0 - 20000.0) { status = "TETRA VFO outside the SDR span"; stop(); return; }
         scrReq.store((mcc || mnc) ? ::tetra_scramb_get_init(mcc, mnc, cc) : 0u);
+        tunedReq.store(freq);
+        nominalReq.store(nominal);
         if (!running) { start(off); }
         else if (std::fabs(off - curOffset) > 0.5) {
             curOffset = off;
@@ -81,13 +84,15 @@ public:
     bool draw(const std::string& id, float width, bool& run, bool gainHeld, int freqRef) {
         bool changed = false;
         ImVec4 val = tc::val(), good = tc::good(), bad = tc::bad(), warn = tc::warn();
-        if (ImGui::Checkbox(("Modulation accuracy (EN 300 394-1, 10.1.3)##_vem_run_" + id).c_str(), &run)) { changed = true; }
+        if (ImGui::Checkbox(("Modulation accuracy (TS 100 394-1, 10.1.3)##_vem_run_" + id).c_str(), &run)) { changed = true; }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Vector error per burst as in the conformance test: TETRA filter (root raised\n"
                               "cosine 0.35, 33 symbols), one frequency / phase / timing / amplitude /\n"
-                              "origin offset per burst, no tracking loops. Ideal symbols are exact: only\n"
-                              "bursts whose blocks pass the CRC are used and coded again bit by bit\n"
-                              "(speech bursts are left out). Statistics over the last 200 bursts.\n"
+                              "origin offset per burst, no tracking loops. An amplitude change over the\n"
+                              "burst is part of the vector error (TS 100 392-2 6.6.1.2). Ideal symbols are\n"
+                              "exact: only bursts whose blocks pass the CRC are used and coded again bit\n"
+                              "by bit (speech bursts are left out). Vector error: normal downlink bursts\n"
+                              "with training sequence 1 only (10.1.2), last 200; frequency: every burst.\n"
                               "Limits (7.3.1.2): RMS < 10 %% in any burst, peak < 30 %%, residual carrier < 5 %%.");
         }
         if (!run) { return changed; }
@@ -96,7 +101,16 @@ public:
         if (!r.gridValid) { tw::TextDisabled("looking for the slot grid..."); return changed; }
         if (!r.cellKnown) { tw::TextDisabled("waiting for a synchronisation burst (cell identity)..."); }
         tw::Text("Bursts:"); tw::SameTextColored(r.n >= etsi_vem::Stats::TARGET ? good : val, "%d/%d", r.n, etsi_vem::Stats::TARGET);
-        tw::SameTextDisabled("(left out: %llu speech/CRC, %llu other)", (unsigned long long)(r.rejTraffic + r.rejCrc), (unsigned long long)r.rejOther);
+        tw::SameTextDisabled("(left out: %llu speech/CRC, %llu other, %llu not NDB TS1, %llu at stream breaks)", (unsigned long long)(r.rejTraffic + r.rejCrc),
+                             (unsigned long long)r.rejOther, (unsigned long long)r.otherType, (unsigned long long)r.rejBreak);
+        if (r.gridJumps > 0) {
+            tw::TextColored(warn, "I/Q stream gaps: %llu (slot grid jumped, last %.2f ms)", (unsigned long long)r.gridJumps, r.lastJumpMs);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("The slot grid of the cell jumped between two bursts: samples were lost before\n"
+                                  "the analysis (SDR overflow, USB, or already in the recording). A transmitter\n"
+                                  "cannot do this, so the burst before the jump is left out of the statistics.");
+            }
+        }
         if (r.n == 0) { return changed; }
         auto lim = [&](double v, double l) { return v < l ? good : bad; };
         tw::Text("RMS vector error:"); tw::SameTextColored(val, "%.2f %%", r.rmsMean * 100.0);
@@ -108,7 +122,18 @@ public:
             ImGui::SetTooltip("Origin offset of the constellation relative to the signal amplitude\n"
                               "(carrier leakage of the transmitter), %.1f dB.", 20.0 * std::log10((std::max)(r.c0Mean, 1e-6)));
         }
-        tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled("+-%.1f Hz vs. the TETRA VFO", r.freqStd);
+        if (!std::isnan(r.errMaxAbs)) {
+            // TS 100 394-1 7.3.2.2: the limit applies to every burst (10.2.2: 200 bursts)
+            tw::Text("Frequency error:"); tw::SameTextColored(val, "%+.1f Hz", r.errMean);
+            tw::SameText(" max"); tw::SameTextColored(freqRef == 0 ? val : lim(r.errMaxAbs, r.errLimitHz + 1e-9), "%.1f Hz", r.errMaxAbs);
+            tw::SameTextDisabled("(+-%.0f Hz; %d of %d bursts outside)", r.errLimitHz, r.errOut, r.nFreq);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Frequency of every burst against the nominal frequency announced in SYSINFO\n"
+                                  "(TS 100 394-1 10.2.2). Limit (7.3.2.2): +-0.2 ppm in any burst, +-0.1 ppm above\n"
+                                  "520 MHz. Includes the error of the SDR: judged only with a frequency reference.");
+            }
+        }
+        else { tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled("+-%.1f Hz vs. the TETRA VFO (%d bursts)", r.freqStd, r.nFreq); }
         if (!std::isnan(r.clockPpm)) {
             tw::Text("Sample clock:"); tw::SameTextColored(std::fabs(r.clockPpm) > 50.0 ? warn : val, "%+.0f ppm", r.clockPpm);
             tw::SameTextDisabled("vs. symbol rate (compensated)");
@@ -120,7 +145,7 @@ public:
             }
         }
         if (r.paDevBursts > 0) {
-            tw::TextColored(warn, "Phase adjustment bits unlike EN 300 392-2 9.4.4.3.6 in %d of %d bursts", r.paDevBursts, r.n);
+            tw::TextColored(warn, "Phase adjustment bits unlike TS 100 392-2 9.4.4.3.6 in %d of %d bursts", r.paDevBursts, r.n);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("The base station sets the phase adjustment bits differently from equation 9.14.\n"
                                   "This is a coding matter, not modulation accuracy: the bits as sent are used\n"
@@ -132,7 +157,7 @@ public:
         if (r.n < etsi_vem::Stats::TARGET) { why += "fewer than 200 bursts; "; }
         if (!gainHeld) { why += "receiver gain not held; "; }
         if (freqRef == 0) { why += "no frequency reference (frequency only); "; }
-        if (why.empty()) { tw::TextColored(good, "Measured as in EN 300 394-1 10.1.3"); }
+        if (why.empty()) { tw::TextColored(good, "Measured as in TS 100 394-1 10.1.3"); }
         else {
             why.resize(why.size() - 2);
             tw::TextColored(warn, "Indicative:"); tw::SameTextDisabled("%s", why.c_str());
@@ -152,6 +177,8 @@ private:
             std::lock_guard<std::mutex> lck(ringMtx);
             ring.assign(RING, std::complex<float>(0.0f, 0.0f));
             wIdx = 0;
+            breaks.clear();
+            breaksSeen = sigpath::iqStreamBreaks.load();
         }
         if (!tap->subscribe(this, true, handler, off)) { return; }
         {
@@ -166,6 +193,13 @@ private:
     static void handler(const std::complex<float>* data, int count, void* ctx) {
         TetraVemAnalyzer* _this = (TetraVemAnalyzer*)ctx;
         std::lock_guard<std::mutex> lck(_this->ringMtx);
+        // a break reported by the source: the samples from here on may follow it
+        uint64_t b = sigpath::iqStreamBreaks.load();
+        if (b != _this->breaksSeen) {
+            _this->breaksSeen = b;
+            _this->breaks.push_back(_this->wIdx);
+            if (_this->breaks.size() > 64) { _this->breaks.pop_front(); }
+        }
         for (int i = 0; i < count; i++) {
             _this->ring[(size_t)(_this->wIdx & (RING - 1))] = data[i];
             _this->wIdx++;
@@ -181,6 +215,7 @@ private:
                 if (cv.wait_for(lck, std::chrono::milliseconds(300), [this] { return stopFlag; })) { return; }
             }
             std::vector<std::complex<float>> x;
+            std::vector<uint64_t> br;
             uint64_t end;
             {
                 std::lock_guard<std::mutex> lck(ringMtx);
@@ -188,10 +223,12 @@ private:
                 if (end < WIN) { continue; }
                 x.resize(WIN);
                 for (size_t i = 0; i < WIN; i++) { x[i] = ring[(size_t)((end - WIN + i) & (RING - 1))]; }
+                for (uint64_t b : breaks) { if (b + etsi_vem::Engine::BREAK_GUARD + WIN >= end) { br.push_back(b); } }
             }
             if (resetReq.exchange(false)) { eng.reset(); }
             eng.setCellScrambling(scrReq.load());
-            eng.process(x, end - WIN);
+            eng.setFrequencies(tunedReq.load(), nominalReq.load());
+            eng.process(x, end - WIN, br);
             std::lock_guard<std::mutex> lck(resMtx);
             res = eng.stats();
         }
@@ -200,9 +237,12 @@ private:
     TetraAnalysisTap* tap = nullptr;
     bool running = false;
     double curOffset = 0.0, resetOffset = 0.0;
+    std::atomic<double> tunedReq{ 0.0 }, nominalReq{ 0.0 };
     std::mutex ringMtx;
     std::vector<std::complex<float>> ring;
     uint64_t wIdx = 0;
+    std::deque<uint64_t> breaks;   // tap index of each break of the I/Q stream (ringMtx)
+    uint64_t breaksSeen = 0;
     std::thread worker;
     std::mutex cvMtx;
     std::condition_variable cv;

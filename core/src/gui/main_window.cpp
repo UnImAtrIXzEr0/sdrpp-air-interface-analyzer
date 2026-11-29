@@ -71,10 +71,30 @@ void MainWindow::init() {
     modulesDir = std::filesystem::absolute(modulesDir).string();
     resourcesDir = std::filesystem::absolute(resourcesDir).string();
 
+    // Loading screen progress: count the LoadingScreen::show() calls that follow
+    {
+        int steps = 2; // "Loading color maps", "Loading configuration"
+        std::error_code ec;
+        if (std::filesystem::is_directory(modulesDir, ec)) {
+            for (const auto& file : std::filesystem::directory_iterator(modulesDir, ec)) {
+                if (file.path().extension().generic_string() == SDRPP_MOD_EXTENTSION && file.is_regular_file(ec)) { steps++; }
+            }
+        }
+        if (std::filesystem::is_directory(resourcesDir + "/colormaps", ec)) {
+            for (const auto& file : std::filesystem::directory_iterator(resourcesDir + "/colormaps", ec)) { (void)file; steps++; }
+        }
+        core::configManager.acquire();
+        if (core::configManager.conf["modules"].is_array()) { steps += (int)core::configManager.conf["modules"].size(); }
+        if (core::configManager.conf["moduleInstances"].is_object()) { steps += (int)core::configManager.conf["moduleInstances"].size(); }
+        core::configManager.release();
+        LoadingScreen::expectSteps(steps);
+    }
+
     dsp::buffer::runVerifier();
 
     // Load menu elements
     gui::menu.order.clear();
+    std::set<std::string> menuNames;
     for (auto& elem : menuElements) {
         if (!elem.contains("name")) {
             flog::error("Menu element is missing name key");
@@ -95,6 +115,9 @@ void MainWindow::init() {
         Menu::MenuOption_t opt;
         opt.name = elem["name"];
         opt.open = elem["open"];
+        // a name twice in the list (start-up migration of v0.24) would draw the
+        // same menu twice under one ID: keep the first, the next save drops the rest
+        if (!menuNames.insert(opt.name).second) { continue; }
         gui::menu.order.push_back(opt);
     }
 
@@ -492,6 +515,8 @@ void MainWindow::drawUpperLine(ImGui::WaterfallVFO* vfo) {
     // compact top bar: level and MER are in the module's status bar
     if (compactTopBar) { return; }
     int snrOffset = 87.0f * style::uiScale;
+    // AIA: room for the manual button left of the logo
+    if (manualFn) { snrOffset += (int)(manualButtonWidth() + 12.0f * style::uiScale); }
     int snrWidth = std::clamp<int>(ImGui::GetWindowSize().x - ImGui::GetCursorPosX() - snrOffset, 100.0f * style::uiScale, 300.0f * style::uiScale);
     int snrPos = std::max<int>(ImGui::GetWindowSize().x - (snrWidth + snrOffset), ImGui::GetCursorPosX());
 
@@ -768,6 +793,18 @@ void MainWindow::draw() {
     ImGui::SameLine();
 
     // ImGui::EndChild();
+
+    // AIA: manual (button left of the logo, F1)
+    if (manualFn) {
+        std::string lbl = "?  " + manualLabel + "##_aia_manual";
+        float bw = manualButtonWidth();
+        float bh = 32.0f * style::uiScale;
+        ImGui::SetCursorPosX(ImGui::GetWindowSize().x - (48 * style::uiScale) - bw - 12.0f * style::uiScale);
+        ImGui::SetCursorPosY(10.0f * style::uiScale);
+        if (ImGui::Button(lbl.c_str(), ImVec2(bw, bh))) { manualFn(); }
+        ImGui::SameLine();
+    }
+    if (manualFn && ImGui::IsKeyPressed(ImGuiKey_F1, false)) { manualFn(); }
 
     // Logo button
     ImGui::SetCursorPosX(ImGui::GetWindowSize().x - (48 * style::uiScale));

@@ -28,7 +28,7 @@
 #include "radio_stream.h"
 #include "trend.h"
 
-#define TETRA_PLUGIN_VERSION "0.25.1"
+#define TETRA_PLUGIN_VERSION "0.26.0"
 
 struct TetraMeasSnapshot {
     bool valid = false;
@@ -49,6 +49,7 @@ struct TetraMeasSnapshot {
     double absErrHz = 0.0;
     float evmPct = 100.0f;
     float evmPeakPct = 100.0f;
+    float evmPeakExclPct = 100.0f; // peak vector error with the I/Q origin offset removed
     float carrierOffsetHz = 0.0f;
     float carrierPpm = 0.0f;
     double refFreqHz = 0.0;
@@ -98,6 +99,16 @@ struct TetraMeasSnapshot {
     // Cell lock: -1 = no lock set, 0 = other/no cell received, 1 = locked cell
     int cellMatch = -1;
     float levelCalDb = 0.0f;
+};
+
+// uplink burst measurement for the CSV log (burst analysis, statistics over the
+// last 200 bursts: TS 100 394-1 10.1.3 / 10.2.1); set by the GUI thread
+struct TetraUlLog {
+    bool valid = false;        // burst analysis on, mobile station, at least one burst
+    int n = 0, chkN = 0, decN = 0, othN = 0;
+    double chkRmsMax = NAN, chkPeak = NAN, chkC0Max = NAN, decRmsMax = NAN;   // fraction (0.1 = 10 %)
+    double freqMean = NAN, freqMaxAbs = NAN;   // Hz vs. the analysed frequency
+    double msVsBs = NAN;                       // Hz, downlink error scaled to the uplink removed
 };
 
 class TetraMeasurements {
@@ -175,6 +186,10 @@ public:
     void setPei(PeiRadio* pei) { _pei = pei; }
     void setRadioStream(RadioMeasStream* rs) { _rstream = rs; }
     void setLevelCal(float db) { levelCal.store(db); }
+    void setUlLog(const TetraUlLog& u) {
+        std::lock_guard<std::mutex> lck(logMtx);
+        ulLog = u;
+    }
 
     // Cell lock for coverage measurements (0 = don't care for that field)
     struct CellLock {
@@ -230,7 +245,9 @@ public:
                          "mcc;mnc;cc;dl_freq_hz;ul_freq_hz;ts1;ts2;ts3;ts4;"
                          "level_dbm;cell_match;gps_fix;lat;lon;alt_m;speed_kmh;sats;hdop;"
                          "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz;"
-                         "la;radio_la;radio_reg;radio_mni;radio_rssi_dbm;radio_c1;radio_carrier\n");
+                         "la;radio_la;radio_reg;radio_mni;radio_rssi_dbm;radio_c1;radio_carrier;"
+                         "ul_vem_n;ul_chk_n;ul_chk_rms_max_pct;ul_chk_peak_pct;ul_chk_c0_max_pct;ul_dec_n;ul_dec_rms_max_pct;ul_oth_n;"
+                         "ul_freq_mean_hz;ul_freq_max_abs_hz;ul_ms_vs_bs_hz\n");
         fflush(logFile);
         eventFile = fopen((logPath.substr(0, logPath.size() - 4) + "_events.csv").c_str(), "w");
         if (eventFile) { fprintf(eventFile, "time;event\n"); fflush(eventFile); }
@@ -349,6 +366,7 @@ private:
         s.iqOffsetDb = _extr->getIqOffsetDb();
         s.evmPct = _extr->getEvmPct();
         s.evmPeakPct = _extr->getEvmPeakPct();
+        s.evmPeakExclPct = _extr->getEvmPeakExclOffsetPct();
         s.symSync = _extr->sync;
         // Narrow the FLL after 2 s of stable symbol sync, widen it on loss
         syncSeconds = s.symSync ? syncSeconds + 1 : 0;
@@ -454,7 +472,9 @@ private:
         if (s.rxState == 2 && s.dlFreq > 0 && s.vfoFreqHz > 1e6) {
             // independent of AFC: where the carrier really is vs. where SYSINFO says
             s.absErrHz = s.vfoFreqHz + s.carrierOffsetHz - (double)s.dlFreq;
-            s.absErrValid = true;
+            // more than half a channel (12.5 kHz) away: not the carrier SYSINFO names
+            // (another carrier of the cell, or a misread broadcast) - no value
+            s.absErrValid = std::fabs(s.absErrHz) < 12500.0;
         }
         // ppm reference: DL frequency from SYSINFO when locked, otherwise the VFO frequency
         if (s.rxState == 2 && s.dlFreq > 0) {
@@ -528,7 +548,18 @@ private:
         fprintf(logFile, "%s;", s.radio.connected ? s.radio.mni.c_str() : "");
         // measurement stream of the radio: level, C1, serving carrier (empty without the stream)
         if (s.rstream.haveLevel) { fprintf(logFile, "%d;%d;", s.rstream.rssiDbm, s.rstream.c1); } else { fprintf(logFile, ";;"); }
-        if (s.rstream.streaming && s.rstream.carrier >= 0) { fprintf(logFile, "%d\n", s.rstream.carrier); } else { fprintf(logFile, "\n"); }
+        if (s.rstream.streaming && s.rstream.carrier >= 0) { fprintf(logFile, "%d;", s.rstream.carrier); } else { fprintf(logFile, ";"); }
+        // uplink bursts (empty when not measured)
+        auto pct = [&](double v) { if (std::isfinite(v)) { fprintf(logFile, "%.2f;", v * 100.0); } else { fprintf(logFile, ";"); } };
+        if (ulLog.valid) {
+            fprintf(logFile, "%d;%d;", ulLog.n, ulLog.chkN);
+            pct(ulLog.chkRmsMax); pct(ulLog.chkPeak); pct(ulLog.chkC0Max);
+            fprintf(logFile, "%d;", ulLog.decN);
+            pct(ulLog.decRmsMax);
+            fprintf(logFile, "%d;%.2f;%.2f;", ulLog.othN, ulLog.freqMean, ulLog.freqMaxAbs);
+            if (std::isfinite(ulLog.msVsBs)) { fprintf(logFile, "%.2f\n", ulLog.msVsBs); } else { fprintf(logFile, "\n"); }
+        }
+        else { fprintf(logFile, ";;;;;;;;;;\n"); }
         if (trafficFile && _subs) {
             bool en = _stationsEnabled ? _stationsEnabled() : true;
             auto tr = _subs->takeNewTraffic();
@@ -708,6 +739,7 @@ private:
     uint32_t baseOk[4] = { 0 }, baseFail[4] = { 0 };
 
     std::mutex logMtx;
+    TetraUlLog ulLog;
     FILE* logFile = nullptr;
     FILE* stationFile = nullptr;
     FILE* eventFile = nullptr;

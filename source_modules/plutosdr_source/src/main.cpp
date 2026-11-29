@@ -618,7 +618,7 @@ private:
             {
                 uint32_t v = 0;
                 if (iio_device_reg_read(_this->dev, 0x80000088, &v) == 0 && (v & 4)) {
-                    if (!firstBuf) { _this->overflows.fetch_add(1); }
+                    if (!firstBuf) { _this->overflows.fetch_add(1); sigpath::iqStreamBreaks.fetch_add(1); }
                     iio_device_reg_write(_this->dev, 0x80000088, v);
                 }
                 firstBuf = false;

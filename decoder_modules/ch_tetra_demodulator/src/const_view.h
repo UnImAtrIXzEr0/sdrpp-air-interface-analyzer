@@ -1,7 +1,7 @@
 #pragma once
 // TETRA constellation display with the ETSI vector error tolerance drawn
 // around every ideal symbol position.
-//  - EN 300 394-1 (BS transmitter): RMS vector error <= 10 %, peak <= 30 %
+//  - TS 100 394-1 (BS transmitter): RMS vector error <= 10 %, peak <= 30 %
 //  - dots are yellow, and turn green while the measured RMS EVM is within
 //    the limit (with symbol sync)
 
@@ -25,13 +25,20 @@ public:
         ImU32 rmsZone = IM_COL32(150, 200, 255, 45);
         ImU32 rmsRing = IM_COL32(150, 200, 255, 110);
         ImU32 marker = IM_COL32(200, 220, 255, 160);
+        // traffic light in every theme: green within both ETSI limits, amber
+        // within the RMS limit but peak above it, red above the RMS limit
         ImU32 dotGood = IM_COL32(40, 235, 90, 255);
-        ImU32 dotBad = IM_COL32(255, 220, 0, 255);
+        ImU32 dotWarn = IM_COL32(255, 200, 40, 255);
+        ImU32 dotBad = IM_COL32(255, 90, 90, 255);
         ImU32 text = IM_COL32(150, 170, 200, 255);
+        ImU32 ideal = 0;      // reference curves (ideal TX spectrum); 0 = dotGood
+        ImU32 legendGood = 0; // legend text within / above the limit; 0 = dot colour
+        ImU32 legendBad = 0;
     };
     Palette pal;
     float legendEvm = NAN;           // EVM the colour is judged by (%), NAN: no value in the legend
     const char* legendWhat = "EVM";
+    bool peakWarn = false;           // RMS within the limit, but peak above 30 % (amber)
 
     static const int N = 1024;
     static constexpr float RMS_LIMIT = 0.10f;
@@ -82,7 +89,7 @@ public:
         }
 
         // Symbols, normalized to their mean magnitude
-        ImU32 dot = (good && sync) ? pal.dotGood : pal.dotBad;
+        ImU32 dot = (good && sync) ? (peakWarn ? pal.dotWarn : pal.dotGood) : pal.dotBad;
         dsp::complex_t local[N];
         int cnt;
         {
@@ -105,14 +112,14 @@ public:
         // offset-free EVM, as in the ETSI definition) and show its value
         char lgb[96];
         if (sync && !std::isnan(legendEvm)) {
-            snprintf(lgb, sizeof(lgb), "%s %.1f %% %s ETSI limit", legendWhat, legendEvm, good ? "within" : "above");
+            snprintf(lgb, sizeof(lgb), "%s %.1f %% %s ETSI limit%s", legendWhat, legendEvm, good ? "within" : "above", (good && peakWarn) ? ", peak above 30 %" : "");
         }
         else {
             snprintf(lgb, sizeof(lgb), "%s", (good && sync) ? "EVM within ETSI limit" : (sync ? "EVM above ETSI limit" : "no symbol sync"));
         }
         const char* lg = lgb;
         dl->AddText(ImVec2(bb.Min.x + 6, bb.Max.y - ImGui::GetFontSize() - 4),
-                    (good && sync) ? pal.dotGood : pal.dotBad, lg);
+                    (good && sync) ? (peakWarn ? pal.dotWarn : (pal.legendGood ? pal.legendGood : pal.dotGood)) : (pal.legendBad ? pal.legendBad : pal.dotBad), lg);
         dl->AddText(ImVec2(bb.Min.x + 6, bb.Min.y + 4), pal.text, "circles: ETSI 10 % rms / 30 % peak");
     }
 

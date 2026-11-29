@@ -8,5 +8,6 @@ namespace sigpath {
     SourceManager sourceManager;
     SinkManager sinkManager;
     Transmitter *transmitter;
+    std::atomic<uint64_t> iqStreamBreaks { 0 };
 
 };

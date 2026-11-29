@@ -1,12 +1,15 @@
 #pragma once
 // Modulation accuracy of the received TETRA downlink as defined for the
-// conformance test (EN 300 394-1 V3.3.1, 7.3.1 and 10.1.3; model of
-// EN 300 392-2, 6.6.1.2):
-//   Z(k) = [C0 + C1 (S(k) + E(k))] W^k
+// conformance test (TS 100 394-1 V4.1.1, 7.3.1, 10.1.2 and 10.1.3; model of
+// TS 100 392-2 V3.10.1, 6.6.1.2, equation 6.6):
+//   Z(k) = {C0 + [S(k) + E(k)]} C1 W(k),  W(k) = exp(jk Theta)
 // with the ideal symbols S(k), the vector error E(k), the residual carrier
-// (origin offset) C0, the complex amplitude C1 and W for frequency offset and
-// amplitude change. Per burst: RMS vector error over all 255 symbols, peak
-// vector error, residual carrier |C0|/|C1| and the frequency error.
+// (origin offset) C0, the complex amplitude C1 and W(k) for the frequency
+// offset only: an amplitude change over the burst stays in the vector error.
+// Per burst: RMS vector error over all 255 symbols, peak vector error,
+// residual carrier |C0|/|C1| and the frequency error. The vector error
+// statistics use normal downlink bursts with normal training sequence 1 only
+// (10.1.2); the frequency error uses every measured burst (7.3.2.2: any burst).
 //
 // Sampling system as in annex B.1.2: TETRA filter (root raised cosine,
 // roll-off 0.35, 33 symbols long, B.1.2.2 asks for at least 30), 8 samples
@@ -26,6 +29,7 @@
 #include <complex>
 #include <cstdint>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -96,7 +100,7 @@ namespace etsi_vem {
     }
 
     // ---------------- pi/4-DQPSK ----------------
-    // phase change of a dibit in units of pi/4 (EN 300 392-2, 5.5.2):
+    // phase change of a dibit in units of pi/4 (TS 100 392-2 V3.10.1, 5.4, table 5.1):
     // 00 +1, 01 +3, 11 -3, 10 -1
     inline int dibitPhase(int b1, int b2) {
         if (!b1 && !b2) { return 1; }
@@ -132,7 +136,7 @@ namespace etsi_vem {
         BurstType type = BT_NONE;
         uint8_t bits[NBITS] = {};   // the burst as sent
         int bitErrors = 0;          // received vs. reconstructed bits
-        int paDeviations = 0;       // phase adjustment pairs sent unlike EN 300 392-2 9.4.4.3.6
+        int paDeviations = 0;       // phase adjustment pairs sent unlike TS 100 392-2 9.4.4.3.6
         bool sb1 = false;           // BSCH decoded: cell identity below
         uint16_t mcc = 0, mnc = 0;
         uint8_t cc = 0;
@@ -206,7 +210,7 @@ namespace etsi_vem {
         return true;
     }
 
-    // phase adjustment bits (EN 300 392-2 V3.8.1, 9.4.4.3.6, equation 9.14):
+    // phase adjustment bits (TS 100 392-2 V3.10.1, 9.4.4.3.6, equation 9.14):
     // their phase change is minus the sum of the phase changes of symbols n1..n2
     inline void phaseAdjust(const uint8_t* bits, int n1, int n2, uint8_t* out) {
         int sum = 0;
@@ -345,7 +349,6 @@ namespace etsi_vem {
         double peakVe = NAN;       // peak vector error magnitude
         double residualCarrier = NAN;   // |C0| / |C1|
         double freqHz = NAN;       // frequency offset of the burst vs. the tap
-        double ampDroopDb = NAN;   // amplitude change over the burst
         double timing = 0.0;       // refined position of symbol 0 (samples)
         double sps = SPS;          // samples per symbol found (sample clock vs. symbol rate)
         double clockPpm = 0.0;     // (sps / 8 - 1) * 1e6
@@ -353,14 +356,14 @@ namespace etsi_vem {
         int peakSym = -1;
     };
 
-    // evaluate the model for one timing / frequency / amplitude slope
-    inline Fit evalModel(const std::vector<std::complex<float>>& y, double t0, const std::vector<std::complex<double>>& S, double w, double dr, bool keepE = false, std::vector<double>* emag = nullptr, double sps = SPS) {
+    // evaluate the model for one timing / frequency (w: Theta, radians per symbol)
+    inline Fit evalModel(const std::vector<std::complex<float>>& y, double t0, const std::vector<std::complex<double>>& S, double w, bool keepE = false, std::vector<double>* emag = nullptr, double sps = SPS) {
         Fit f;
         const int N = (int)S.size();
         std::vector<std::complex<double>> Y(N);
         interpRow(y, t0, N, Y.data(), sps);
         {
-            std::complex<double> step = std::exp(std::complex<double>(-dr, -w)), rot(1.0, 0.0);
+            std::complex<double> step = std::exp(std::complex<double>(0.0, -w)), rot(1.0, 0.0);
             for (int k = 0; k < N; k++) { Y[k] *= rot; rot *= step; }
         }
         // least squares C0, C1: Y = C0 + C1 S
@@ -391,17 +394,16 @@ namespace etsi_vem {
         f.peakSym = pki;
         f.residualCarrier = std::abs(C0) / std::abs(C1);
         f.freqHz = w / (2.0 * PI_D) * SYMRATE;
-        f.ampDroopDb = 20.0 * std::log10(std::exp(dr * (N - 1)));
         f.timing = t0;
         f.sps = sps;
         f.clockPpm = (sps / SPS - 1.0) * 1e6;
         return f;
     }
 
-    // initial frequency and amplitude slope from D(k) = Z(k) conj(S(k))
-    inline void slopes(const std::vector<std::complex<float>>& y, double t0, const std::vector<std::complex<double>>& S, double& w, double& dr, double sps = SPS) {
+    // initial frequency from the phase slope of D(k) = Z(k) conj(S(k))
+    inline double slope(const std::vector<std::complex<float>>& y, double t0, const std::vector<std::complex<double>>& S, double sps = SPS) {
         const int N = (int)S.size();
-        std::vector<double> ph(N), lm(N);
+        std::vector<double> ph(N);
         std::vector<std::complex<double>> Z(N);
         interpRow(y, t0, N, Z.data(), sps);
         double prev = 0.0;
@@ -411,14 +413,12 @@ namespace etsi_vem {
             if (k > 0) { while (a - prev > PI_D) { a -= 2 * PI_D; } while (a - prev < -PI_D) { a += 2 * PI_D; } }
             ph[k] = a;
             prev = a;
-            lm[k] = std::log((std::max)(std::abs(d), 1e-30));
         }
-        double mk = (N - 1) / 2.0, sxx = 0.0, sxp = 0.0, sxl = 0.0, mp = 0.0, ml = 0.0;
-        for (int k = 0; k < N; k++) { mp += ph[k]; ml += lm[k]; }
-        mp /= N; ml /= N;
-        for (int k = 0; k < N; k++) { double x = k - mk; sxx += x * x; sxp += x * (ph[k] - mp); sxl += x * (lm[k] - ml); }
-        w = sxp / sxx;
-        dr = sxl / sxx;
+        double mk = (N - 1) / 2.0, sxx = 0.0, sxp = 0.0, mp = 0.0;
+        for (int k = 0; k < N; k++) { mp += ph[k]; }
+        mp /= N;
+        for (int k = 0; k < N; k++) { double x = k - mk; sxx += x * x; sxp += x * (ph[k] - mp); }
+        return sxp / sxx;
     }
 
     // golden section search of f on [a, b]
@@ -436,24 +436,22 @@ namespace etsi_vem {
 
     // full fit: timing (+-0.6 samples around t0), sample clock (+-300 ppm:
     // the test system of the standard is locked, an SDR is not), frequency,
-    // amplitude slope, C0, C1 by least squares of the vector error
+    // C0, C1 by least squares of the vector error (no amplitude slope: not part
+    // of the model, TS 100 392-2 6.6.1.2)
     inline Fit fitBurst(const std::vector<std::complex<float>>& y, double t0, const std::vector<std::complex<double>>& S) {
-        double w = 0.0, dr = 0.0, sps = SPS;
+        double w = 0.0, sps = SPS;
         auto costTS = [&](double t, double q) {
-            double ww, dd;
-            slopes(y, t, S, ww, dd, q);
-            return evalModel(y, t, S, ww, dd, false, nullptr, q).cost;
+            return evalModel(y, t, S, slope(y, t, S, q), false, nullptr, q).cost;
         };
         double t = golden([&](double tt) { return costTS(tt, sps); }, t0 - 0.6, t0 + 0.6, 16);
         sps = golden([&](double q) { return costTS(t, q); }, SPS * (1.0 - 3e-4), SPS * (1.0 + 3e-4), 16);
         t = golden([&](double tt) { return costTS(tt, sps); }, t - 0.3, t + 0.3, 12);
-        slopes(y, t, S, w, dr, sps);
+        w = slope(y, t, S, sps);
         // refine the frequency (slope estimate is slightly biased by C0)
         double span = 2.0 * PI_D * 20.0 / SYMRATE;
-        w = golden([&](double ww) { return evalModel(y, t, S, ww, dr, false, nullptr, sps).cost; }, w - span, w + span, 20);
-        dr = golden([&](double dd) { return evalModel(y, t, S, w, dd, false, nullptr, sps).cost; }, dr - 2e-4, dr + 2e-4, 16);
-        t = golden([&](double tt) { return evalModel(y, tt, S, w, dr, false, nullptr, sps).cost; }, t - 0.15, t + 0.15, 14);
-        return evalModel(y, t, S, w, dr, false, nullptr, sps);
+        w = golden([&](double ww) { return evalModel(y, t, S, ww, false, nullptr, sps).cost; }, w - span, w + span, 20);
+        t = golden([&](double tt) { return evalModel(y, tt, S, w, false, nullptr, sps).cost; }, t - 0.15, t + 0.15, 14);
+        return evalModel(y, t, S, w, false, nullptr, sps);
     }
 
     // demodulate the 510 bits of a burst (decision on the phase changes);
@@ -605,16 +603,85 @@ namespace etsi_vem {
         return m;
     }
 
+    // ---------------- continuity of the slot grid ----------------
+    // A transmitter keeps its slot grid. If samples were lost (or repeated) on the receiving
+    // side, e.g. a USB overflow of the SDR or a recording with such a gap, the grid jumps; a
+    // burst over the gap does not fit the model and would count as a vector error of the
+    // transmitter. Check: the training sequence of the next slot (normal training sequence
+    // 1 or 2 at bit 245, synchronisation training sequence at bit 215, TS 100 392-2 9.4.4.3)
+    // must lie where the grid of this burst puts it. 1: on the grid; -1: found only elsewhere
+    // (shift in symbols, modulo one slot); 0: not found (no information, e.g. no signal).
+    static constexpr int NEXT_EXTRA = 24;   // symbols after the next slot needed for the check
+    inline int nextSlotOnGrid(const std::vector<std::complex<float>>& y, double t0, double sps, bool mirror, double* shiftSym) {
+        const int ND = NSYM + NEXT_EXTRA - 4;
+        const double t1 = t0 + NSYM * sps;   // symbol 0 of the next slot
+        if (t1 - sps - SPS < 0.0 || t1 + (ND + 1) * sps + SPS >= (double)y.size()) { return 0; }
+        std::vector<double> d(ND);
+        std::vector<uint8_t> bits(2 * (size_t)ND);
+        bool onGrid = false;
+        std::map<int, int> other;   // position found off the grid -> number of sample phases
+        for (int ph = -SPS / 2; ph < SPS / 2; ph++) {
+            const double b0 = t1 + ph;
+            std::complex<double> prev = interp(y, b0 - sps);
+            double mean = 0.0;
+            for (int k = 0; k < ND; k++) {
+                std::complex<double> z = interp(y, b0 + k * sps);
+                d[k] = std::arg(z * std::conj(prev));
+                prev = z;
+                double q = std::round((d[k] / (PI_D / 4.0) - 1.0) / 2.0) * 2.0 + 1.0;
+                mean += d[k] - q * PI_D / 4.0;
+            }
+            mean /= ND;
+            for (int k = 0; k < ND; k++) {
+                double v = d[k] - mean;
+                while (v > PI_D) { v -= 2 * PI_D; }
+                while (v < -PI_D) { v += 2 * PI_D; }
+                int q = (int)(std::round((v / (PI_D / 4.0) - 1.0) / 2.0) * 2.0 + 1.0);
+                if (q > 3) { q = -3; }
+                if (q < -3) { q = 3; }
+                phaseDibit(mirror ? -q : q, &bits[2 * (size_t)k]);
+            }
+            for (int k = 0; k + 19 <= ND; k++) {
+                const uint8_t* bp = &bits[2 * (size_t)k];
+                int e = -1;   // expected dibit of the sequence found at k
+                if (hamming(bp, N_BITS, 22) <= 1 || hamming(bp, P_BITS, 22) <= 1) { e = 122; }
+                else if (hamming(bp, Y_BITS, 38) <= 2) { e = 107; }
+                if (e < 0) { continue; }
+                if (k == e && std::abs(ph) <= 1) { onGrid = true; }
+                else if (k != e) { other[((k - e) % NSYM + NSYM) % NSYM]++; }
+            }
+        }
+        if (onGrid) { return 1; }
+        // a real shifted signal decodes at several sample phases; a chance match in noise at one
+        for (auto& o : other) {
+            if (o.second >= 2) {
+                *shiftSym = o.first > NSYM / 2 ? o.first - NSYM : o.first;
+                return -1;
+            }
+        }
+        return 0;
+    }
+
     // ---------------- statistics over the last 200 bursts ----------------
     struct Stats {
         bool gridValid = false;
         int n = 0;
-        static constexpr int TARGET = 200;   // EN 300 394-1 10.1.3 b)
+        static constexpr int TARGET = 200;   // TS 100 394-1 10.1.3 b): normal downlink bursts, training sequence 1
         uint64_t measured = 0, rejected = 0;
+        uint64_t otherType = 0;   // measured, but not NDB with training sequence 1 (10.1.2): frequency only
         uint64_t rejTraffic = 0, rejCrc = 0, rejOther = 0;
+        uint64_t rejBreak = 0;    // at a break of the I/Q stream (samples lost, file played again)
+        uint64_t gridJumps = 0;   // next slot off the grid of the burst (breaks found in the signal)
+        double lastJumpMs = NAN;  // size of the last jump (modulo one slot)
         double rmsMean = NAN, rmsMax = NAN, peakMax = NAN;
         double c0Mean = NAN, c0Max = NAN;
-        double freqMean = NAN, freqStd = NAN;
+        double freqMean = NAN, freqStd = NAN;   // every measured burst (last 200)
+        int nFreq = 0;
+        // TS 100 394-1 7.3.2.2 / 10.2.2: frequency error of every burst against the
+        // nominal frequency (SYSINFO); NAN while the nominal frequency is unknown
+        double errMean = NAN, errMaxAbs = NAN;   // Hz
+        double errLimitHz = NAN;                 // +-0.2 ppm (+-0.1 ppm above 520 MHz)
+        int errOut = 0;                          // bursts outside the limit
         double clockPpm = NAN;   // sample clock vs. symbol rate (mean)
         int paDevBursts = 0;
         bool cellKnown = false;
@@ -628,12 +695,21 @@ namespace etsi_vem {
     public:
         Engine() : h(tetraFilter()) {}
         size_t margin() const { return h.size() + 64; }
-        size_t window(double seconds) const { return (size_t)(FS * seconds) + 2 * SLOT + 2 * margin(); }
+        size_t window(double seconds) const { return (size_t)(FS * seconds) + 3 * SLOT + NEXT_EXTRA * SPS + 2 * margin(); }
         void reset() { *this = Engine(); }
         void setCellScrambling(uint32_t s) { scrGiven = s; }
+        // absolute frequency of the tap centre (TETRA VFO) and the nominal
+        // downlink frequency from SYSINFO (0: unknown)
+        void setFrequencies(double tunedHz, double nominalHz) { tuned = tunedHz; nominal = nominalHz; }
         const Stats& stats() const { return st; }
 
-        void process(const std::vector<std::complex<float>>& x, uint64_t base) {
+        // Samples after a break of the I/Q stream (absolute index of the tap, sigpath::iqStreamBreaks)
+        // are not continuous with those before: a burst over it does not fit the model and
+        // would count as a vector error of the transmitter. The break is seen when the source
+        // reports it, samples still on the way through the signal path come after that point,
+        // so the break lies within BREAK_GUARD after the index given.
+        static constexpr uint64_t BREAK_GUARD = (uint64_t)(FS * 0.1);
+        void process(const std::vector<std::complex<float>>& x, uint64_t base, const std::vector<uint64_t>& breaks = {}) {
             const size_t M = margin(), W = x.size();
             if (W < 3 * SLOT + 2 * M) { return; }
             uint32_t scr = scrGiven ? scrGiven : scrLearned;
@@ -645,10 +721,17 @@ namespace etsi_vem {
                 double rel = std::fmod(gridT0 - (double)(base % SLOT) + 2.0 * SLOT, (double)SLOT);
                 for (double t = rel; t + SLOT + M < (double)W; t += SLOT) {
                     if (t < (double)M) { continue; }
+                    // the check of the next slot needs it in this window: otherwise the next window
+                    if (t + 2.0 * SLOT + NEXT_EXTRA * SPS + M >= (double)W) { break; }
                     uint64_t abs = base + (uint64_t)t;
                     if (doneValid && abs <= doneAbs + SLOT / 2) { continue; }
                     doneAbs = abs;
                     doneValid = true;
+                    bool atBreak = false;
+                    for (uint64_t b : breaks) {
+                        if (b < abs + SLOT + M && b + BREAK_GUARD + M > abs) { atBreak = true; break; }
+                    }
+                    if (atBreak) { st.rejected++; st.rejBreak++; continue; }
                     BurstMeas m = measureBurst(y, t, g.mirror, scr);
                     if (m.sb1) {
                         st.cellKnown = true;
@@ -664,8 +747,20 @@ namespace etsi_vem {
                         else { st.rejOther++; }
                         continue;
                     }
+                    // the next slot must lie on the grid of this burst (see nextSlotOnGrid)
+                    double shift = 0.0;
+                    if (nextSlotOnGrid(y, m.fit.timing, m.fit.sps, g.mirror, &shift) < 0) {
+                        st.rejected++;
+                        st.rejBreak++;
+                        st.gridJumps++;
+                        st.lastJumpMs = shift * m.fit.sps / FS * 1000.0;
+                        continue;
+                    }
                     st.measured++;
-                    hist.push_back({ m.fit.rmsVe, m.fit.peakVe, m.fit.residualCarrier, m.fit.freqHz, m.paDeviations > 0, m.fit.clockPpm });
+                    histF.push_back({ m.fit.freqHz, m.fit.clockPpm, tuned + m.fit.freqHz });
+                    if ((int)histF.size() > Stats::TARGET) { histF.erase(histF.begin()); }
+                    if (m.type != BT_NDB1) { st.otherType++; continue; }
+                    hist.push_back({ m.fit.rmsVe, m.fit.peakVe, m.fit.residualCarrier, m.paDeviations > 0 });
                     if ((int)hist.size() > Stats::TARGET) { hist.erase(hist.begin()); }
                 }
             }
@@ -674,16 +769,38 @@ namespace etsi_vem {
         }
 
     private:
-        struct One { double rms, peak, c0, f; bool paDev; double ppm; };
+        struct One { double rms, peak, c0; bool paDev; };
+        struct OneF { double f, ppm, abs; };
         void summarise() {
             st.n = (int)hist.size();
+            st.nFreq = (int)histF.size();
+            if (!histF.empty()) {
+                double fs = 0, fs2 = 0, pp = 0;
+                for (auto& o : histF) { fs += o.f; fs2 += o.f * o.f; pp += o.ppm; }
+                double n = (double)histF.size();
+                st.freqMean = fs / n;
+                st.freqStd = std::sqrt((std::max)(0.0, fs2 / n - st.freqMean * st.freqMean));
+                st.clockPpm = pp / n;
+            }
+            st.errMean = st.errMaxAbs = st.errLimitHz = NAN;
+            st.errOut = 0;
+            if (!histF.empty() && nominal > 1e6 && tuned > 1e6) {
+                st.errLimitHz = nominal * (nominal > 520e6 ? 0.1e-6 : 0.2e-6);
+                double es = 0, emax = 0;
+                for (auto& o : histF) {
+                    double e = o.abs - nominal;
+                    es += e; emax = (std::max)(emax, std::fabs(e));
+                    if (std::fabs(e) > st.errLimitHz) { st.errOut++; }
+                }
+                st.errMean = es / (double)histF.size();
+                st.errMaxAbs = emax;
+            }
             if (hist.empty()) { return; }
-            double s2 = 0, rmax = 0, pmax = 0, c0s = 0, c0max = 0, fs = 0, fs2 = 0, pp = 0;
+            double s2 = 0, rmax = 0, pmax = 0, c0s = 0, c0max = 0;
             int pd = 0;
             for (auto& o : hist) {
-                pp += o.ppm;
                 s2 += o.rms * o.rms; rmax = (std::max)(rmax, o.rms); pmax = (std::max)(pmax, o.peak);
-                c0s += o.c0; c0max = (std::max)(c0max, o.c0); fs += o.f; fs2 += o.f * o.f;
+                c0s += o.c0; c0max = (std::max)(c0max, o.c0);
                 pd += o.paDev ? 1 : 0;
             }
             double n = (double)hist.size();
@@ -692,16 +809,15 @@ namespace etsi_vem {
             st.peakMax = pmax;
             st.c0Mean = c0s / n;
             st.c0Max = c0max;
-            st.freqMean = fs / n;
-            st.freqStd = std::sqrt((std::max)(0.0, fs2 / n - st.freqMean * st.freqMean));
             st.paDevBursts = pd;
-            st.clockPpm = pp / n;
         }
         std::vector<float> h;
         std::vector<One> hist;
+        std::vector<OneF> histF;
         Stats st;
         uint64_t doneAbs = 0;
         bool doneValid = false;
         uint32_t scrGiven = 0, scrLearned = 0;
+        double tuned = 0.0, nominal = 0.0;
     };
 }

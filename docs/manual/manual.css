@@ -68,3 +68,11 @@ figure svg { max-width: 100%; height: auto; }
 .cover .wave { opacity: 0.35; }
 .cover .foot { display: flex; justify-content: space-between; font-size: 10pt; opacity: 0.92; border-top: 1px solid rgba(255,255,255,0.35); padding-top: 4mm; }
 .cover .badge { display: inline-block; margin-top: 7mm; padding: 1.6mm 4mm; border: 1px solid rgba(255,255,255,0.6); border-radius: 5mm; font-size: 10.5pt; font-weight: 600; letter-spacing: 0.3pt; }
+/* measurement methods and standards (appendix) */
+table.norm { break-inside: avoid; border: 0.8px solid var(--line); margin: 3mm 0 4mm; }
+table.norm th { font-size: 9.6pt; }
+table.norm td:first-child { width: 22%; color: #0b3f72; }
+.grade { display: inline-block; font-size: 7.6pt; font-weight: 700; padding: 0.2mm 1.6mm; border-radius: 3mm; white-space: nowrap; }
+.grade.g1 { background: #e8f4ec; color: #1f6b40; }
+.grade.g2 { background: #fff4e0; color: #8a5300; }
+.grade.g3 { background: #eef2f6; color: #5a6774; }

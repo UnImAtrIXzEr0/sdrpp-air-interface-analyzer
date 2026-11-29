@@ -44,6 +44,7 @@ ConfigManager config;
 // Advanced Dynamic Thread-Safe Shock-Absorber Pool
 static std::vector<std::vector<std::complex<float>>> circularBufferPool;
 static std::vector<size_t> circularBufferSizes;
+static std::vector<uint8_t> circularBufferBreak;   // 1: samples were lost before this buffer
 static size_t ringWriteIdx = 0;
 static size_t ringReadIdx = 0;
 static size_t ringCount = 0;
@@ -512,6 +513,7 @@ public:
     void worker() {
         if (!streamer) return;
         size_t chunkSize = streamer->get_max_num_samps();
+        bool lost = false;   // overflow of the device or ring full: the next buffer follows a break
 
         try {
             while (running) {
@@ -522,10 +524,14 @@ public:
                 
                 int len = streamer->recv(buffers, chunkSize, meta, 1.0);
                 if (len < 0) { break; }
+                if (meta.error_code == uhd::rx_metadata_t::ERROR_CODE_OVERFLOW) { lost = true; }
                 if (len > 0) {
                     std::unique_lock<std::mutex> lock(*ringMutex);
-                    if (ringCount < RING_CAPACITY) {
+                    if (ringCount >= RING_CAPACITY) { lost = true; }   // buffer dropped
+                    else {
                         circularBufferSizes[ringWriteIdx] = len;
+                        circularBufferBreak[ringWriteIdx] = lost ? 1 : 0;
+                        lost = false;
                         ringWriteIdx = (ringWriteIdx + 1) % RING_CAPACITY;
                         ringCount++;
                         ringCond->notify_one();
@@ -549,6 +555,7 @@ public:
 
                     src = circularBufferPool[ringReadIdx].data();
                     currentLen = circularBufferSizes[ringReadIdx];
+                    if (circularBufferBreak[ringReadIdx]) { sigpath::iqStreamBreaks.fetch_add(1); }
                 }
 
                 std::memcpy(stream.writeBuf, src, currentLen * sizeof(std::complex<float>));
@@ -667,6 +674,7 @@ private:
             std::unique_lock<std::mutex> lock(*ringMutex);
             circularBufferPool.assign(RING_CAPACITY, std::vector<std::complex<float>>(nativeChunkSize));
             circularBufferSizes.assign(RING_CAPACITY, 0);
+            circularBufferBreak.assign(RING_CAPACITY, 0);
             ringWriteIdx = 0;
             ringReadIdx = 0;
             ringCount = 0;

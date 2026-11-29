@@ -50,6 +50,8 @@
 #include "vem_analyzer.h"
 #include "tetra_help.h"
 #include <gui/touch.h>
+#include <gui/menus/source.h>
+#include <recorder_interface.h>
 #include "eval_view.h"
 #include "alarms.h"
 #include "report.h"
@@ -167,6 +169,8 @@ public:
         if (config.conf[name].contains("txaLimits") && config.conf[name]["txaLimits"].is_array() && config.conf[name]["txaLimits"].size() == 3) {
             for (int i = 0; i < 3; i++) { txaLimit[i] = config.conf[name]["txaLimits"][i]; }
         }
+        if (config.conf[name].contains("txaPowerKnown")) { txaPowerKnown = config.conf[name]["txaPowerKnown"]; }
+        if (config.conf[name].contains("txaPowerDbm")) { txaPowerDbm = std::clamp((float)config.conf[name]["txaPowerDbm"], -20.0f, 60.0f); }
         if (config.conf[name].contains("compOriginOffset")) { compOriginOffset = config.conf[name]["compOriginOffset"]; }
         if (config.conf[name].contains("afc")) { afcEnabled = config.conf[name]["afc"]; }
         if (config.conf[name].contains("autoGain")) { autoGain = config.conf[name]["autoGain"]; }
@@ -214,6 +218,7 @@ public:
             if (b.contains("msPowerKnown")) { burstSt.msPowerKnown = b["msPowerKnown"]; }
             if (b.contains("msPowerDbm")) { burstSt.msPowerDbm = b["msPowerDbm"]; }
             if (b.contains("floorSpan")) { burstSt.floorSpan = b["floorSpan"]; }
+            if (b.contains("page")) { burstSt.page = b["page"]; }
         }
         if (config.conf[name].contains("alarms") && config.conf[name]["alarms"].is_object()) {
             json& a = config.conf[name]["alarms"];
@@ -274,6 +279,10 @@ public:
         if (config.conf[name].contains("hamMode")) {
             hamMode = config.conf[name]["hamMode"];
         }
+        // stations list and name lookup: own switch since v0.26.0, before part of
+        // the amateur radio mode (taken over from it on the first start)
+        stationsOn = hamMode;
+        if (config.conf[name].contains("stationsOn")) { stationsOn = config.conf[name]["stationsOn"]; }
         // v0.2/0.3 kept an edited duplex table in the config: migrate it into the ham file
         json legacyTable;
         if (config.conf[name].contains("duplexTable")) {
@@ -550,21 +559,29 @@ public:
             return "{\"status\": \"ok\"}";
         }
         if (cmd == "inst") {
-            // instrument UI: "ui 0|1", "mode 0..3", "view 0..6", "lang en|de", "settings <page>|-1",
-            // "rf 0|1", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
+            // instrument UI: "ui 0|1", "mode 0..3", "view 0..6", "page 0|1 [0..3]|2" (main area: view,
+            // cell details [sub page], events), "lang en|de", "settings <page>|-1",
+            // "rf 0|1", "iqrec 0|1", "burstpage 0..2", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
             // "savemap <name> <lat> <lon> <km> <z>", "mapsdlg", "state" (tests, screenshots)
             std::string k = args.substr(0, args.find(' '));
             std::string v = args.find(' ') == std::string::npos ? "" : args.substr(args.find(' ') + 1);
             if (k == "ui") { instUi = (v == "1"); }
-            else if (k == "mode") { instMode = std::clamp(atoi(v.c_str()), 0, (int)IM_COUNT - 1); }
-            else if (k == "view") { instView = std::clamp(atoi(v.c_str()), 0, (int)IV_COUNT - 1); }
+            else if (k == "mode") { instMode = std::clamp(atoi(v.c_str()), 0, (int)IM_COUNT - 1); instPage = 0; }
+            else if (k == "view") { instView = std::clamp(atoi(v.c_str()), 0, (int)IV_COUNT - 1); instPage = 0; }
+            else if (k == "page") {
+                // "page 1 <sub>": cell details with sub page 0..2
+                instPage = std::clamp(atoi(v.c_str()), 0, 2);
+                if (v.find(' ') != std::string::npos) { cellSubPage = std::clamp(atoi(v.substr(v.find(' ') + 1).c_str()), 0, 3); }
+            }
             else if (k == "lang") { ui_text::lang() = (v == "de") ? ui_text::DE : ui_text::EN; }
             else if (k == "settings") {
                 int pg = atoi(v.c_str());
                 if (pg < 0) { settingsCloseReq = true; }
-                else { settingsPage = std::clamp(pg, 0, 11); settingsOpen = true; }
+                else { settingsPage = std::clamp(pg, 0, 13); settingsOpen = true; }
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
+            else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
+            else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
             else if (k == "mapimg") {
                 if (v == "save") { mapImgReq = true; }
@@ -601,7 +618,11 @@ public:
                        ", \"frames\": " + std::to_string(frameCount.load()) +
                        ", \"menuDisabled\": " + (gui::mainWindow.menuDisabled ? "true" : "false") +
                        ", \"drivePoints\": " + std::to_string(drivePtsShown.load()) +
-                       ", \"mapTextures\": " + std::to_string(mapTexShown.load()) + "}";
+                       ", \"mapTextures\": " + std::to_string(mapTexShown.load()) +
+                       ", \"iqrec\": " + (iqRecOn.load() ? "true" : "false") +
+                       ", \"iqrecAvail\": " + (iqRecAvail.load() ? "true" : "false") +
+                       ", \"fileNotice\": " + (fileNoticeShown.load() ? "true" : "false") +
+                       ", \"overflow\": \"" + overflowText() + "\"}";
             }
             else { return "{\"status\": \"error\", \"message\": \"inst ui|mode|view|lang|settings|rf|drive|site|tiles|state <value>\"}"; }
             return "{\"status\": \"ok\"}";
@@ -706,7 +727,7 @@ public:
                 alarmTotal = dbgAlarmTotal;
                 alarmActive = dbgAlarmActive;
             }
-            char b[4096];
+            char b[8192];
             snprintf(b, sizeof(b),
                      "{\"valid\": %s, \"sync\": %s, \"rx_state\": %d, \"mer_db\": %.2f, \"evm_pct\": %.2f, "
                      "\"iq_offset_db\": %.2f, \"irr_db\": %.2f, \"phase_err_deg\": %.3f, \"amp_err_pct\": %.3f, "
@@ -722,7 +743,9 @@ public:
                      "\"burst_gap_dbfs\": %.1f, "
                      "\"burst_trans_up_p25\": %.1f, \"burst_trans_mid_p25\": %.1f, \"burst_trans_n\": %d, "
                      "\"mp_valid\": %s, \"mp_slots\": %d, \"mp_quality\": %.1f, \"mp_echo_us\": %.1f, \"mp_echo_db\": %.1f, \"mp_spread_us\": %.1f, "
-                     "\"alarms_total\": %d, \"alarm_active\": %s, \"band_valid\": %s, \"band_peak_dbfs\": %.1f, \"band_snr_db\": %.1f, \"sections\": %d, \"burst_desense_db\": %.2f, \"burst_desense_n\": %d, \"freq_ref\": %d, \"vem_grid\": %s, \"vem_n\": %d, \"vem_measured\": %llu, \"vem_rejected\": %llu, \"vem_rms_pct\": %.3f, \"vem_rms_max_pct\": %.3f, \"vem_peak_pct\": %.2f, \"vem_c0_pct\": %.3f}",
+                     "\"alarms_total\": %d, \"alarm_active\": %s, \"band_valid\": %s, \"band_peak_dbfs\": %.1f, \"band_snr_db\": %.1f, \"sections\": %d, \"burst_desense_db\": %.2f, \"burst_desense_n\": %d, \"freq_ref\": %d, \"vem_grid\": %s, \"vem_n\": %d, \"vem_measured\": %llu, \"vem_rejected\": %llu, \"vem_rej_break\": %llu, \"vem_grid_jumps\": %llu, \"vem_rms_pct\": %.3f, \"vem_rms_max_pct\": %.3f, \"vem_peak_pct\": %.2f, \"vem_c0_pct\": %.3f, "
+                     "\"ul_vem_on\": %s, \"ul_vem_n\": %d, \"ul_vem_rejected\": %llu, \"ul_vem_chk_n\": %d, \"ul_vem_chk_rms_max_pct\": %.3f, \"ul_vem_chk_peak_pct\": %.2f, "
+                     "\"ul_vem_chk_c0_max_pct\": %.3f, \"ul_vem_dec_n\": %d, \"ul_vem_dec_rms_max_pct\": %.3f, \"ul_vem_oth_n\": %d, \"ul_freq_mean_hz\": %.2f, \"ul_freq_max_abs_hz\": %.2f}",
                      m.valid ? "true" : "false", m.symSync ? "true" : "false", m.rxState, m.merDb, m.evmPct,
                      m.iqOffsetDb, symbolExtractor.getImageRejectionDb(), symbolExtractor.getPhaseErrDeg(), symbolExtractor.getAmpErrPct(),
                      m.inputRate, m.inputRatePpm, m.bursts, m.resyncSlip,
@@ -740,8 +763,12 @@ public:
                      mpr.valid ? "true" : "false", mpr.slots, (double)mpr.quality, nz(mpr.mp.echoDelayUs), nz(mpr.mp.echoLevelDb), nz(mpr.mp.extraSpreadUs),
                      alarmTotal, alarmActive ? "true" : "false",
                      bandRes.valid ? "true" : "false", nz(bandRes.peakDbfs), nz(bandRes.snrDb), (int)secOrder.size(), nz(br.desenseDb), br.desenseN, freqRef,
-                     vr.gridValid ? "true" : "false", vr.n, (unsigned long long)vr.measured, (unsigned long long)vr.rejected,
-                     vr.n ? vr.rmsMean * 100.0 : -999.0, vr.n ? vr.rmsMax * 100.0 : -999.0, vr.n ? vr.peakMax * 100.0 : -999.0, vr.n ? vr.c0Mean * 100.0 : -999.0);
+                     vr.gridValid ? "true" : "false", vr.n, (unsigned long long)vr.measured, (unsigned long long)vr.rejected, (unsigned long long)vr.rejBreak, (unsigned long long)vr.gridJumps,
+                     vr.n ? vr.rmsMean * 100.0 : -999.0, vr.n ? vr.rmsMax * 100.0 : -999.0, vr.n ? vr.peakMax * 100.0 : -999.0, vr.n ? vr.c0Mean * 100.0 : -999.0,
+                     br.ulVem.on ? "true" : "false", br.ulVem.n, (unsigned long long)br.ulVem.rejected, br.ulVem.chk.n,
+                     br.ulVem.chk.n ? br.ulVem.chk.rmsMax * 100.0 : -999.0, br.ulVem.chk.n ? br.ulVem.chk.peakMax * 100.0 : -999.0,
+                     br.ulVem.chk.n ? br.ulVem.chk.c0Max * 100.0 : -999.0, br.ulVem.dec.n, br.ulVem.dec.n ? br.ulVem.dec.rmsMax * 100.0 : -999.0,
+                     br.ulVem.oth.n, br.ulVem.n ? br.ulVem.freqMean : -999.0, br.ulVem.n ? br.ulVem.freqMaxAbs : -999.0);
             return b;
         }
         return "{\"error\": \"unknown command: " + cmd + "\"}";
@@ -763,13 +790,172 @@ private:
                 for (auto& c : info) { if (c == ';') { c = ','; } }
                 return e.callsign + ";" + info;
             },
-            [this]() -> bool { return hamMode; });
+            [this]() -> bool { return stationsOn; });
         meas.start(&mainDemodulator, &symbolExtractor, &osmotetradecoder,
             [this]() -> double {
                 if (!vfo) { return 0.0; }
                 return gui::waterfall.getCenterFrequency() + vfo->getOffset();
             },
             [this]() -> bool { return decoder_mode == 0; });
+    }
+
+    // parts of the measurement section that are also drawn elsewhere (settings,
+    // instrument view): frequency reference, "Calibrate SDR", level calibration,
+    // CRC table, event list
+    static void drawFreqRefRow(TetraDemodulatorModule* _this, float menuWidth) {
+        tw::Text("Frequency reference:"); tw::SameNext();
+        ImGui::SetNextItemWidth((std::min)(menuWidth - ImGui::GetCursorPosX(), 190.0f * style::uiScale));
+        if (ImGui::Combo(CONCAT("##_tetra_fref_", _this->name), &_this->freqRef, "SDR internal\0External 10 MHz\0Calibrated (XO corr.)\0")) {
+            config.acquire();
+            config.conf[_this->name]["freqRef"] = _this->freqRef;
+            config.release(true);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Which reference the SDR runs on. Only with an external 10 MHz\n"
+                              "reference (or a calibration against one) is the carrier error\n"
+                              "judged against the ETSI limit; otherwise it is marked indicative.\n"
+                              "Set the SDR itself as well: USRP (B2xx) Source -> Clock: external;\n"
+                              "Pluto+: reference input is a firmware setting of the device.");
+        }
+    }
+    static void drawCalibrateRow(TetraDemodulatorModule* _this, const TetraMeasSnapshot& m) {
+        ImVec4 good = tc::good();
+        ImVec4 warn = tc::warn();
+        ImVec4 bad = tc::bad();
+        tw::Text("Carrier vs. SYSINFO:"); tw::SameNext();
+        if (!m.absErrValid) { tw::TextDisabled("-- (needs decoder lock)"); }
+        else {
+            float ppm = (float)(m.absErrHz / (m.refFreqHz > 1e6 ? m.refFreqHz : 1e6) * 1e6);
+            tw::TextColored(std::fabs(ppm) <= 0.2f ? good : (std::fabs(ppm) <= 1.0f ? warn : bad), "%+7.1f Hz (%+.3f ppm)", m.absErrHz, ppm);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Received carrier (VFO + offset) minus the DL frequency announced in SYSINFO.\n"
+                                  "Independent of AFC. Contains BS error + SDR error; with a GPS-locked SDR\n"
+                                  "this is the base station's frequency error (ETSI: +-0.2 ppm).");
+            }
+            SourceFreqCorrInterface* fc = _this->findFreqInterface();
+            if (fc && fc->corrAvailable()) {
+                if (tw::SameButtonOrFull(CONCAT("Calibrate SDR##_tetra_cal_", _this->name))) {
+                    double refHz = m.refFreqHz > 1e6 ? m.refFreqHz : 1e6;
+                    double oldPpm = fc->corrPpm();
+                    // carrier too high by e ppm -> SDR oscillator runs slow by e ppm
+                    double newPpm = oldPpm - m.absErrHz / refHz * 1e6;
+                    double res = fc->corrResolutionPpm();
+                    if (res > 0) { newPpm = std::round(newPpm / res) * res; }
+                    fc->setCorrPpm(newPpm);
+                    char b[128];
+                    snprintf(b, sizeof(b), "SDR calibrated: correction %+.3f -> %+.3f ppm (error was %+.1f Hz)", oldPpm, newPpm, m.absErrHz);
+                    _this->meas.addEvent(b);
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Sets the SDR's oscillator correction so that this cell's carrier matches\n"
+                                      "its SYSINFO frequency (current correction %+.3f ppm).\n"
+                                      "Only use a cell whose frequency you trust (GPS-locked base station, or\n"
+                                      "measured before with a reference-locked SDR). Let the SDR warm up first.",
+                                      fc->corrPpm());
+                }
+            }
+        }
+    }
+    static void drawCrcTable(TetraDemodulatorModule* _this, const TetraMeasSnapshot& m) {
+        ImVec4 good = tc::good();
+        ImVec4 warn = tc::warn();
+        ImVec4 bad = tc::bad();
+        ImVec4 val = tc::val();
+        (void)val;
+        static const char* chNames[4] = { "BSCH ", "SB2  ", "Half ", "SCH/F" };
+        if (ImGui::BeginTable(CONCAT("##_tetra_crc_", _this->name), 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableSetupColumn("CRC", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4);
+            ImGui::TableSetupColumn("1 s", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Total", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableHeadersRow();
+            for (int i = 0; i < 4; i++) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(chNames[i]);
+                ImGui::TableSetColumnIndex(1);
+                uint32_t n = m.crcOk[i] + m.crcFail[i];
+                if (n) {
+                    float f = 100.0f * m.crcFail[i] / n;
+                    tw::TextColored(f == 0.0f ? good : (f < 5.0f ? warn : bad), "%u/%u fail", m.crcFail[i], n);
+                } else { tw::TextDisabled("--"); }
+                ImGui::TableSetColumnIndex(2);
+                uint32_t nt = m.crcOkTotal[i] + m.crcFailTotal[i];
+                if (nt) {
+                    tw::Text("%.2f %% fail", 100.0 * m.crcFailTotal[i] / nt);
+                } else { tw::TextDisabled("--"); }
+            }
+            ImGui::EndTable();
+        }
+    }
+    // paged (instrument view dialog): all events, as many lines per page as fit; classic: the newest 30
+    static void drawEventsBody(TetraDemodulatorModule* _this, bool paged = false) {
+        ImVec4 warn = tc::warn();
+        auto ev = _this->meas.getEvents();
+        const std::string pgId = "ev" + _this->name;
+        int perPage = (int)std::floor((ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing()) / ImGui::GetTextLineHeightWithSpacing());
+        ListPage lp = paged ? _this->listPage(pgId, (int)ev.size(), perPage) : ListPage{ 0, (std::min)((int)ev.size(), 30) };
+        if (ImGui::SmallButton(CONCAT("Clear##_tetra_evclr_", _this->name))) { _this->meas.clearEvents(); ev.clear(); lp.count = 0; }
+        if (paged) { _this->pageBar(pgId, lp, true); }
+        if (ev.empty()) { tw::TextDisabled("no events"); }
+        ImGui::BeginGroup();
+        for (int i = lp.first; i < lp.first + lp.count && i < (int)ev.size(); i++) {
+            auto it = ev.rbegin() + i;   // newest first
+            struct tm lt;
+#ifdef _WIN32
+            localtime_s(&lt, &it->t);
+#else
+            localtime_r(&it->t, &lt);
+#endif
+            char ts[16];
+            strftime(ts, sizeof(ts), "%H:%M:%S", &lt);
+            bool isLoss = it->text.rfind("SYNC", 0) == 0 || it->text.find("slip ") != std::string::npos;
+            if (paged) {
+                // one line per event (the page holds as many as fit): shortened to the width, full text as tooltip
+                ImGui::TextDisabled("%s", ts);
+                ImGui::SameLine();
+                float room = ImGui::GetContentRegionAvail().x;
+                std::string t = it->text;
+                bool cut = ImGui::CalcTextSize(t.c_str()).x > room;
+                if (cut) {
+                    while (!t.empty() && ImGui::CalcTextSize((t + "...").c_str()).x > room) { t.pop_back(); }
+                    t += "...";
+                }
+                if (isLoss) { ImGui::TextColored(warn, "%s", t.c_str()); }
+                else { ImGui::TextUnformatted(t.c_str()); }
+                if (cut && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", it->text.c_str()); }
+                continue;
+            }
+            tw::TextDisabled("%s", ts); tw::SameNext();
+            if (isLoss) { tw::TextColored(warn, "%s", it->text.c_str()); }
+            else { ImGui::TextUnformatted(it->text.c_str()); }
+        }
+        ImGui::EndGroup();
+        if (paged) { _this->pageWheel(pgId, lp); }
+    }
+    static void drawLevelCal(TetraDemodulatorModule* _this, float menuWidth) {
+        // Level calibration
+        tw::Text("Level cal. (dB):"); ImGui::SameLine();
+        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
+        if (ImGui::InputFloat(CONCAT("##_tetra_lcal_", _this->name), &_this->levelCalDb, 0.0f, 0.0f, "%.1f")) {
+            config.acquire();
+            // remember the gain the calibration is made at (correction later)
+            SourceGainInterface* cg = _this->findGainInterface();
+            _this->levelCalGainDb = (cg && cg->gainControllable()) ? (float)cg->gainStepDb(cg->gainStep()) : NAN;
+            if (std::isnan(_this->levelCalGainDb)) { config.conf[_this->name].erase("levelCalGainDb"); }
+            else { config.conf[_this->name]["levelCalGainDb"] = _this->levelCalGainDb; }
+            config.release(true);
+            _this->levelCalEff = _this->levelCalDb;
+            _this->meas.setLevelCal(_this->levelCalDb);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("dBm = dBFS + offset. Determine with a signal generator for your SDR\n"
+                              "and frequency. The RF gain at the time of entry is remembered: later gain\n"
+                              "changes are corrected from the SDR's gain table (about +-1 dB). 0 = dBFS.");
+        }
+        if (_this->levelCalDb != 0.0f && std::isnan(_this->levelCalGainDb) && _this->findGainInterface()) {
+            tw::TextColored(tc::warn(), "Please enter the calibration again (gain at calibration unknown)");
+        }
+
     }
 
     static void drawMeasurements(TetraDemodulatorModule* _this, float menuWidth) {
@@ -866,7 +1052,7 @@ private:
         // Frequency / clock
         tw::Text("Carrier offset:"); tw::SameNext();
         if (m.valid && m.symSync) {
-            // EN 300 394-1 7.3.2.2: BS +-0.2 ppm up to 520 MHz, +-0.1 ppm above.
+            // TS 100 394-1 7.3.2.2: BS +-0.2 ppm up to 520 MHz, +-0.1 ppm above.
             // Judged only with a reference: B.1.2.1 asks +-0.02 ppm for the test receiver.
             float lim = m.refFreqHz > 520e6 ? 0.1f : 0.2f;
             tw::TextColored(val, "%+7.1f Hz", m.carrierOffsetHz);
@@ -875,27 +1061,14 @@ private:
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Carrier frequency error of the received cell (downlink).\n"
                                   "Nominal: %s %.4f MHz. Includes the SDR's own frequency error.\n"
-                                  "EN 300 394-1 7.3.2: BS within +-%.1f ppm (MS +-100 Hz).\n"
+                                  "TS 100 394-1 7.3.2: BS within +-%.1f ppm (MS +-100 Hz).\n"
                                   "B.1.2.1: the test receiver itself must be within +-0.02 ppm -\n"
                                   "only reachable with an external 10 MHz reference or a fresh\n"
                                   "calibration. Without one the value is indicative only.",
                                   m.refFromSysinfo ? "SYSINFO DL" : "VFO", m.refFreqHz / 1e6, lim);
             }
         } else { tw::TextDisabled("--"); }
-        tw::Text("Frequency reference:"); tw::SameNext();
-        ImGui::SetNextItemWidth((std::min)(menuWidth - ImGui::GetCursorPosX(), 190.0f * style::uiScale));
-        if (ImGui::Combo(CONCAT("##_tetra_fref_", _this->name), &_this->freqRef, "SDR internal\0External 10 MHz\0Calibrated (XO corr.)\0")) {
-            config.acquire();
-            config.conf[_this->name]["freqRef"] = _this->freqRef;
-            config.release(true);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Which reference the SDR runs on. Only with an external 10 MHz\n"
-                              "reference (or a calibration against one) is the carrier error\n"
-                              "judged against the ETSI limit; otherwise it is marked indicative.\n"
-                              "Set the SDR itself as well: USRP (B2xx) Source -> Clock: external;\n"
-                              "Pluto+: reference input is a firmware setting of the device.");
-        }
+        drawFreqRefRow(_this, menuWidth);
         tw::Text("Symbol clock:"); tw::SameNext();
         if (m.valid && m.symSync) {
             tw::TextColored(val, "%+7.1f ppm", m.symbolRatePpm);
@@ -931,39 +1104,7 @@ private:
                                   "The audio path is decoupled: a slow sink costs audio, never RF samples.");
             }
         }
-        tw::Text("Carrier vs. SYSINFO:"); tw::SameNext();
-        if (!m.absErrValid) { tw::TextDisabled("-- (needs decoder lock)"); }
-        else {
-            float ppm = (float)(m.absErrHz / (m.refFreqHz > 1e6 ? m.refFreqHz : 1e6) * 1e6);
-            tw::TextColored(std::fabs(ppm) <= 0.2f ? good : (std::fabs(ppm) <= 1.0f ? warn : bad), "%+7.1f Hz (%+.3f ppm)", m.absErrHz, ppm);
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Received carrier (VFO + offset) minus the DL frequency announced in SYSINFO.\n"
-                                  "Independent of AFC. Contains BS error + SDR error; with a GPS-locked SDR\n"
-                                  "this is the base station's frequency error (ETSI: +-0.2 ppm).");
-            }
-            SourceFreqCorrInterface* fc = _this->findFreqInterface();
-            if (fc && fc->corrAvailable()) {
-                if (tw::SameButtonOrFull(CONCAT("Calibrate SDR##_tetra_cal_", _this->name))) {
-                    double refHz = m.refFreqHz > 1e6 ? m.refFreqHz : 1e6;
-                    double oldPpm = fc->corrPpm();
-                    // carrier too high by e ppm -> SDR oscillator runs slow by e ppm
-                    double newPpm = oldPpm - m.absErrHz / refHz * 1e6;
-                    double res = fc->corrResolutionPpm();
-                    if (res > 0) { newPpm = std::round(newPpm / res) * res; }
-                    fc->setCorrPpm(newPpm);
-                    char b[128];
-                    snprintf(b, sizeof(b), "SDR calibrated: correction %+.3f -> %+.3f ppm (error was %+.1f Hz)", oldPpm, newPpm, m.absErrHz);
-                    _this->meas.addEvent(b);
-                }
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Sets the SDR's oscillator correction so that this cell's carrier matches\n"
-                                      "its SYSINFO frequency (current correction %+.3f ppm).\n"
-                                      "Only use a cell whose frequency you trust (GPS-locked base station, or\n"
-                                      "measured before with a reference-locked SDR). Let the SDR warm up first.",
-                                      fc->corrPpm());
-                }
-            }
-        }
+        drawCalibrateRow(_this, m);
         _this->drawAfcGain(menuWidth, m);
 
         if (_this->decoder_mode == 0) {
@@ -986,79 +1127,18 @@ private:
                 }
             }
 
-            static const char* chNames[4] = { "BSCH ", "SB2  ", "Half ", "SCH/F" };
-            if (ImGui::BeginTable(CONCAT("##_tetra_crc_", _this->name), 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-                ImGui::TableSetupColumn("CRC", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4);
-                ImGui::TableSetupColumn("1 s", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("Total", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableHeadersRow();
-                for (int i = 0; i < 4; i++) {
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted(chNames[i]);
-                    ImGui::TableSetColumnIndex(1);
-                    uint32_t n = m.crcOk[i] + m.crcFail[i];
-                    if (n) {
-                        float f = 100.0f * m.crcFail[i] / n;
-                        tw::TextColored(f == 0.0f ? good : (f < 5.0f ? warn : bad), "%u/%u fail", m.crcFail[i], n);
-                    } else { tw::TextDisabled("--"); }
-                    ImGui::TableSetColumnIndex(2);
-                    uint32_t nt = m.crcOkTotal[i] + m.crcFailTotal[i];
-                    if (nt) {
-                        tw::Text("%.2f %% fail", 100.0 * m.crcFailTotal[i] / nt);
-                    } else { tw::TextDisabled("--"); }
-                }
-                ImGui::EndTable();
-            }
+            drawCrcTable(_this, m);
         }
 
         if (ImGui::TreeNode(CONCAT("Events##_tetra_events_", _this->name))) {
-            auto ev = _this->meas.getEvents();
-            if (ImGui::SmallButton(CONCAT("Clear##_tetra_evclr_", _this->name))) { _this->meas.clearEvents(); ev.clear(); }
-            if (ev.empty()) { tw::TextDisabled("no events"); }
-            int shown = 0;
-            for (auto it = ev.rbegin(); it != ev.rend() && shown < 30; ++it, ++shown) {
-                struct tm lt;
-#ifdef _WIN32
-                localtime_s(&lt, &it->t);
-#else
-                localtime_r(&it->t, &lt);
-#endif
-                char ts[16];
-                strftime(ts, sizeof(ts), "%H:%M:%S", &lt);
-                bool isLoss = it->text.rfind("SYNC", 0) == 0 || it->text.find("slip ") != std::string::npos;
-                tw::TextDisabled("%s", ts); tw::SameNext();
-                if (isLoss) { tw::TextColored(warn, "%s", it->text.c_str()); }
-                else { ImGui::TextUnformatted(it->text.c_str()); }
-            }
+            drawEventsBody(_this);
             ImGui::TreePop();
         }
         if (ImGui::Button(CONCAT("Reset totals##_tetra_rst_", _this->name), ImVec2(menuWidth, 0))) {
             _this->meas.resetTotals();
         }
 
-        // Level calibration
-        tw::Text("Level cal. (dB):"); ImGui::SameLine();
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetCursorPosX());
-        if (ImGui::InputFloat(CONCAT("##_tetra_lcal_", _this->name), &_this->levelCalDb, 0.0f, 0.0f, "%.1f")) {
-            config.acquire();
-            // remember the gain the calibration is made at (correction later)
-            SourceGainInterface* cg = _this->findGainInterface();
-            _this->levelCalGainDb = (cg && cg->gainControllable()) ? (float)cg->gainStepDb(cg->gainStep()) : NAN;
-            if (std::isnan(_this->levelCalGainDb)) { config.conf[_this->name].erase("levelCalGainDb"); }
-            else { config.conf[_this->name]["levelCalGainDb"] = _this->levelCalGainDb; }
-            config.release(true);
-            _this->levelCalEff = _this->levelCalDb;
-            _this->meas.setLevelCal(_this->levelCalDb);
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("dBm = dBFS + offset. Determine with a signal generator for your SDR\n"
-                              "and frequency. The RF gain at the time of entry is remembered: later gain\n"
-                              "changes are corrected from the SDR's gain table (about +-1 dB). 0 = dBFS.");
-        }
-        if (_this->levelCalDb != 0.0f && std::isnan(_this->levelCalGainDb) && _this->findGainInterface()) {
-            tw::TextColored(tc::warn(), "Please enter the calibration again (gain at calibration unknown)");
-        }
+        drawLevelCal(_this, menuWidth);
 
         // CSV logging
         bool logging = _this->meas.isLogging();
@@ -1162,6 +1242,8 @@ private:
                 config.conf[_this->name]["hamMode"] = _this->hamMode;
                 config.release(true);
             }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Duplex table for the uplink frequency (SYSINFO): ETSI or amateur radio"); }
+            _this->drawStationsSwitch();
         }
         if (_this->instUi) {
             if (tw::SameSmallButton(CONCAT("Settings...##_tetra_inst_set_", _this->name))) { _this->settingsOpen = true; }
@@ -1169,6 +1251,11 @@ private:
         }
         else if (tw::SameSmallButton(CONCAT("Layout...##_tetra_layout_", _this->name))) { ImGui::OpenPopup(CONCAT("##_tetra_layout_pop_", _this->name)); }
         if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip("Layout presets: sections as tiles in a column next to the waterfall"); }
+        if (!_this->instUi) {
+            // visible way back from the classic layout to the instrument view
+            if (tw::SameSmallButton(CONCAT("Instrument view##_tetra_back_inst_", _this->name))) { _this->instUi = true; _this->saveInstConfig(); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the instrument view: modes and softkeys on the right"); }
+        }
         if (ImGui::BeginPopup(CONCAT("##_tetra_layout_pop_", _this->name))) {
             if (ImGui::MenuItem("Measuring station")) { _this->applyLayout(1); }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Constellation, measurements and trends as tiles on the right,\nstations & traffic below the waterfall (amateur radio mode)"); }
@@ -1650,8 +1737,21 @@ private:
     // per-frame work, normally run from onWaterfallDrawn; drawInstMain runs it
     // itself because the core does not emit that event while a module view
     // replaces the waterfall
+    // Value colours of the theme ("Value*" keys), used by tc::val/good/warn/bad
+    static void refreshThemeValues() {
+        tc::ThemeValues t = {};
+        gui::themeManager.getExtraColor("ValueText", t.text);
+        gui::themeManager.getExtraColor("ValueGood", t.good);
+        gui::themeManager.getExtraColor("ValueWarn", t.warn);
+        gui::themeManager.getExtraColor("ValueBad", t.bad);
+        tc::setThemeValues(t);
+    }
+
     void frameWork() {
         frameCount++;
+        iqRecLoop();
+        fileNoticeLoop();
+        refreshThemeValues();
         txaLoop();
         extraLoops();
         controlLoops();
@@ -1720,6 +1820,18 @@ private:
                 }
                 ovLast = ov;
             }
+        }
+        if (vemRun) {
+            // a jump of the slot grid seen by the modulation accuracy: samples lost before the analysis
+            TetraVemResult vj = vemAn.get();
+            if (vj.gridJumps > vemJumpsLast) {
+                char eb[160];
+                snprintf(eb, sizeof(eb), "I/Q stream gap: slot grid jumped by %.2f ms, burst left out of the modulation accuracy (%llu since reset)",
+                         vj.lastJumpMs, (unsigned long long)vj.gridJumps);
+                meas.addEvent(eb);
+                lossThisSecond = true;
+            }
+            vemJumpsLast = vj.gridJumps;
         }
         TetraMeasSnapshot m = meas.get();
         if (!m.valid) { return; }
@@ -2035,7 +2147,7 @@ private:
     }
     bool sectionVisible(int id) {
         if (id == S_NET || id == S_DUP) { return decoder_mode == 0; }
-        if (id == S_SUBS) { return decoder_mode == 0 && hamMode; }
+        if (id == S_SUBS) { return decoder_mode == 0 && stationsOn; }
         return true;
     }
 
@@ -2663,7 +2775,7 @@ private:
         tileBottom = false;
         if (preset == 1) {   // measuring station
             tiles = { { S_CONST, 0.42f }, { S_MEAS, 0.38f }, { S_TREND, 0.20f } };
-            tileBottom = hamMode;
+            tileBottom = stationsOn;
         }
         else if (preset == 2) {   // drive test
             tiles = { { S_GPS, 0.45f }, { S_MEAS, 0.35f }, { S_TREND, 0.20f } };
@@ -3075,7 +3187,7 @@ private:
         case S_VALUES: case S_CONST: case S_MEAS: case S_TXA: case S_TREND: case S_CARR:
         case S_BURST: case S_MP: case S_GPS: return true;
         case S_NET: return decoder_mode == 0;
-        case S_SUBS: return decoder_mode == 0 && hamMode;
+        case S_SUBS: return decoder_mode == 0 && stationsOn;
         default: return false;
         }
     }
@@ -3181,6 +3293,11 @@ private:
 
     // every frame (GUI thread): register / remove the panels in the main window
     void updatePanels() {
+        // manual in the top bar ("?" button, F1); the label follows the language
+        if (enabled) {
+            std::string ml = std::string(ui_text::T("Manual")) + " (F1)";
+            if (ml != manualLabelSet) { gui::mainWindow.setManual([this]() { openManual(); }, ml); manualLabelSet = ml; }
+        }
         // instrument UI (test version) replaces the tile column and its presets
         if (instUi && enabled) {
             if (!instActive) { removePanels(); instActive = true; }
@@ -3208,6 +3325,7 @@ private:
         if (tilesDirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { saveTiles(); }
     }
     void removePanels() {
+        if (!manualLabelSet.empty()) { gui::mainWindow.setManual(nullptr, ""); manualLabelSet.clear(); }
         if (sideRegistered) { gui::mainWindow.setSidePanel(nullptr, nullptr); sideRegistered = false; }
         if (bottomRegistered) { gui::mainWindow.setBottomPanel(nullptr, nullptr); bottomRegistered = false; }
         if (instActive) { removeInstPanels(); }
@@ -3286,7 +3404,7 @@ private:
         // tool row
         if (ImGui::SmallButton(CONCAT("+ Tile##_tile_add_", name))) { addTile(); }
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Add a tile below (choose its content in the tile header)"); }
-        if (hamMode && decoder_mode == 0) {
+        if (stationsOn && decoder_mode == 0) {
             ImGui::SameLine();
             bool b = tileBottom;
             if (ImGui::Checkbox(CONCAT("Stations below##_tile_bottom_", name), &b)) {
@@ -3385,7 +3503,10 @@ private:
         float cw = (w - (cols - 1) * ImGui::GetStyle().ItemSpacing.x) / cols;
         for (int k = 0; k < 6; k++) {
             if (k % cols != 0) { ImGui::SameLine(); }
-            ImGui::BeginChild((std::string("##_bigv_") + std::to_string(k) + name).c_str(), ImVec2(cw, ImGui::GetFontSize() * 4.2f), true, ImGuiWindowFlags_NoScrollbar);
+            // tile height from its content: title row with the info button and the value in the big font
+            float th = (std::max)(ImGui::GetFontSize() * 4.2f, ImGui::GetStyle().WindowPadding.y * 2.0f + ImGui::GetFrameHeight() +
+                                  ImGui::GetStyle().ItemSpacing.y + style::bigFont->FontSize);
+            ImGui::BeginChild((std::string("##_bigv_") + std::to_string(k) + name).c_str(), ImVec2(cw, th), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             tw::TextDisabled("%s", ui_text::T(keys[k]));
             float bs = ImGui::GetFrameHeight() * 1.2f;
             ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - bs - ImGui::GetStyle().ItemSpacing.x);
@@ -3506,6 +3627,7 @@ private:
 
     // main view: -1 = the normal waterfall, otherwise an own view
     int instMainKey() {
+        if (instPage > 0 && (instMode == IM_MONITOR || instMode == IM_MEASURE)) { return 400 + instPage; }
         switch (instMode) {
         case IM_MEASURE: return instView == IV_SPECTRUM ? -1 : 100 + instView;
         case IM_DRIVE: return 200;
@@ -3546,7 +3668,7 @@ private:
         }
         // strip below the main view only in Monitor (stations / network); the trends
         // are a view of their own (recorded in the background all the time)
-        bool wantBottom = (instMode == IM_MONITOR);
+        bool wantBottom = (instMode == IM_MONITOR && instPage == 0);
         if (wantBottom && !bottomRegistered) {
             gui::mainWindow.setBottomPanel([this]() { drawInstBottom(); }, &instBottomH);
             bottomRegistered = true;
@@ -3592,6 +3714,7 @@ private:
     }
     void setInstMode(int m) {
         instMode = std::clamp(m, 0, IM_COUNT - 1);
+        instPage = 0;
         saveInstConfig();
     }
 
@@ -3787,8 +3910,23 @@ private:
         bool logging = meas.isLogging();
         std::string r = std::string(ui_text::T("Log")) + ": " + ui_text::T(logging ? "running" : "off") + "   " + tb;
         float rw = ImGui::CalcTextSize(r.c_str()).x;
+        // just saved: file name and "Open folder" left of the log state (the file
+        // name is left out if the line is too short)
+        std::string fb = ui_text::L("Open folder", "_msg_fld_" + name);
+        float bw = fileNoticeOn ? ImGui::CalcTextSize(ui_text::T("Open folder")).x + 2.0f * ImGui::GetStyle().FramePadding.x : 0.0f;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        float nw = fileNoticeOn ? ImGui::CalcTextSize(fileNoticeText.c_str()).x + sp : 0.0f;
         ImGui::SameLine();
         float x = ImGui::GetWindowContentRegionMax().x - rw - 6.0f * k;
+        if (fileNoticeOn) {
+            float xb = x - bw - 2.0f * sp;
+            bool withText = xb - nw > ImGui::GetCursorPosX();
+            if (withText) { ImGui::SetCursorPosX(xb - nw); ImGui::TextColored(tc::good(), "%s", fileNoticeText.c_str()); ImGui::SameLine(); }
+            else if (xb > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(xb); }
+            if (ImGui::SmallButton(fb.c_str())) { openFolder(fileNoticeFolder); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", fileNoticeFolder.c_str()); }
+            ImGui::SameLine();
+        }
         if (x > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(x); }
         ImGui::TextColored(logging ? tc::bad() : tc::grey(), "%s", r.c_str());
     }
@@ -3805,7 +3943,7 @@ private:
     float instSoftW() {
         static const char* keys[] = { "Monitor", "Measure", "Drive test", "Alignment", "Spectrum", "Constellation",
                                       "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath",
-                                      "Reset statistics", "Start CSV log", "Stop CSV log", "Create report", "Open log...",
+                                      "Reset statistics", "Events", "Start CSV log", "Stop CSV log", "Create report", "Open log...",
                                       "Lock cell", "Unlock cell", "Export map", "Save image", "Load drive...", "GPS...", "Cell site...", "Set reference", "Play anyway", "Cell details",
                                       "RF / Gain", "Settings", "Limits: mobile station", "Limits: base station" };
         static const char* toggles[] = { "Mute encrypted", "Hide call control", "8 points (pi/4)", "Remove I/Q offset",
@@ -3821,8 +3959,10 @@ private:
     // in the current language
     void measColWidths(float& a, float& b, float& c) {
         static const char* labels[] = { "EVM rms / peak", "Error phase / ampl.", "Residual carrier", "I/Q imbalance (IRR)",
-                                        "Mod. accuracy 10.1.3", "Carrier error", "Symbol clock", "Reference", "Level",
-                                        "Raw BER", "CRC errors", "Re-locks with slip", "Modulation", "Frequency and clock", "Reception" };
+                                        "Mod. accuracy 10.1.3", "Freq. error 10.2.2", "UL mod. accuracy", "UL mod. acc. (decisions)",
+                                        "Carrier error", "Symbol clock", "UL frequency error", "UL MS vs. BS", "Reference", "Level",
+                                        "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
+                                        "Modulation", "Frequency and clock", "Reception", "System" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
@@ -3847,7 +3987,8 @@ private:
     // ---- mini trends (Measure, below the measured values): last 10 minutes ----
     std::vector<TetraTrendPoint> miniPts;
     double miniT = 0.0;
-    void drawMiniTrends(float w) {
+    void drawMiniTrends(float w, float plotH = 0.0f) {
+        miniH = plotH > 0.0f ? plotH : ImGui::GetFontSize() * 2.2f;
         double t = playNow();
         if (t - miniT > 1.0) { miniT = t; miniPts = meas.trend().copy(time(nullptr) - 600); }
         ImGui::Spacing();
@@ -3882,7 +4023,7 @@ private:
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 0.5f * (style::valueFont->FontSize - style::baseFont->FontSize));
         ImGui::TextColored(tc::val(), "%s", vb);
         ImGui::PopFont();
-        float h = ImGui::GetFontSize() * 2.2f;
+        float h = miniH;
         ImVec2 p0 = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), ImGui::GetColorU32(ImGuiCol_FrameBg), 2.0f);
@@ -3923,7 +4064,7 @@ private:
         if (r.valid) {
             int sd = r.acpDbc[2] >= r.acpDbc[3] ? 2 : 3;
             bool lim = r.acpDbc[sd] - r.acpFloorDbc[sd] < 3.0;
-            ImGui::TextColored(lim ? tc::grey() : (r.acpDbc[sd] <= -60.0 ? tc::good() : tc::bad()), "%.1f dBc%s", r.acpDbc[sd], lim ? " *" : "");
+            ImGui::TextColored(lim ? tc::grey() : (r.acpDbc[sd] <= txaEffLimit(0) ? tc::good() : tc::bad()), "%.1f dBc%s", r.acpDbc[sd], lim ? " *" : "");
             if (lim && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("receiver limited")); }
             row("Occupied BW");
             ImGui::TextColored(tc::val(), "%.2f kHz", r.obwHz / 1000.0);
@@ -3943,13 +4084,51 @@ private:
         ImGui::EndTable();
     }
 
+    // Measure: the table of measured values has priority; the mini trends take
+    // the height that is left (plots between 1.4 and 2.2 lines), then the last
+    // analysis results. What does not fit is left out (trends are also a view of
+    // their own), so the column never scrolls. Heights of the parts without the
+    // plots come from the previous frame.
+    void drawMeasureSide(float w) {
+        // the two lines with the standard below the table only when they fit
+        drawMeasTable(w, measTableH <= 0.0f || measTableH + measNotesH <= ImGui::GetContentRegionAvail().y);
+        float avail = ImGui::GetContentRegionAvail().y;
+        float fs = ImGui::GetFontSize();
+        float hMax = fs * 2.2f, hMin = fs * 1.4f;
+        bool showRes = miniFixedH <= 0.0f || avail >= miniFixedH + 3.0f * hMin + lastResH;
+        float left = avail - (showRes ? lastResH : 0.0f);
+        bool showTrends = miniFixedH <= 0.0f || left >= miniFixedH + 3.0f * hMin;
+        if (showTrends) {
+            float ph = miniFixedH > 0.0f ? std::clamp((left - miniFixedH) / 3.0f, hMin, hMax) : hMax;
+            float y0 = ImGui::GetCursorPosY();
+            drawMiniTrends(w, ph);
+            miniFixedH = ImGui::GetCursorPosY() - y0 - 3.0f * ph;
+        }
+        if (showRes) {
+            float y0 = ImGui::GetCursorPosY();
+            drawLastResults(w);
+            lastResH = ImGui::GetCursorPosY() - y0;
+        }
+    }
+
+    // height of the plot of a view in the main view: what is left of the main
+    // view after the other parts of the view (their height from the previous
+    // frame), between minH and maxGrow x nominal; so the view fills the main view
+    // without scrolling
+    float mainFlex(float minH, float nominal, float maxGrow) {
+        float rest = mainFlexRest[std::clamp(instView, 0, (int)IV_COUNT - 1)];
+        float h = rest > 0.0f ? std::clamp(mainFlexAvail - rest - ImGui::GetStyle().ItemSpacing.y, minH, nominal * maxGrow) : nominal;
+        mainFlexUsed += h;
+        return h;
+    }
+
     // content column (far left): what belongs to the mode
     void drawInstContent() {
         ImGui::BeginChild(CONCAT("##_inst_content_", name), ImVec2(0, 0), false);
         float w = ImGui::GetContentRegionAvail().x;
         switch (instMode) {
         case IM_MONITOR: drawInstMonitorSide(w); break;
-        case IM_MEASURE: drawMeasTable(w); drawMiniTrends(w); drawLastResults(w); break;
+        case IM_MEASURE: drawMeasureSide(w); break;
         case IM_DRIVE: drawInstDriveSide(w); break;
         case IM_ALIGN: drawAlignSide(w); break;
         default: break;
@@ -3958,11 +4137,29 @@ private:
         ImGui::EndChild();
     }
     void drawInstSide() {
+        // windows whose content does not fit (would scroll) in the last frame: the
+        // instrument view has none (checked by the headless test, "inst state")
+        {
+            std::string ov;
+            for (ImGuiWindow* win : ImGui::GetCurrentContext()->Windows) {
+                if (!win->WasActive || win->Hidden) { continue; }
+                if (win->ScrollMax.x > 0.5f || win->ScrollMax.y > 0.5f) {
+                    std::string n = win->Name;
+                    size_t h = n.find("###");
+                    if (h != std::string::npos) { n = n.substr(0, h); }
+                    for (auto& c : n) { if (c == '"' || c == '\\' || (unsigned char)c < 0x20) { c = '_'; } }
+                    char b[64];
+                    snprintf(b, sizeof(b), " %.0fx%.0f", win->ScrollMax.x, win->ScrollMax.y);
+                    ov += (ov.empty() ? "" : "; ") + n + b;
+                }
+            }
+            std::lock_guard<std::mutex> lck(overflowMtx);
+            overflowList = ov;
+        }
         ImGui::BeginChild(CONCAT("##_inst_soft_", name), ImVec2(0, 0), true);
         drawSoftkeys();
         ImGui::EndChild();
         drawSettingsDialog();
-        drawCellDetailsDialog();
         drawGpsDialog();
         drawSiteDialog();
         drawMapsDialog();
@@ -3972,7 +4169,8 @@ private:
     // on: -1 plain key, 0/1 toggle (text ": ON/OFF" unless stateText is false; 1 = highlighted)
     bool softkey(const char* label, const std::string& id, int on = -1, const char* right = nullptr, bool stateText = true) {
         float w = ImGui::GetContentRegionAvail().x;
-        float h = (std::max)(ImGui::GetFrameHeight() * 1.45f, 34.0f * style::uiScale);
+        float h = softH;
+        softCount++;
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
         if (on == 1) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
         std::string txt = std::string(ui_text::T(label));
@@ -3984,6 +4182,7 @@ private:
         return r;
     }
     void softGroup(const char* txt) {
+        softGroups++;
         ImGui::Spacing();
         ImGui::TextDisabled("%s", ui_text::T(txt));
     }
@@ -4005,11 +4204,35 @@ private:
     }
     void instReport() {
         reportPath = makeReport();
-        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+        if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         else if (!reportPath.empty()) { meas.addEvent(reportPath.substr(1)); }
     }
 
+    // key height: full height (34 px) when everything fits, otherwise lower down
+    // to the normal frame height so that the column never needs to scroll; the
+    // counts of keys and group headers come from the previous frame. If even the
+    // normal height is not enough, the views of Measure collapse into one key
+    // with a selection list (compact), like a submenu of an instrument.
+    float softGroupH() const { return ImGui::GetStyle().ItemSpacing.y * 2.0f + ImGui::GetTextLineHeight(); }
     void drawSoftkeys() {
+        float hMax = (std::max)(ImGui::GetFrameHeight() * 1.45f, 34.0f * style::uiScale);
+        float hMin = ImGui::GetFrameHeight();
+        if (softCountPrev > 0) {
+            float sp = ImGui::GetStyle().ItemSpacing.y;
+            float avail = ImGui::GetContentRegionAvail().y - softGroupsPrev * softGroupH();
+            // key count with the full list of views (independent of the compact state)
+            int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? IV_COUNT - 1 : 0);
+            softCompact = instMode == IM_MEASURE && nFull * (hMin + sp) > avail;
+            int n = softCompact ? nFull - (IV_COUNT - 1) : nFull;
+            // compact and still short (Burst view at 700 px): keys a little lower
+            // than the normal frame height rather than a scrolling column
+            float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
+            softH = std::clamp(avail / n - sp, (std::min)(hFloor, hMin), hMax);
+        }
+        else { softH = hMax; }
+        softCount = 0;
+        softGroups = 0;
+        if (decoder_mode != 0 && instPage == 1) { instPage = 0; }   // no cell data without the built-in decoder
         softGroup("MODE");
         for (int i = 0; i < IM_COUNT; i++) {
             bool act = instMode == i;
@@ -4021,17 +4244,32 @@ private:
         case IM_MONITOR:
             if (softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
             if (listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
-            if (decoder_mode == 0 && softkey("Cell details", "celldet")) { cellDetailsOpen = true; }
-            if (hamMode && decoder_mode == 0) {
+            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0)) { instPage = instPage == 1 ? 0 : 1; }
+            if (stationsOn && decoder_mode == 0) {
                 if (softkey("Hide call control", "hidecc", trafficHideControl ? 1 : 0)) { trafficHideControl = !trafficHideControl; }
             }
             break;
         case IM_MEASURE:
-            for (int v = 0; v < IV_COUNT; v++) {
-                if (softkey(instViewName(v), std::string("view") + std::to_string(v), instView == v ? 1 : 0, nullptr, false)) { instView = v; saveInstConfig(); }
+            if (softCompact) {
+                std::string lbl = std::string(ui_text::T("View:")) + " " + ui_text::T(instViewName(instView)) + "  >";
+                if (softkey(lbl.c_str(), "viewsel", -1, nullptr, false)) { ImGui::OpenPopup(CONCAT("##_sk_viewsel_pop_", name)); }
+                ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+                if (ImGui::BeginPopup(CONCAT("##_sk_viewsel_pop_", name))) {
+                    for (int v = 0; v < IV_COUNT; v++) {
+                        if (ImGui::Selectable(ui_text::T(instViewName(v)), instView == v && instPage == 0)) { instView = v; instPage = 0; saveInstConfig(); }
+                    }
+                    ImGui::EndPopup();
+                }
+            }
+            else {
+                for (int v = 0; v < IV_COUNT; v++) {
+                    if (softkey(instViewName(v), std::string("view") + std::to_string(v), (instView == v && instPage == 0) ? 1 : 0, nullptr, false)) { instView = v; instPage = 0; saveInstConfig(); }
+                }
             }
             softGroup("SOFTKEYS");
             if (softkey("Reset statistics", "reset")) { meas.resetTotals(); }
+            if (softkey("Events", "events", instPage == 2 ? 1 : 0)) { instPage = instPage == 2 ? 0 : 2; }
+            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0)) { instPage = instPage == 1 ? 0 : 1; }
             switch (instView) {
             case IV_CONST:
                 if (softkey("8 points (pi/4)", "c8", constellation8 ? 1 : 0)) { constellation8 = !constellation8; config.acquire(); config.conf[name]["constellation8"] = constellation8; config.release(true); }
@@ -4065,6 +4303,10 @@ private:
             default: break;
             }
             if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            {
+                std::string rt = iqRecText();
+                if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
+            }
             if (softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
@@ -4110,12 +4352,14 @@ private:
             break;
         default: break;
         }
-        // RF / Gain and the settings at the bottom of the column
-        float h = (std::max)(ImGui::GetFrameHeight() * 1.45f, 34.0f * style::uiScale);
-        float y = ImGui::GetWindowContentRegionMax().y - 2.0f * h - ImGui::GetStyle().ItemSpacing.y;
+        // own group SETUP with RF / Gain and the settings at the bottom of the column
+        float y = ImGui::GetWindowContentRegionMax().y - softGroupH() - 2.0f * softH - ImGui::GetStyle().ItemSpacing.y;
         if (y > ImGui::GetCursorPosY()) { ImGui::SetCursorPosY(y); }
+        softGroup("SETUP");
         if (softkey("RF / Gain", "rf", rfOpen ? 1 : 0, nullptr, false)) { rfOpen = !rfOpen; }
         if (softkey("Settings", "settings")) { settingsOpen = true; }
+        softCountPrev = softCount;
+        softGroupsPrev = softGroups;
     }
 
     // ---- content of the side panel per mode ----
@@ -4123,7 +4367,8 @@ private:
         instHeader(ui_text::T("Audio"), w);
         tw::Text("%s:", ui_text::T("Audio"));
         ImGui::SameLine();
-        sigpath::sinkManager.showVolumeSlider(name, "##_inst_vol_", w - ImGui::GetCursorPosX(), 0, 2, false);
+        // width without the 2 px frame on both sides of the mute button (no sideways overflow)
+        sigpath::sinkManager.showVolumeSlider(name, "##_inst_vol_", w - ImGui::GetCursorPosX() - 2.0f * 2.0f, 0, 2, false);
         drawListen(w);
         ImGui::Spacing();
         if (decoder_mode == 0) {
@@ -4133,12 +4378,14 @@ private:
     }
 
     void drawCellCompact(float w) {
-        (void)w;
         int st = osmotetradecoder.getRxState();
         if (st != 2 || osmotetradecoder.getMcc() == 0) { tw::TextDisabled("%s", ui_text::T("no cell yet")); return; }
         const tetra_display_state* d = osmotetradecoder.getDisplay();
         ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit;
-        if (!ImGui::BeginTable(CONCAT("##_inst_cell_", name), 2, tf)) { return; }
+        if (!ImGui::BeginTable(CONCAT("##_inst_cell_", name), 2, tf, ImVec2(w, 0.0f))) { return; }
+        // value column limited to the column width: long values wrap instead of widening the table
+        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
         // values in the value font, labels in the base font
         ImGui::PushFont(style::valueFont);
         auto lbl = [&](const char* t) { ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); baseTextBesideValue(true, ui_text::T(t)); ImGui::TableSetColumnIndex(1); };
@@ -4165,8 +4412,11 @@ private:
         ImGui::TextColored(air ? tc::warn() : tc::val(), "%s", ui_text::T(air ? "encryption offered" : "no encryption"));
         if (d && d->ext_valid) {
             bool auth = ((d->ext_services >> 12) & 0x80) != 0;
+            std::string at = std::string("| ") + ui_text::T(auth ? "authentication required" : "no authentication");
+            // second line when the column is too narrow (no sideways scrolling)
             ImGui::SameLine();
-            ImGui::TextColored(tc::val(), "| %s", ui_text::T(auth ? "authentication required" : "no authentication"));
+            if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(at.c_str()).x) { ImGui::NewLine(); }
+            ImGui::TextColored(tc::val(), "%s", at.c_str());
         }
         if (d && d->sysinfo_valid) {
             lbl("Access");
@@ -4239,17 +4489,33 @@ private:
     }
 
     // ---- measured values with limit and assessment ----
-    // Limits (newest editions, checked against the texts):
-    //  EN 300 394-1 V3.3.1 7.3.1.2 / EN 300 392-2 V3.8.1 6.6.1.2: vector error rms < 10 % per burst,
-    //    peak < 30 %, residual carrier |C0| < 5 % of |S(k)| (pi/4-DQPSK), BS and MS
-    //  EN 300 394-1 7.3.2.2: frequency error BS +-0.2 ppm up to 520 MHz, +-0.1 ppm above; MS +-100 Hz
-    //  Values without a normative limit (IRR, error split, BER, CRC) are shown as guide values only.
+    // Limits (TS 100 394-1 V4.1.1 and TS 100 392-2 V3.10.1, checked against the PDFs):
+    //  TS 100 394-1 7.3.1.2 / TS 100 392-2 6.6.1.2: vector error rms < 10 % in any burst,
+    //    peak < 30 %, residual carrier |C0| < 5 % of |S(k)| in any burst (pi/4-DQPSK), BS and MS
+    //  TS 100 394-1 7.3.2.2: frequency error BS +-0.2 ppm up to 520 MHz, +-0.1 ppm above; MS +-100 Hz
+    //  The limits apply to the method of TS 100 394-1 10.1.3 ("Mod. accuracy 10.1.3"). The fast
+    //  EVM and residual carrier of the symbol extractor (decision-directed, not per burst, behind
+    //  the tracking loops) are guide values: above the limit they are marked as a warning, not
+    //  as a failure. Values without a normative limit (IRR, error split, BER, CRC) are guide values.
+    // rows left out when the table does not fit the column (1366 x 700 with the uplink
+    // rows): values without a limit first; their state still counts for the message line
+    static constexpr const char* measDropOrder[3] = { "Error phase / ampl.", "I/Q imbalance (IRR)", "Bursts/s | sync lost" };
+    int measDropN = 0;
     void measRow(const char* label, int st, const char* limit, const char* fmt, ...) {
         char buf[128];
         va_list ap;
         va_start(ap, fmt);
         vsnprintf(buf, sizeof(buf), fmt, ap);
         va_end(ap);
+        bool skip = false;
+        for (int i = 0; i < measDropN; i++) { if (strcmp(label, measDropOrder[i]) == 0) { skip = true; } }
+        if (skip) {
+            if (st > instWorst) {
+                instWorst = st;
+                if (st == ST_BAD) { instWorstText = std::string(ui_text::T(label)) + ": " + buf + "  (" + (limit ? limit : "") + ")"; }
+            }
+            return;
+        }
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0); baseTextBesideValue(true, ui_text::T(label));
         ImGui::TableSetColumnIndex(1); ImGui::PushFont(style::valueFont); ImGui::TextColored(tc::val(), "%s", buf); ImGui::PopFont();
@@ -4265,7 +4531,14 @@ private:
         ImGui::TableSetColumnIndex(0);
         ImGui::TextUnformatted(ui_text::T(t));
     }
-    void drawMeasTable(float w) {
+    void drawMeasTable(float w, bool notes = true) {
+        float ty0 = ImGui::GetCursorPosY();
+        {
+            // full height from the last frame (rows left out added back), then as many rows out as needed
+            float rowH = measTableH > 0.0f ? style::valueFont->FontSize + 2.0f * ImGui::GetStyle().CellPadding.y : 0.0f;
+            float full = measTableH + measDropN * rowH, avail = ImGui::GetContentRegionAvail().y;
+            measDropN = (rowH > 0.0f && full > avail) ? std::clamp((int)std::ceil((full - avail) / rowH), 0, 3) : 0;
+        }
         instWorst = ST_NONE;
         instWorstText.clear();
         instHeader(ui_text::T("Measured values"), w);
@@ -4283,12 +4556,13 @@ private:
         measSection("Modulation");
         if (syn) {
             float evm = compOriginOffset ? 100.0f * powf(10.0f, -m.merExclDb / 20.0f) : m.evmPct;
-            int s = (evm < 10.0f && m.evmPeakPct < 30.0f) ? ST_OK : ST_BAD;
-            measRow("EVM rms / peak", s, "10 / 30 %", "%.1f / %.0f %%", evm, m.evmPeakPct);
+            float evmPk = compOriginOffset ? m.evmPeakExclPct : m.evmPeakPct;
+            int s = (evm < 10.0f && evmPk < 30.0f) ? ST_OK : ST_WARN;   // guide value, see above
+            measRow("EVM rms / peak", s, "10 / 30 %", "%.1f / %.0f %%", evm, evmPk);
             float ph = symbolExtractor.getPhaseErrDeg(), am = symbolExtractor.getAmpErrPct();
             measRow("Error phase / ampl.", ST_NONE, ui_text::T("guide"), "%.1f %% / %.1f %%", ph * 3.14159265f / 180.0f * 100.0f, am);
             // residual carrier: 20 lg(0.05) = -26 dB
-            measRow("Residual carrier", m.iqOffsetDb < -26.0f ? ST_OK : ST_BAD, "-26 dB (5 %)", "%.1f dB", m.iqOffsetDb);
+            measRow("Residual carrier", m.iqOffsetDb < -26.0f ? ST_OK : ST_WARN, "-26 dB (5 %)", "%.1f dB", m.iqOffsetDb);   // guide value
             float irr = symbolExtractor.getImageRejectionDb();
             measRow("I/Q imbalance (IRR)", irr >= 30.0f ? ST_OK : ST_WARN, ui_text::T("guide"), "%.1f dB", irr);
         }
@@ -4299,9 +4573,26 @@ private:
         if (vemRun) {
             TetraVemResult r = vemAn.get();
             if (r.n > 0 && !std::isnan(r.rmsMean)) {
-                int s = (r.rmsMax < 0.10 && r.peakMax < 0.30 && r.c0Mean < 0.05) ? ST_OK : ST_BAD;
+                // TS 100 394-1 7.3.1.2: each limit in any burst, so the maxima over the bursts
+                int s = (r.rmsMax < 0.10 && r.peakMax < 0.30 && r.c0Max < 0.05) ? ST_OK : ST_BAD;
                 measRow("Mod. accuracy 10.1.3", s, "10 / 30 %", "%.1f / %.0f %% (%d)", r.rmsMean * 100.0, r.peakMax * 100.0, r.n);
             }
+            if (r.nFreq > 0 && !std::isnan(r.errMaxAbs)) {
+                // TS 100 394-1 7.3.2.2 / 10.2.2: every burst within the limit
+                char limTxt[24];
+                snprintf(limTxt, sizeof(limTxt), "±%.0f Hz", r.errLimitHz);
+                if (freqRef == 0) { measRow("Freq. error 10.2.2", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+                else { measRow("Freq. error 10.2.2", r.errOut == 0 ? ST_OK : ST_BAD, limTxt, "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+            }
+        }
+        TetraBurstResult br = burstRun && burstAn.isRunning() ? burstAn.get() : TetraBurstResult();
+        const TetraBurstResult::UlVem& uv = br.ulVem;
+        if (uv.on && uv.chk.n > 0) {
+            int s = (uv.chk.rmsMax < 0.10 && uv.chk.peakMax < 0.30 && uv.chk.c0Max < 0.05) ? ST_OK : ST_BAD;
+            measRow("UL mod. accuracy", s, "10 / 30 %", "%.1f / %.0f %% (%d)", uv.chk.rmsMax * 100.0, uv.chk.peakMax * 100.0, uv.chk.n);
+        }
+        if (uv.on && uv.dec.n > 0) {
+            measRow("UL mod. acc. (decisions)", ST_NONE, ui_text::T("indicative"), "%.1f / %.0f %% (%d)", uv.dec.rmsMax * 100.0, uv.dec.peakMax * 100.0, uv.dec.n);
         }
 
         measSection("Frequency and clock");
@@ -4314,6 +4605,14 @@ private:
             measRow("Symbol clock", ST_NONE, "", "%+.1f ppm", m.symbolRatePpm);
         }
         else { measRow("Carrier error", ST_NONE, "", "--"); }
+        if (uv.on && uv.n > 0) {
+            if (freqRef == 0) { measRow("UL frequency error", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", uv.freqMean, uv.freqMaxAbs); }
+            else { measRow("UL frequency error", uv.freqMaxAbs <= 100.0 ? ST_OK : ST_BAD, "±100 Hz", "%+.1f Hz (max %.0f)", uv.freqMean, uv.freqMaxAbs); }
+            if (syn && m.absErrValid && m.dlFreq > 0 && m.ulFreq > 0 && burstSt.source == 0) {
+                double sdr = m.absErrHz * (double)m.ulFreq / (double)m.dlFreq;
+                measRow("UL MS vs. BS", ST_NONE, "", "%+.1f Hz", uv.freqMean - sdr);
+            }
+        }
         static const char* refs[3] = { "internal", "external 10 MHz", "calibrated" };
         measRow("Reference", freqRef == 0 ? ST_WARN : ST_OK, "", "%s", ui_text::T(refs[std::clamp(freqRef, 0, 2)]));
 
@@ -4324,6 +4623,7 @@ private:
             measRow("Level", s, "ADC", cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f));
         }
         else { measRow("Level", ST_NONE, "", "--"); }
+        if (syn) { measRow("MER", m.merDb >= 20.0f ? ST_OK : (m.merDb >= 12.0f ? ST_WARN : ST_BAD), ui_text::T("guide"), "%.1f dB", m.merDb); }
         if (decoder_mode == 0) {
             if (m.ber >= 0.0) { measRow("Raw BER", m.ber < 1e-3 ? ST_OK : (m.ber < 1e-2 ? ST_WARN : ST_BAD), ui_text::T("guide"), "%.1e", m.ber); }
             uint32_t ok = 0, fail = 0;
@@ -4333,10 +4633,30 @@ private:
                 measRow("CRC errors", p < 1.0 ? ST_OK : (p < 5.0 ? ST_WARN : ST_BAD), ui_text::T("guide"), "%.1f %%", p);
             }
             measRow("Re-locks with slip", m.resyncSlip ? ST_BAD : ST_OK, "0", "%u", m.resyncSlip);
+            measRow("Bursts/s | sync lost", ST_NONE, "", "%u | %u", m.bursts, m.syncLostTotal);
+        }
+
+        // receiving chain: samples and audio reach the analyzer in time
+        measSection("System");
+        if (m.inputRate > 0.0) {
+            // same rule as the classic measurement section: deficit beyond the uncertainty = lost samples
+            double tol = 3.0 * m.inputRateUncPpm + 50.0;
+            bool loss = m.inputRatePpm < -tol;
+            measRow("Input rate", loss ? ST_BAD : (std::fabs(m.inputRatePpm) > tol ? ST_WARN : ST_OK), "72000 S/s", "%+.0f ±%.0f ppm", m.inputRatePpm, m.inputRateUncPpm);
+        }
+        else { measRow("Input rate", ST_NONE, "72000 S/s", "--"); }
+        {
+            double droppedS = (double)audioDecoupler.getDroppedSamples() / 8000.0;
+            measRow("Audio drops", droppedS > 0.0 ? ST_WARN : ST_OK, "", "%.1f s", droppedS);
         }
         ImGui::EndTable();
+        measTableH = ImGui::GetCursorPosY() - ty0;
+        if (!notes) { return; }
+        float ny0 = ImGui::GetCursorPosY();
         ImGui::Spacing();
-        tw::TextDisabled("EN 300 394-1 V3.3.1 7.3.1.2 / 7.3.2.2");
+        tw::TextDisabled("TS 100 394-1 V4.1.1 7.3.1.2 / 7.3.2.2");
+        tw::TextDisabled("%s", ui_text::T("EVM, residual carrier: guide values (standard: 10.1.3)"));
+        measNotesH = ImGui::GetCursorPosY() - ny0;
     }
 
     // ---- alignment: big meters with tolerance band and reference ----
@@ -4441,7 +4761,7 @@ private:
         float h = (std::max)(ImGui::GetFrameHeight() * 6.2f, 120.0f * style::uiScale);
         double fref = m.refFreqHz > 1e6 ? m.refFreqHz : 400e6;
         double hz = m.absErrValid ? m.absErrHz : m.carrierOffsetHz;
-        // frequency: BS +-0.2 ppm (+-0.1 above 520 MHz), MS +-100 Hz (EN 300 394-1 7.3.2.2)
+        // frequency: BS +-0.2 ppm (+-0.1 above 520 MHz), MS +-100 Hz (TS 100 394-1 7.3.2.2)
         double limHz = alignMs ? 100.0 : fref * (fref > 520e6 ? 0.1e-6 : 0.2e-6);
         char lt[48];
         snprintf(lt, sizeof(lt), alignMs ? "±100 Hz (MS)" : "±%.0f Hz (BS)", limHz);
@@ -4461,8 +4781,10 @@ private:
                 acpLimited = acp - r.acpFloorDbc[sd] < 3.0;
             }
         }
-        // ACP +-25 kHz, worse side; BS / MS classes 1-3: -60 dBc (table 7.2)
-        alignMeter("Adjacent channel", txaRun ? "-60 dBc (±25 kHz)" : ui_text::T("TX spectrum off"), acp, "%.1f", "dBc", -80.0, -50.0, -80.0, -60.0, alignRef.acp, txaRun && !std::isnan(acp), w, h, acpLimited);
+        // ACP +-25 kHz, worse side, against the limit set under ACP limits (default -60 dBc, table 7.2)
+        char acpLimTxt[32];
+        snprintf(acpLimTxt, sizeof(acpLimTxt), "%.0f dBc (±25 kHz)", txaEffLimit(0));
+        alignMeter("Adjacent channel", txaRun ? acpLimTxt : ui_text::T("TX spectrum off"), acp, "%.1f", "dBc", -80.0, -50.0, -80.0, (double)txaEffLimit(0), alignRef.acp, txaRun && !std::isnan(acp), w, h, acpLimited);
         if (!txaRun) {
             if (ImGui::SmallButton(ui_text::L("Start TX spectrum analysis", "_inst_txa_" + name).c_str())) { txaRun = true; saveTxaConfig(); }
         }
@@ -4513,6 +4835,9 @@ private:
             instWorst = ok ? ST_OK : ST_BAD;
         }
         ImGui::Spacing();
+        instHeader(ui_text::T("SDR calibration"), w);
+        drawCalibrateRow(this, meas.get());
+        ImGui::Spacing();
         instHeader(ui_text::T("Procedure"), w);
         tw::TextDisabled("%s", ui_text::T("1 Set reference"));
         tw::TextDisabled("%s", ui_text::T("2 Adjust (crystal, level, I/Q, supply ...)"));
@@ -4528,9 +4853,15 @@ private:
         frameWork();
         ImGui::BeginChild(CONCAT("##_inst_main_", name), ImVec2(0, 0), false);
         ImVec2 a = ImGui::GetContentRegionAvail();
-        if (instMode == IM_MEASURE) {
+        if (instPage > 0 && (instMode == IM_MONITOR || instMode == IM_MEASURE)) {
+            drawInstPage(a.x);
+        }
+        else if (instMode == IM_MEASURE) {
             instHeader(ui_text::T(instViewName(instView)), a.x);
             a = ImGui::GetContentRegionAvail();
+            float fy0 = ImGui::GetCursorPosY();
+            mainFlexAvail = a.y;
+            mainFlexUsed = 0.0f;
             switch (instView) {
             case IV_CONST: {
                 a = ImGui::GetContentRegionAvail();
@@ -4546,6 +4877,7 @@ private:
             case IV_MP: { bool was = mpRun; drawMultipath(a.x); if (was != mpRun) { saveMpConfig(); } break; }
             default: break;
             }
+            if (mainFlexUsed > 0.0f) { mainFlexRest[instView] = ImGui::GetCursorPosY() - fy0 - mainFlexUsed; }
         }
         else if (instMode == IM_DRIVE) {
             drawDriveMain();
@@ -4557,11 +4889,47 @@ private:
         ImGui::EndChild();
     }
 
+    // ---- cell details / events in the main area (softkeys), instead of a window ----
+    void drawInstPage(float w) {
+        if (instPage == 2) {
+            instHeader(ui_text::T("Events"), w);
+            drawEventsBody(this, true);
+            return;
+        }
+        instHeader(ui_text::T("Cell details"), w);
+        // sub pages instead of fold-out sections (a page never scrolls); a wide main
+        // area shows the CRC table next to the cell data, a narrow one on a page of its own
+        bool wide = w >= 640.0f * style::uiScale;
+        std::string items = std::string(ui_text::T("Cell")) + '\0' + ui_text::T("Cell parameters") + '\0' + ui_text::T("Network & neighbour cells") + '\0';
+        if (!wide) { items += std::string("CRC") + '\0'; }
+        else if (cellSubPage == 3) { cellSubPage = 0; }
+        tw::Segmented(CONCAT("_inst_cellsub_", name), &cellSubPage, items.c_str());
+        ImGui::Spacing();
+        if (cellSubPage == 1) { drawCellDetails(w, 1); return; }
+        if (cellSubPage == 2) { drawCellDetails(w, 2); return; }
+        TetraMeasSnapshot m = meas.get();
+        if (cellSubPage == 3) {
+            instHeader(ui_text::T("CRC of the logical channels"), w);
+            drawCrcTable(this, m);
+            return;
+        }
+        if (wide && ImGui::BeginTable(CONCAT("##_inst_cellpg_", name), 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            drawNetworkBody(ImGui::GetContentRegionAvail().x, false);
+            ImGui::TableSetColumnIndex(1);
+            instHeader(ui_text::T("CRC of the logical channels"), ImGui::GetContentRegionAvail().x);
+            drawCrcTable(this, m);
+            ImGui::EndTable();
+        }
+        else { drawNetworkBody(w, false); }
+    }
+
     // ---- strip below the main view ----
     void drawInstBottom() {
         float w = ImGui::GetContentRegionAvail().x;
         ImGui::BeginChild(CONCAT("##_inst_bottom_", name), ImVec2(0, 0), false);
-        if (hamMode && decoder_mode == 0) { drawSubscribersBody(w, 0); }
+        if (stationsOn && decoder_mode == 0) { drawSubscribersBody(w, 0); }
         else if (decoder_mode == 0) { drawNetworkBody(w); }
         touch::dragScroll();
         ImGui::EndChild();
@@ -4985,7 +5353,7 @@ private:
             drawGpsConnect(ImGui::GetContentRegionAvail().x);
             ImGui::Spacing();
             if (ImGui::Button(ui_text::L("TETRA radio...", "_gps_dlg_radio_" + name).c_str())) {
-                settingsPage = 11;
+                settingsPage = 13;
                 settingsOpen = true;
                 ImGui::CloseCurrentPopup();
             }
@@ -5042,15 +5410,15 @@ private:
         }
     }
 
-    void drawCellDetailsDialog() {
-        if (cellDetailsOpen) { ImGui::OpenPopup(CONCAT("Cell details###_inst_cell_dlg_", name)); cellDetailsOpen = false; }
-        ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2(vs.x * 0.55f, vs.y * 0.75f), ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        bool open = true;
-        if (ImGui::BeginPopupModal(CONCAT("Cell details###_inst_cell_dlg_", name), &open)) {
-            drawNetworkBody(ImGui::GetContentRegionAvail().x);
-            ImGui::EndPopup();
+    // stations list, name lists and the stations CSV: only for own or amateur
+    // radio networks (subscriber identities)
+    void drawStationsSwitch() {
+        if (ImGui::Checkbox(ui_text::L("Stations list and name lookup", "_tetra_stations_" + name).c_str(), &stationsOn)) {
+            config.acquire(); config.conf[name]["stationsOn"] = stationsOn; config.release(true);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Stations and talk groups, names from the name lists, stations CSV log.\n"
+                                               "Only in your own or amateur radio networks."));
         }
     }
 
@@ -5096,16 +5464,213 @@ private:
         }
     }
 
-    // RF / Gain: the SDR source section in a small window that stays open
-    // next to the measurement (the gain is needed often in operation)
+    // ---- I/Q recording with the recorder module ----
+    // instance of the recorder module ("" if there is none)
+    static std::string recorderInstance() {
+        for (auto& [n, inst] : core::moduleManager.instances) {
+            if (inst.module.info && std::string(inst.module.info->name) == "recorder") { return n; }
+        }
+        return "";
+    }
+    static bool recorderOn(const std::string& n) {
+        return !n.empty() && core::moduleManager.instanceEnabled(n) && core::modComManager.interfaceExists(n);
+    }
+    // a configuration from an older version can lack the recorder: create it ("Recorder")
+    // or switch it on, and keep the instances in the configuration like the Module Manager
+    bool ensureRecorder() {
+        std::string n = recorderInstance();
+        if (n.empty()) {
+            n = "Recorder";
+            if (core::moduleManager.instances.count(n) || core::moduleManager.createInstance(n, "recorder")) {
+                recorderErr = "The recorder module is not installed.";
+                return false;
+            }
+            core::moduleManager.postInit(n);
+        }
+        else if (!core::moduleManager.instanceEnabled(n)) { core::moduleManager.enableInstance(n); }
+        core::configManager.acquire();
+        json instances;
+        for (auto& [nm, inst] : core::moduleManager.instances) {
+            instances[nm]["module"] = inst.module.info->name;
+            instances[nm]["enabled"] = inst.instance->isEnabled();
+        }
+        core::configManager.conf["moduleInstances"] = instances;
+        core::configManager.release(true);
+        recorderErr.clear();
+        return true;
+    }
+    // softkey: start (baseband, settings of the recorder) or stop
+    void iqRecToggle() {
+        std::string n = recorderInstance();
+        if (iqRec.recording && recorderOn(n)) {
+            core::modComManager.callInterface(n, RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped");
+            return;
+        }
+        if (!ensureRecorder()) { meas.addEvent("I/Q recording: " + recorderErr); return; }
+        n = recorderInstance();
+        RecorderStatus st;
+        if (!recorderOn(n)) { meas.addEvent("I/Q recording: recorder not available"); return; }
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (!st.folderValid) {
+            meas.addEvent("I/Q recording: choose an existing folder (Settings > Audio & recording)");
+            settingsPage = 3;
+            settingsOpen = true;
+            return;
+        }
+        int mode = RECORDER_MODE_BASEBAND;
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_SET_MODE, &mode, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_START, nullptr, nullptr);
+        core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &st);
+        if (st.recording) {
+            char b[96];
+            snprintf(b, sizeof(b), "I/Q recording started (%.3f MS/s)", st.samplerate / 1e6);
+            meas.addEvent(b);
+        }
+        else { meas.addEvent("I/Q recording: could not start (folder writable? SDR running?)"); }
+    }
+    // every frame: state for the softkey; stops before the 4 GB limit of a WAV file
+    void iqRecLoop() {
+        int req = iqRecReq.exchange(0);
+        auto poll = [&]() {
+            iqRec = RecorderStatus();
+            std::string n = recorderInstance();
+            if (recorderOn(n)) { core::modComManager.callInterface(n, RECORDER_IFACE_CMD_GET_STATUS, nullptr, &iqRec); }
+        };
+        poll();
+        if ((req == 1 && !iqRec.recording) || (req == 2 && iqRec.recording)) { iqRecToggle(); poll(); }
+        // WAV: 32-bit sizes in the header (4 GiB); stop with some margin
+        if (iqRec.recording && iqRec.bytes >= 4000000000ull) {
+            core::modComManager.callInterface(recorderInstance(), RECORDER_IFACE_CMD_STOP, nullptr, nullptr);
+            meas.addEvent("I/Q recording stopped at the 4 GB limit of a WAV file");
+            iqRec.recording = false;
+        }
+        iqRecOn = iqRec.recording;
+        iqRecAvail = recorderOn(recorderInstance());
+    }
+    // softkey text right of the label: running time and size
+    std::string iqRecText() {
+        if (!iqRec.recording && iqRec.packing) {
+            char b[48];
+            snprintf(b, sizeof(b), ui_text::T("packing %.0f %%"), 100.0f * iqRec.packProgress);
+            return b;
+        }
+        if (!iqRec.recording || iqRec.samplerate <= 0.0) { return ""; }
+        int sec = (int)(iqRec.samples / iqRec.samplerate);
+        char b[48];
+        snprintf(b, sizeof(b), "%02d:%02d  %.2f GB", sec / 60, sec % 60, iqRec.bytes / 1e9);
+        return b;
+    }
+
+    // ---- storage folders: open them in the file manager ----
+    // a folder that does not exist yet is created first (the file manager would fail)
+    void openFolder(const std::string& dir) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        opener.open(dir);
+    }
+    // "Open folder" and "Copy path" under a folder selection (Settings)
+    void folderButtons(const std::string& dir, const char* id) {
+        if (ImGui::SmallButton(ui_text::L("Open folder", std::string("_fld_open_") + id + name).c_str())) { openFolder(dir); }
+        if (tw::SameSmallButton(ui_text::L("Copy path", std::string("_fld_copy_") + id + name).c_str())) { ImGui::SetClipboardText(dir.c_str()); }
+        if (opener.getState() == ExternalOpener::FAILED && opener.lastTarget() == dir) {
+            tw::TextColored(tc::bad(), "%s %s", ui_text::T("Could not open the folder:"), opener.message().c_str());
+        }
+    }
+    // manual (PDF, German / English) in the resources folder: res/manual on Windows,
+    // usr/share/sdrpp/manual in the AppImage; opened in the language of the interface,
+    // otherwise the other language; without the PDF the release page of this version
+    void openManual() {
+        core::configManager.acquire();
+        std::string res = core::configManager.conf.contains("resourcesDirectory") ? core::configManager.conf["resourcesDirectory"].get<std::string>() : std::string();
+        core::configManager.release();
+        bool de = ui_text::lang() == ui_text::DE;
+        std::error_code ec;
+        for (const char* f : { de ? "manual_de.pdf" : "manual_en.pdf", de ? "manual_en.pdf" : "manual_de.pdf" }) {
+            if (res.empty()) { break; }
+            std::filesystem::path p = std::filesystem::absolute(std::filesystem::path(res) / "manual" / f, ec);
+            if (!ec && std::filesystem::is_regular_file(p, ec)) { opener.open(p.string()); return; }
+        }
+        std::string v = TETRA_PLUGIN_VERSION;
+        std::string tag = "v" + v + (v.find("-test") != std::string::npos ? "" : "-beta");
+        opener.open("https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/releases/tag/" + tag);
+    }
+
+    // message line: what was just saved, with "Open folder" (30 s); after a CSV log
+    // or an I/Q recording ends (however it was stopped) and after a report
+    void setFileNotice(const char* what, const std::string& path) {
+        std::filesystem::path p(path);
+        fileNoticeText = std::string(ui_text::T(what)) + " " + p.filename().string();
+        fileNoticeFolder = p.parent_path().string();
+        fileNoticeT = std::chrono::steady_clock::now();
+        fileNoticeOn = true;
+    }
+    void fileNoticeLoop() {
+        bool logging = meas.isLogging();
+        if (logging) { fileNoticeLog = meas.getLogPath(); }
+        else if (fileNoticeLogging && !fileNoticeLog.empty()) { setFileNotice("CSV log saved:", fileNoticeLog); }
+        fileNoticeLogging = logging;
+        if (fileNoticeRec && !iqRec.recording && !iqRec.file.empty()) { setFileNotice("I/Q recording saved:", iqRec.file); }
+        fileNoticeRec = iqRec.recording;
+        // lossless packing after the stop (recorder): progress while it runs, then the result
+        if (iqRec.packDone > fileNoticePackDone && !iqRec.packFile.empty()) {
+            std::string fn = std::filesystem::path(iqRec.packFile).filename().string();
+            if (iqRec.packError.empty()) {
+                setFileNotice("I/Q recording packed:", iqRec.packFile);
+                meas.addEvent("I/Q recording packed: " + fn);
+            }
+            else {
+                setFileNotice("Packing failed, WAV kept:", iqRec.packFile);
+                meas.addEvent("I/Q recording: packing failed (" + iqRec.packError + "), WAV kept: " + fn);
+            }
+        }
+        fileNoticePackDone = iqRec.packDone;
+        if (iqRec.packing && !iqRec.recording) {
+            char b[96];
+            snprintf(b, sizeof(b), ui_text::T("Packing I/Q recording: %.0f %%"), 100.0f * iqRec.packProgress);
+            fileNoticeText = b;
+            if (!iqRec.file.empty()) { fileNoticeFolder = std::filesystem::path(iqRec.file).parent_path().string(); }
+            fileNoticeT = std::chrono::steady_clock::now();
+            fileNoticeOn = true;
+        }
+        if (fileNoticeOn && std::chrono::steady_clock::now() - fileNoticeT > std::chrono::seconds(30)) { fileNoticeOn = false; }
+        fileNoticeShown = fileNoticeOn;
+    }
+
+    // RF / Gain: what is needed often in operation, in a small window that stays
+    // open next to the measurement: the RF gain and AFC & level with their live
+    // values. The SDR itself (source, device, sample rate) is set in Settings > SDR.
     void drawRfWindow() {
         if (!rfOpen) { return; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2(420.0f * style::uiScale, (std::min)(vs.y * 0.7f, 620.0f * style::uiScale)), ImGuiCond_FirstUseEver);
+        // fixed width, the height follows the content (never scrolls)
+        ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f * style::uiScale, 0.0f), ImVec2(420.0f * style::uiScale, vs.y));
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.3f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.0f));
         std::string title = std::string(ui_text::T("RF / Gain")) + "###_inst_rf_" + name;
-        if (ImGui::Begin(title.c_str(), &rfOpen, ImGuiWindowFlags_NoCollapse)) {
-            if (!gui::menu.drawEntry("Source")) { tw::TextDisabled("not available"); }
+        if (ImGui::Begin(title.c_str(), &rfOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+            float w = ImGui::GetContentRegionAvail().x;
+            instHeader(ui_text::T("RF gain"), w);
+            SourceGainInterface* g = findGainInterface();
+            if (g && g->gainControllable() && g->gainStepCount() > 1) {
+                // the gain steps of the SDR (same control as in its own settings)
+                int st = g->gainStep();
+                std::string lbl;
+                for (char c : g->gainLabel(st)) { lbl += c; if (c == '%') { lbl += '%'; } }   // as format string
+                bool locked = autoGain;
+                if (locked) { style::beginDisabled(); }
+                ImGui::SetNextItemWidth(w);
+                if (ImGui::SliderInt(CONCAT("##_inst_rf_gain_", name), &st, 0, g->gainStepCount() - 1, lbl.c_str())) { g->setGainStep(st); }
+                if (locked) { style::endDisabled(); }
+                if (locked) { tw::TextDisabled("%s", ui_text::T("Set by the auto RF gain")); }
+            }
+            else if (g) { tw::TextDisabled("(hardware AGC on / not running)"); }
+            else {
+                // sources without gain interface: their own settings (gain controls there)
+                sigpath::sourceManager.showSelectedMenu();
+            }
+            ImGui::Spacing();
+            instHeader(ui_text::T("AFC & level"), w);
+            drawAfcGain(w, meas.get());
         }
         ImGui::End();
     }
@@ -5113,26 +5678,38 @@ private:
     void drawSettingsDialog() {
         if (settingsOpen) { ImGui::OpenPopup(CONCAT("###_inst_settings_", name)); settingsOpen = false; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.8f), ImGuiCond_Appearing);
+        // nearly the full window height: the pages fit without scrolling also on small screens
+        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.94f), ImGuiCond_Appearing);
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         bool open = true;
         std::string title = std::string(ui_text::T("Settings")) + "###_inst_settings_" + name;
         if (!ImGui::BeginPopupModal(title.c_str(), &open)) { return; }
         if (settingsCloseReq.exchange(false)) { ImGui::CloseCurrentPopup(); }
-        static const char* pages[] = { "Display & operation", "SDR & calibration", "Audio & recording", "Logging & report",
-                                       "Limits & alarms", "Modules", "Network: ETSI / amateur radio", "Duplex tables",
-                                       "Name lists", "Decoder / NETSYMS", "GPS receiver", "TETRA radio" };
+        // pages short enough for the dialog without scrolling (also at 1366 x 768)
+        // in groups: the device, the measurement, the application (TETRA), rarely needed
+        static const char* pages[] = { "Display & operation", "Spectrum & waterfall", "SDR", "Audio & recording", "Station & time",
+                                       "Calibration & reference", "Limits & alarms", "Logging & report",
+                                       "Duplex tables", "Name lists", "Decoder / NETSYMS",
+                                       "Modules", "GPS receiver", "TETRA radio" };
         // order in the list (GPS and radio beside the SDR); the numbers stay those of the remote control
-        static const int order[] = { 0, 1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9 };
+        static const int order[] = { 0, 1, 2, 12, 13, 3, 4, 5, 6, 7, 8, 9, 10, 11 };
+        static const struct { int first; const char* title; } groups[] = { { 0, "Device" }, { 5, "Measurement" }, { 8, "Application TETRA" }, { 11, "Advanced" } };
         const int nPages = (int)(sizeof(order) / sizeof(order[0]));
         float navW = (std::max)(190.0f * style::uiScale, ImGui::GetFontSize() * 14.0f);
         ImGui::BeginChild(CONCAT("##_inst_set_nav_", name), ImVec2(navW, 0), true);
         for (int oi = 0; oi < nPages; oi++) {
             int i = order[oi];
-            if (i == 0) { ImGui::TextDisabled("%s", ui_text::T("Device")); }
-            if (i == 6) { ImGui::Spacing(); ImGui::TextDisabled("%s", ui_text::T("Application TETRA")); }
+            for (const auto& g : groups) {
+                if (g.first != i) { continue; }
+                if (oi > 0) { ImGui::Spacing(); }
+                ImGui::TextDisabled("%s", ui_text::T(g.title));
+            }
             if (ImGui::Selectable(ui_text::L(pages[i], std::string("_inst_setp_") + std::to_string(i) + name).c_str(), settingsPage == i)) { settingsPage = i; }
         }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (ImGui::Button((std::string("?  ") + ui_text::T("Manual") + " (F1)##_inst_set_manual_" + name).c_str(), ImVec2(-1.0f, 0.0f))) { openManual(); }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
@@ -5154,64 +5731,97 @@ private:
                 saveInstConfig();
                 if (classic) { gui::mainWindow.showMenu = true; }
             }
-            coreSection("Display", "Display", true);
             coreSection("Theme", "Theme", true);
             break;
         }
         case 1:
-            coreSection("Source", "SDR source", true);
-            coreSection(nullptr, "AFC & level", true);
-            drawAfcGain(w, m);   // includes the SDR advice line
-            // level calibration, frequency reference, "Calibrate SDR", events
-            // (the measurement section of the classic layout)
-            coreSection(nullptr, "Calibration & reference", true);
-            drawMeasurements(this, w);
+            // long section of SDR++: closer lines so that it fits also on small screens
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1.0f * style::uiScale));
+            coreSection("Display", "Spectrum & waterfall", true);
+            ImGui::PopStyleVar();
             break;
         case 2:
-            coreSection("Sinks", "Audio output", true);
-            if (gui::menu.entryInstance("Recorder")) { coreSection("Recorder", "Recording", true); }
+            // the SDR itself: source, its own settings, IQ correction, offset,
+            // decimation; gain, AFC and level are in the RF / Gain window
+            coreSection(nullptr, "SDR source", true);
+            sourcemenu::drawSelect();
+            sigpath::sourceManager.showSelectedMenu();
+            sourcemenu::drawFrontEnd();
             break;
-        case 3:
+        case 3: {
+            coreSection("Sinks", "Audio output", true);
+            // the recording section is always there; without a (switched on) recorder a button
+            std::string rn = recorderInstance();
+            if (recorderOn(rn)) {
+                coreSection(rn.c_str(), "Recording", true);
+                if (!iqRec.folder.empty()) { folderButtons(iqRec.folder, "rec"); }
+            }
+            else {
+                coreSection(nullptr, "Recording", true);
+                tw::TextDisabled("%s", ui_text::T("The recorder module is off."));
+                if (ImGui::Button(ui_text::L("Switch the recorder on", "_inst_recon_" + name).c_str())) { ensureRecorder(); }
+                if (!recorderErr.empty()) { tw::TextColored(tc::warn(), "%s", recorderErr.c_str()); }
+            }
+            break;
+        }
+        case 4:
+            coreSection(nullptr, "Operator and time correction", true);
+            sourcemenu::drawStation();
+            break;
+        case 5:
+            // settings only; the live values are in Measure, "Calibrate SDR" in Alignment
+            coreSection(nullptr, "Calibration & reference", true);
+            drawLevelCal(this, w);
+            drawFreqRefRow(this, w);
+            break;
+        case 6:
+            drawAlarms(w);
+            ImGui::Separator();
+            tw::TextDisabled("ACP limits and the burst time mask are set in their views (Measure).");
+            break;
+        case 7:
             tw::Text("Log folder:");
             if (logFolder.render("##_inst_logdir_" + name) && logFolder.pathIsValid()) {
                 config.acquire();
                 config.conf[name]["logPath"] = logFolder.path;
                 config.release(true);
             }
+            folderButtons(logFolder.expandString(logFolder.path), "log");
             ImGui::Separator();
             drawReport(w);
             break;
-        case 4:
-            drawAlarms(w);
-            ImGui::Separator();
-            tw::TextDisabled("ACP limits and the burst time mask are set in their views (Measure).");
-            break;
-        case 5: drawModulesPage(); break;
-        case 6:
+        case 8:
             {
+                // the only difference between ETSI and amateur radio operation
                 int hm = hamMode ? 1 : 0;
+                tw::Text("%s", ui_text::T("Duplex table:")); tw::SameNext();
                 if (tw::Segmented(CONCAT("_inst_netmode_", name), &hm, "ETSI\0Amateur radio\0")) {
                     hamMode = (hm == 1); applyDuplexMode();
                     config.acquire(); config.conf[name]["hamMode"] = hamMode; config.release(true);
                 }
+                ImGui::Spacing();
             }
+            drawDuplexEditor(w);
             break;
-        case 7: drawDuplexEditor(w); break;
-        case 8:
-            if (hamMode && decoder_mode == 0) { drawSubscribersBody(w, 3); }
-            else { tw::TextDisabled("Only in amateur radio mode."); }
-            break;
-        case 10:
+        case 12:
             drawPositionSource(w);
             ImGui::Separator();
             tw::TextDisabled("%s", ui_text::T("GPS mouse (NMEA)"));
             drawGpsConnect(w);
             break;
-        case 11: drawRadioPage(w); break;
+        case 13: drawRadioPage(w); break;
         case 9:
+            drawStationsSwitch();
+            ImGui::Spacing();
+            // settings only; the stations themselves are in the Monitor strip
+            if (stationsOn) { drawNameListButtons(w); }
+            else { tw::TextDisabled("%s", ui_text::T("Stations list is off.")); }
+            break;
+        case 10:
             tw::TextDisabled("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off.");
             drawNetsyms(w);
             break;
+        case 11: drawModulesPage(); break;
         default: break;
         }
         ImGui::EndChild();
@@ -5224,6 +5834,8 @@ private:
         // offset-free EVM as well (EVM = 10^(-MER/20))
         float evm = compOriginOffset ? 100.0f * powf(10.0f, -m.merExclDb / 20.0f) : m.evmPct;
         bool good = m.valid && m.symSync && evm <= TetraConstellationView::RMS_LIMIT * 100.0f;
+        float evmPk = compOriginOffset ? m.evmPeakExclPct : m.evmPeakPct;
+        constView.peakWarn = good && evmPk >= TetraConstellationView::PEAK_LIMIT * 100.0f;
         constView.legendEvm = m.valid ? evm : NAN;
         constView.legendWhat = compOriginOffset ? "EVM w/o I/Q offset" : "EVM";
         // Colours follow the theme if it defines "Constellation*" keys (e.g. "RoSc light", "RoSc dark")
@@ -5241,8 +5853,12 @@ private:
             take("ConstellationRmsRing", p.rmsRing);
             take("ConstellationMarker", p.marker);
             take("ConstellationDotGood", p.dotGood);
+            take("ConstellationDotWarn", p.dotWarn);
             take("ConstellationDotBad", p.dotBad);
             take("ConstellationText", p.text);
+            take("ConstellationIdeal", p.ideal);
+            take("ConstellationLegendGood", p.legendGood);
+            take("ConstellationLegendBad", p.legendBad);
             constView.pal = p;
         }
         constView.draw(CONCAT("##_tetra_cview_", name), ImVec2(width, width), constellation8, good, m.symSync);
@@ -5298,7 +5914,10 @@ private:
         return buf;
     }
 
-    void drawCellDetails(float menuWidth) {
+    // part 0: both sections as tree nodes (classic layout); part 1 only the cell
+    // parameters, part 2 only the network broadcast (instrument view, one page
+    // each, the neighbour cells paged)
+    void drawCellDetails(float menuWidth, int part = 0) {
         const tetra_display_state* d = osmotetradecoder.getDisplay();
         if (!d) { return; }
         ImVec4 val = tc::val();
@@ -5313,7 +5932,7 @@ private:
         };
         ImGuiTableFlags tf = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
 
-        if (ImGui::TreeNode(CONCAT("Cell parameters (SYNC / SYSINFO)##_tetra_cellp_", name))) {
+        if (part == 1 || (part == 0 && ImGui::TreeNode(CONCAT("Cell parameters (SYNC / SYSINFO)##_tetra_cellp_", name)))) {
             if (!d->sync_valid && !d->sysinfo_valid) { tw::TextDisabled("no SYNC / SYSINFO received yet"); }
             else if (ImGui::BeginTable(CONCAT("##_tetra_cellt_", name), 2, tf)) {
                 static const float offKHz[4] = { 0.0f, 6.25f, -6.25f, 12.5f };
@@ -5338,7 +5957,9 @@ private:
                 }
                 if (d->sync_valid) {
                     row("Cell load (SYNC)", "Cell service level from D-MLE-SYNC.", "%s", cellLoadName(d->cell_load_sync));
-                    row("Air interface", "System code from SYNC: 0 = ETS 300 392-2 ed. 1, 1 = EN 300 392-2 V2.3.2+,\n2 = V3.1.1+ (Release 2), 10..15 = DMO.", "code %d", d->system_code);
+                    row("Air interface", "System code from SYNC (TS 100 392-2 table 21.76): 0 = ETS 300 392-2 ed. 1\n"
+                        "(no security), 1 = ed. 1 with EN 300 392-7 V2.1.1, 2 = EN 300 392-2 V2.3.2 to V2.6.1,\n"
+                        "3 = from V3.1.1 (Release 2), 8..9 = reserved, 10..15 = direct mode (DMO).", "code %d", d->system_code);
                     row("Sharing mode", "Whether the carrier / MCCH is shared between several cells.", "%s", sharing[d->sharing_mode & 3]);
                     if (d->sharing_mode == 2) {
                         row("Reserved frames", "MCCH sharing: frames reserved for this cell per two multiframes.", "%d", resFrames[d->ts_reserved_frames & 7]);
@@ -5351,10 +5972,10 @@ private:
                 }
                 ImGui::EndTable();
             }
-            ImGui::TreePop();
+            if (part == 0) { ImGui::TreePop(); }
         }
 
-        if (ImGui::TreeNode(CONCAT("Network broadcast & neighbour cells##_tetra_nb_", name))) {
+        if (part == 2 || (part == 0 && ImGui::TreeNode(CONCAT("Network broadcast & neighbour cells##_tetra_nb_", name)))) {
             int64_t now = (int64_t)time(nullptr);
             if (!d->nwrk_count) {
                 tw::TextDisabled("no D-NWRK-BROADCAST received yet");
@@ -5382,6 +6003,10 @@ private:
                 }
                 if (d->n_neigh > 0) {
                     tw::Text("Neighbour cells: %d", d->n_neigh);
+                    int nN = (std::min)(d->n_neigh, 16);
+                    const std::string pgId = "nb" + name;
+                    ListPage lp = part == 2 ? listPage(pgId, nN, listRowsFit(ImGui::GetContentRegionAvail().y, nN, false)) : ListPage{ 0, nN };
+                    if (part == 2) { pageBar(pgId, lp, true); }
                     if (ImGui::BeginTable(CONCAT("##_tetra_neigh_", name), 7, tf | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable)) {
                         ImGui::TableSetupColumn("Cell");
                         ImGui::TableSetupColumn("DL MHz");
@@ -5391,7 +6016,7 @@ private:
                         ImGui::TableSetupColumn("Age");
                         ImGui::TableSetupColumn("");
                         ImGui::TableHeadersRow();
-                        for (int i = 0; i < d->n_neigh && i < 16; i++) {
+                        for (int i = lp.first; i < lp.first + lp.count; i++) {
                             const auto& n = d->neigh[i];
                             int band = n.has_ext ? n.band : d->freq_band;
                             int off = n.has_ext ? n.offset : d->freq_offset;
@@ -5422,14 +6047,16 @@ private:
                             }
                         }
                         ImGui::EndTable();
+                        if (part == 2) { pageWheel(pgId, lp); }
                     }
                 }
             }
-            ImGui::TreePop();
+            if (part == 0) { ImGui::TreePop(); }
         }
     }
 
-    void drawNetworkBody(float menuWidth) {
+    // details: with the two sections of drawCellDetails (classic layout, strip)
+    void drawNetworkBody(float menuWidth, bool details = true) {
         TetraDemodulatorModule* _this = this;
         ImGui::BoxIndicator(ImGui::GetFontSize()*2, _this->symbolExtractor.sync ? IM_COL32(5, 230, 5, 255) : IM_COL32(230, 5, 5, 255));
         tw::SameText(" Sync");
@@ -5499,11 +6126,11 @@ private:
             else { tw::SameTextColored(tc::warn(), "offered"); }
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("From the cell broadcast (D-MLE-SYSINFO air interface encryption service,\n"
-                                  "CCK identifier in SYSINFO, EN 300 392-2). This program does NOT decrypt:\n"
+                                  "CCK identifier in SYSINFO, TS 100 392-2). This program does NOT decrypt:\n"
                                   "encrypted messages and calls are only marked as encrypted.");
             }
             // Security information in the extended services broadcast of SYSINFO
-            // (EN 300 392-2 table 21.67, EN 300 392-7 V3.5.1 A.8.77 table A.104)
+            // (TS 100 392-2 table 21.67, TS 100 392-7 V4.2.1 A.8.77 table A.104)
             // The option field of SYSINFO rotates (multiframe definitions, access code,
             // extended services), so the value is kept and the line is always there:
             // a line that comes and goes moves everything below it.
@@ -5521,7 +6148,7 @@ private:
                     if (!sc3) { tw::SameTextColored(tc::val(), " (SCKN %u)", si & 0x1f); }
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Security information element of the cell (EN 300 392-7 A.8.77):\n"
+                    ImGui::SetTooltip("Security information element of the cell (TS 100 392-7 A.8.77):\n"
                                       "authentication, security class 1 support, class 2 (static cipher key)\n"
                                       "or class 3 (dynamic / common cipher keys)%s.\nLast received %lds ago.", sc3 ? "" : ", SCK number",
                                       (long)(time(nullptr) - ds->ext_rx_time));
@@ -5531,14 +6158,16 @@ private:
             if (ds && ds->ksg_valid) {
                 long ago = (long)(time(nullptr) - ds->ksg_rx_time);
                 char alg[48];
-                if (ds->ksg_number < 4) { snprintf(alg, sizeof(alg), "TEA%d", ds->ksg_number + 1); }
-                else { snprintf(alg, sizeof(alg), "%s %d", ds->ksg_number >= 8 ? "proprietary" : "reserved", ds->ksg_number); }
+                // TS 100 392-7 V4.2.1 A.8.41, table A.73: 0..6 TEA1..TEA7, 7 reserved,
+                // 8..11 proprietary, 12..15 reserved (proprietary before V4.1.1)
+                if (ds->ksg_number < 7) { snprintf(alg, sizeof(alg), "TEA%d", ds->ksg_number + 1); }
+                else { snprintf(alg, sizeof(alg), "%s %d", (ds->ksg_number >= 8 && ds->ksg_number <= 11) ? "proprietary" : "reserved", ds->ksg_number); }
                 tw::Text("Algorithm:");
                 tw::SameTextColored(tc::warn(), "%s, security class %d", alg, ds->ksg_sec_class);
                 tw::SameTextDisabled("(seen %lds ago)", ago);
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("KSG number from the ciphering parameters of a D-LOCATION UPDATE COMMAND\n"
-                                      "(EN 300 392-7 A.8.12 / A.8.41). Indication only - nothing is decrypted.");
+                                      "(TS 100 392-7 A.8.12 / A.8.41). Indication only - nothing is decrypted.");
                 }
             }
             else if (air) {
@@ -5555,7 +6184,7 @@ private:
         if(dec_st != 2) {
             style::endDisabled();
         }
-        drawCellDetails(menuWidth);
+        if (details) { drawCellDetails(menuWidth); }
     }
 
     // ---------------- TX analysis (spectrum, adjacent channel power) ----------------
@@ -5583,11 +6212,21 @@ private:
         config.conf[name]["txaFft"] = txaFftIdx;
         config.conf[name]["txaAvg"] = txaAvg;
         config.conf[name]["txaLimits"] = json::array({ txaLimit[0], txaLimit[1], txaLimit[2] });
+        config.conf[name]["txaPowerKnown"] = txaPowerKnown;
+        config.conf[name]["txaPowerDbm"] = txaPowerDbm;
         config.release(true);
     }
 
+    // ACP limit at 25 / 50 / 75 kHz (i = 0..2); TS 100 394-1 7.1.3.2: no requirement
+    // below -36 dBm, applied to the transmit power entered under ACP limits
+    float txaEffLimit(int i) const {
+        float l = txaLimit[i];
+        if (txaPowerKnown) { l = (std::max)(l, -36.0f - txaPowerDbm); }
+        return l;
+    }
+
     void drawTxaSpectrum(const TxAnalysisResult& r, float width, double rxDcHz) {
-        const float h = 230.0f * style::uiScale;
+        const float h = instUi ? mainFlex(90.0f * style::uiScale, 230.0f * style::uiScale, 3.0f) : 230.0f * style::uiScale;
         ImGuiWindow* window = ImGui::GetCurrentWindow();
         if (window->SkipItems) { return; }
         ImVec2 p0 = window->DC.CursorPos;
@@ -5656,7 +6295,7 @@ private:
                 double w = TxMath::rcWeight(f);
                 double db = w > 1e-12 ? r.inbandDensityDb + 10.0 * std::log10(w) : bot;
                 ImVec2 pt(X(f), Y(db));
-                if (have) { dl->AddLine(prev, pt, pal.dotGood, 1.0f); }
+                if (have) { dl->AddLine(prev, pt, pal.ideal ? pal.ideal : pal.dotGood, 1.0f); }
                 prev = pt;
                 have = true;
             }
@@ -5757,6 +6396,17 @@ private:
         };
         tw::Text("Channel power:"); tw::SameTextColored(val, "%.1f dBFS", r.chanPowerDbfs);
         tw::SameTextDisabled("(%d avg)", r.averages);
+        if (r.acpBursts > 0) {
+            tw::Text("ACP:"); tw::SameTextColored(r.acpBursts >= 200 ? good : val, "TS 100 394-1 8.3, %d/200 bursts", r.acpBursts);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Average power through the TETRA filter in the adjacent channels during the\n"
+                                  "useful part (SN0 .. SNmax) of normal downlink bursts with training sequence 1,\n"
+                                  "over the last 200 bursts, relative to the power of the useful part at the\n"
+                                  "symbol times (8.1). Spectrum values (all bursts): %.1f / %.1f dBc at -/+25 kHz.",
+                                  r.acpSpecDbc[2], r.acpSpecDbc[3]);
+            }
+        }
+        else { tw::Text("ACP:"); tw::SameTextColored(warn, "%s", ui_text::T("from the spectrum (no normal downlink bursts found)")); }
         if (ImGui::BeginTable(CONCAT("##_tetra_acp_", name), 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("ACP");
             ImGui::TableSetupColumn("lower dBc");
@@ -5769,29 +6419,60 @@ private:
                 int lo = 2 - i, hi = 3 + i;
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(lbl[i]);
-                ImGui::TableSetColumnIndex(1); acpCell(r.acpDbc[lo], r.acpFloorDbc[lo], txaLimit[i]);
-                ImGui::TableSetColumnIndex(2); acpCell(r.acpDbc[hi], r.acpFloorDbc[hi], txaLimit[i]);
-                ImGui::TableSetColumnIndex(3); tw::Text("%.0f", txaLimit[i]);
+                ImGui::TableSetColumnIndex(1); acpCell(r.acpDbc[lo], r.acpFloorDbc[lo], txaEffLimit(i));
+                ImGui::TableSetColumnIndex(2); acpCell(r.acpDbc[hi], r.acpFloorDbc[hi], txaEffLimit(i));
+                ImGui::TableSetColumnIndex(3); tw::Text("%.0f", txaEffLimit(i));
                 ImGui::TableSetColumnIndex(4); tw::TextDisabled("%.0f", (std::max)(r.acpFloorDbc[lo], r.acpFloorDbc[hi]));
             }
             ImGui::EndTable();
+        }
+        {
+            // TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be 10 dB below the
+            // limit (-70 / -80 / -80 dBc for -60 / -70 / -70 dBc); otherwise no check per the standard
+            bool floorHigh = false;
+            for (int i = 0; i < 3; i++) {
+                if ((std::max)(r.acpFloorDbc[2 - i], r.acpFloorDbc[3 + i]) > txaEffLimit(i) - 10.0f) { floorHigh = true; }
+            }
+            if (floorHigh) {
+                tw::TextColored(warn, "%s", ui_text::T("Measurement floor too high: no check per the standard"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be at least\n"
+                                      "10 dB below the limit. Values marked * are the receiver, not the transmitter.\n"
+                                      "Stronger signal at the SDR (less attenuation, more gain) without overload.");
+                }
+            }
         }
         if (ImGui::TreeNode(CONCAT("ACP limits##_tetra_acplim_", name))) {
             bool ch = false;
             ImGui::SetNextItemWidth(menuWidth * 0.3f); ch |= ImGui::InputFloat(CONCAT("25 kHz##_tetra_l25_", name), &txaLimit[0], 0, 0, "%.0f dBc");
             ImGui::SetNextItemWidth(menuWidth * 0.3f); ch |= ImGui::InputFloat(CONCAT("50 kHz##_tetra_l50_", name), &txaLimit[1], 0, 0, "%.0f dBc");
             ImGui::SetNextItemWidth(menuWidth * 0.3f); ch |= ImGui::InputFloat(CONCAT("75 kHz##_tetra_l75_", name), &txaLimit[2], 0, 0, "%.0f dBc");
-            // presets: EN 300 394-1 7.1.3.2, tables 7.1 to 7.3 (normal test conditions)
+            // presets: TS 100 394-1 7.1.3.2, tables 7.1 to 7.3 (normal test conditions)
             tw::Text("Preset:");
             if (tw::SameSmallButton(CONCAT("BS / MS class 1-3##_tetra_lp1_", name))) { txaLimit[0] = -60.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.2 (below 700 MHz): -60 / -70 / -70 dBc"); }
             if (tw::SameSmallButton(CONCAT("MS class 4/4L##_tetra_lp2_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.1 (below 700 MHz): -55 / -70 / -70 dBc"); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz##_tetra_lp3_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -65.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (75 kHz: -70 dBc for BS classes 1-3 and MS 1/1L)"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)"); }
+            if (tw::SameSmallButton(CONCAT("> 700 MHz, BS 1-3 / MS 1, 1L##_tetra_lp4_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -70.0f; ch = true; }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3 with note 1: -55 / -65 / -70 dBc"); }
+            ch |= ImGui::Checkbox(CONCAT("Transmit power known##_tetra_txapk_", name), &txaPowerKnown);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("TS 100 394-1 7.1.3.2: no requirement below -36 dBm. The limit becomes\n"
+                                  "max(limit, -36 dBm - transmit power), e.g. -66 dBc for 1 W (30 dBm).\n"
+                                  "Over the air the received level says nothing about the transmit power.");
+            }
+            if (txaPowerKnown) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(menuWidth * 0.25f);
+                if (ImGui::InputFloat(CONCAT("dBm##_tetra_txapw_", name), &txaPowerDbm, 1.0f, 3.0f, "%.1f")) { txaPowerDbm = std::clamp(txaPowerDbm, -20.0f, 60.0f); ch = true; }
+            }
             if (ch) { saveTxaConfig(); }
-            tw::TextDisabled("Average power over the useful part through the TETRA filter (RRC 0.35)\n"
-                             "at +-25 / 50 / 75 kHz (EN 300 394-1 7.1.3). Never stricter than -36 dBm.\n"
+            tw::TextDisabled("TS 100 394-1 7.1.3 / 8.3: average power through the TETRA filter (RRC 0.35)\n"
+                             "at +-25 / 50 / 75 kHz during the useful part of normal downlink bursts with\n"
+                             "training sequence 1, 200 bursts, relative to the power of the useful part.\n"
+                             "Without such bursts (e.g. uplink) the values come from the spectrum.\n"
                              "Own floor of the test system must be below -70 / -80 / -80 dBc (B.1.2.3).");
             ImGui::TreePop();
         }
@@ -5909,6 +6590,7 @@ private:
         b["transients"] = burstSt.transients;
         b["overloadCheck"] = burstSt.overloadCheck;
         b["floorSpan"] = burstSt.floorSpan;
+        b["page"] = burstSt.page;
         config.release(true);
     }
 
@@ -5942,12 +6624,35 @@ private:
         burstAn.setKnownCarrier(burstSt.source == 2 && osmotetradecoder.getRxState() == 2);
         // overload check: downlink tap on the TETRA VFO (not when the bursts are measured there)
         double dlTap = (burstSt.overloadCheck && burstSt.source != 2) ? mainVfoFreq() : 0.0;
+        {
+            // modulation accuracy of mobile station bursts: cell from the decoder (scrambling
+            // code), sample clock of the SDR from the downlink modulation accuracy if measured
+            TetraMeasSnapshot cm = meas.get();
+            double ppm = vemRun ? vemAn.get().clockPpm : NAN;
+            double sps = std::isfinite(ppm) ? etsi_vem::SPS * (1.0 + ppm * 1e-6) : 0.0;
+            burstAn.setUlVem(burstSt.station == 0, (uint16_t)cm.mcc, (uint16_t)cm.mnc, (uint8_t)cm.cc, sps);
+            // uplink values for the CSV log
+            TetraUlLog ul;
+            if (burstRun && burstAn.isRunning()) {
+                const TetraBurstResult::UlVem u = burstAn.get().ulVem;
+                if (u.on && u.n > 0) {
+                    ul.valid = true;
+                    ul.n = u.n; ul.chkN = u.chk.n; ul.decN = u.dec.n; ul.othN = u.oth.n;
+                    ul.chkRmsMax = u.chk.rmsMax; ul.chkPeak = u.chk.peakMax; ul.chkC0Max = u.chk.c0Max; ul.decRmsMax = u.dec.rmsMax;
+                    ul.freqMean = u.freqMean; ul.freqMaxAbs = u.freqMaxAbs;
+                    if (cm.absErrValid && cm.dlFreq > 0 && f > 1e6) { ul.msVsBs = u.freqMean - cm.absErrHz * f / (double)cm.dlFreq; }
+                }
+            }
+            meas.setUlLog(ul);
+        }
         burstAn.loop(enabled && burstRun, f, dlTap);
         clockCal.loop(enabled && vfo != nullptr && decoder_mode == 0, meas.get());
         chanAn.loop(enabled && mpRun && vfo != nullptr, mainVfoFreq());
         {
             TetraMeasSnapshot vm = meas.get();
-            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc);
+            // nominal frequency only when the SYSINFO belongs to this carrier (absErrValid)
+            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc,
+                       vm.absErrValid && vm.dlFreq > 0 ? (double)vm.dlFreq : 0.0);
         }
         alarmLoop();
         {
@@ -6020,11 +6725,26 @@ private:
         }
         if (ImGui::BeginTabBar(CONCAT("##_tetra_trtabs_", name))) {
             if (ImGui::BeginTabItem(CONCAT("Over time##_tetra_trt0_", name), nullptr, tabReq == 0 ? ImGuiTabItemFlags_SetSelected : 0)) {
+                // instrument view: the panels fill the main view; below 50 px per panel
+                // the note and the timeslot table below are left out instead
+                bool showTs = !trendView.fileMode;
+                if (instUi) {
+                    const float k = style::uiScale;
+                    float nh = trendView.nominalH();
+                    float minP = (nh - 18.0f * k) * (50.0f / 78.0f) + 18.0f * k;
+                    float rest = mainFlexRest[IV_TREND];
+                    float restNoTs = rest - (trTsShown ? trTsH : 0.0f);
+                    if (showTs && rest > 0.0f && trTsH > 0.0f) { showTs = mainFlexAvail - restNoTs - trTsH >= minP; }
+                    trendView.fitH = mainFlex(minP, nh, 3.0f);
+                }
                 trendView.draw("##_tetra_trplot_" + name, width, meas.trend(), constView.pal);
-                if (!trendView.fileMode) {
+                if (showTs) {
+                    float y0 = ImGui::GetCursorPosY();
                     tw::TextDisabled("Last 24 h kept in memory; longer: Start CSV log (Measurements)\nand open the file here later.");
                     drawTimeslotTable(width);
+                    trTsH = ImGui::GetCursorPosY() - y0;
                 }
+                trTsShown = showTs;
                 ImGui::EndTabItem();
             }
             bool evalTab = false;
@@ -6125,7 +6845,12 @@ private:
         bool run = burstRun;
         SourceGainInterface* g = findGainInterface();
         bool gainHeld = !autoGain || (gainHolding && !gainFollowNow()) || !(g && g->gainControllable());
-        if (burstAn.draw(name, width, constView.pal, burstSt, (double)m.ulFreq, mainVfoFreq(), levelCalEff, gainHeld, run, instUi)) {
+        TetraBurstFreqRef fref;
+        fref.freqRef = freqRef;
+        fref.dlValid = m.absErrValid;
+        fref.dlErrHz = m.absErrHz;
+        fref.dlFreqHz = (double)m.dlFreq;
+        if (burstAn.draw(name, width, constView.pal, burstSt, (double)m.ulFreq, mainVfoFreq(), levelCalEff, gainHeld, run, instUi, fref)) {
             burstRun = run;
             saveBurstConfig();
         }
@@ -6203,7 +6928,7 @@ private:
         }
     }
 
-    // modulation accuracy per EN 300 394-1 10.1.3 (own measurement path)
+    // modulation accuracy per TS 100 394-1 10.1.3 (own measurement path)
     void drawVem(float width) {
         if (decoder_mode != 0) { return; }
         ImGui::Separator();
@@ -6311,7 +7036,7 @@ private:
         tw::TextDisabled("Period: the time span chosen under Trends.");
         if (ImGui::Button(CONCAT("Create report##_tetra_rep_", name), ImVec2(width, 0))) {
             reportPath = makeReport();
-            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); }
+            if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
         }
         if (!reportPath.empty()) {
             if (reportPath[0] == '!') { tw::TextColored(tc::bad(), "%s", reportPath.c_str() + 1); }
@@ -6319,11 +7044,11 @@ private:
                 ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
                 ImGui::TextDisabled("%s", reportPath.c_str());
                 ImGui::PopTextWrapPos();
-                if (ImGui::SmallButton(CONCAT("Open##_tetra_rep_open_", name))) { opener.open(reportPath); }
-                if (tw::SameSmallButton(CONCAT("Open folder##_tetra_rep_dir_", name))) {
-                    opener.open(std::filesystem::path(reportPath).parent_path().string());
+                if (ImGui::SmallButton(ui_text::L("Open", "_tetra_rep_open_" + name).c_str())) { opener.open(reportPath); }
+                if (tw::SameSmallButton(ui_text::L("Open folder", "_tetra_rep_dir_" + name).c_str())) {
+                    openFolder(std::filesystem::path(reportPath).parent_path().string());
                 }
-                if (tw::SameSmallButton(CONCAT("Copy path##_tetra_rep_copy_", name))) { ImGui::SetClipboardText(reportPath.c_str()); }
+                if (tw::SameSmallButton(ui_text::L("Copy path", "_tetra_rep_copy_" + name).c_str())) { ImGui::SetClipboardText(reportPath.c_str()); }
             }
         }
         drawOpenerStatus(width);
@@ -6461,7 +7186,7 @@ private:
                 config.release(true);
             }
         }
-        if (subsDetached && hamMode) {
+        if (subsDetached && stationsOn) {
             ImGui::SetNextWindowSize(ImVec2(560, 360), ImGuiCond_FirstUseEver);
             // not on top of the constellation window
             ImGui::SetNextWindowPos(ImVec2(900, 80), ImGuiCond_FirstUseEver);
@@ -6529,13 +7254,65 @@ private:
         else { snprintf(buf, n, "%ldh", ago / 3600); }
     }
 
-    void drawSubscribersBody(float menuWidth, int visibleRows) {
-        // Name databases: download / reload in Settings -> Name lists (instrument view)
-        bool listButtons = !instUi || visibleRows == 3;
-        if (!listButtons) {
-            if (radioid.userCount() == 0 && radioid.talkgroupCount() == 0) { tw::TextDisabled("%s", ui_text::T("No name lists - Settings -> Name lists")); }
+    // ---- instrument view: lists are paged instead of scrolled ----
+    // rows per page from the height (header row included), page bar "<  Page 2/5  >"
+    // and the mouse wheel over the list turn the pages; the page is kept per list
+    struct ListPage { int first = 0, count = 0, page = 0, pages = 1; };
+    ListPage listPage(const std::string& id, int total, int perPage) {
+        ListPage lp;
+        perPage = (std::max)(perPage, 1);
+        lp.pages = (std::max)(1, (total + perPage - 1) / perPage);
+        int& pg = listPages[id];
+        pg = std::clamp(pg, 0, lp.pages - 1);
+        lp.page = pg;
+        lp.first = pg * perPage;
+        lp.count = (std::min)(perPage, total - lp.first);
+        return lp;
+    }
+    static float listRowH() { return ImGui::GetTextLineHeight() + ImGui::GetStyle().CellPadding.y * 2.0f; }
+    // rows that fit into height (one header row); with a page bar line when they do not all fit
+    static int listRowsFit(float height, int total, bool barOwnLine) {
+        float rh = listRowH();
+        int n = (int)std::floor((height - rh) / rh);
+        if (barOwnLine && total > n) { n = (int)std::floor((height - rh - ImGui::GetFrameHeightWithSpacing()) / rh); }
+        return (std::max)(n, 1);
+    }
+    void pageBar(const std::string& id, const ListPage& lp, bool sameLine) {
+        if (lp.pages <= 1) { return; }
+        char t[48];
+        snprintf(t, sizeof(t), ui_text::T("Page %d/%d"), lp.page + 1, lp.pages);
+        float bw = ImGui::CalcTextSize("<").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        float need = ImGui::CalcTextSize(t).x + 2.0f * bw + 4.0f * ImGui::GetStyle().ItemSpacing.x;
+        if (sameLine) { ImGui::SameLine((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - need)); }
+        int& pg = listPages[id];
+        if (ImGui::SmallButton(("<##_pg_prev_" + id).c_str()) && pg > 0) { pg--; }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(t);
+        ImGui::SameLine();
+        if (ImGui::SmallButton((">##_pg_next_" + id).c_str()) && pg < lp.pages - 1) { pg++; }
+    }
+    // after the list: the mouse wheel over it turns the pages
+    void pageWheel(const std::string& id, const ListPage& lp) {
+        if (lp.pages <= 1 || !ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax())) { return; }
+        float wh = ImGui::GetIO().MouseWheel;
+        int& pg = listPages[id];
+        if (wh < 0.0f && pg < lp.pages - 1) { pg++; }
+        if (wh > 0.0f && pg > 0) { pg--; }
+    }
+    // columns that do not fit into the width are switched off, in the order of 'drop'
+    static void fitColumns(float avail, const std::vector<float>& w, const std::vector<int>& drop, std::vector<bool>& on) {
+        on.assign(w.size(), true);
+        float sum = 0.0f;
+        for (float x : w) { sum += x; }
+        for (int c : drop) {
+            if (sum <= avail) { break; }
+            on[c] = false;
+            sum -= w[c];
         }
-        else {
+    }
+
+    // state of the name lists, download and reload (Settings -> Name lists, classic stations section)
+    void drawNameListButtons(float menuWidth) {
         tw::TextDisabled("%s", radioid.status().c_str());
         bool busy = radioid.busy();
         if (busy) { style::beginDisabled(); }
@@ -6553,7 +7330,17 @@ private:
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Files: %s\n       %s\n       %s", radioid.usersPath().c_str(), radioid.rptrsPath().c_str(), radioid.tgPath().c_str());
         }
+    }
+
+    void drawSubscribersBody(float menuWidth, int visibleRows) {
+        // instrument view (strip, tile): paged, columns fitted to the width, no scrolling
+        const bool paged = instUi && visibleRows == 0;
+        // Name databases: download / reload in Settings -> Name lists (instrument view)
+        bool listButtons = !instUi;
+        if (!listButtons) {
+            if (radioid.userCount() == 0 && radioid.talkgroupCount() == 0) { tw::TextDisabled("%s", ui_text::T("No name lists - Settings -> Name lists")); }
         }
+        else { drawNameListButtons(menuWidth); }
 
         std::vector<TetraSubscriber> list = subscribers.snapshot();
         time_t now = time(nullptr);
@@ -6575,6 +7362,8 @@ private:
         ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
                                 ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
                                 ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
+        if (paged) { flags &= ~(ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX); }
+        auto colFlags = [&](const std::vector<bool>& on, int c) { return on[c] ? 0 : ImGuiTableColumnFlags_Disabled; };
         // sort 'v' (rows with precomputed keys) by the table's sort specs; key(a, b, column user id) < 0 if a before b
         auto sortRows = [](auto& v, auto key) {
             ImGuiTableSortSpecs* ss = ImGui::TableGetSortSpecs();
@@ -6601,18 +7390,28 @@ private:
         // ---- Stations ----
         std::string stTitle = "Stations (" + std::to_string(stations.size()) + ")###_tetra_tab_st_" + name;
         if (ImGui::BeginTabItem(stTitle.c_str())) {
-            if (ImGui::SmallButton(CONCAT("Clear all##_tetra_subs_clr_", name))) { subscribers.clear(); stations.clear(); }
+            const std::string pgId = "st" + name;
+            float tabH = paged ? ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() : 0.0f;
+            ListPage lp = paged ? listPage(pgId, (int)stations.size(), listRowsFit(tabH, (int)stations.size(), false)) : ListPage{ 0, (int)stations.size() };
+            if (ImGui::SmallButton(CONCAT("Clear all##_tetra_subs_clr_", name))) { subscribers.clear(); stations.clear(); lp.count = 0; }
+            if (paged) { pageBar(pgId, lp, true); }
             float minSt = colW("16777215") + colW("ISSI") + colW("DB0XXX-12") + colW("4CE") + colW("59m") + 3 * colW("talking in 2620001");
-            if (ImGui::BeginTable(CONCAT("##_tetra_subs_tab_", name), 8, flags, ImVec2(menuWidth, tableHeight((int)stations.size())), innerW(minSt))) {
+            std::vector<bool> on(8, true);
+            if (paged) {
+                // dropped first: Info, Type, Groups, Seen, TS (ISSI, Call and Activity stay)
+                fitColumns(menuWidth, { colW("16777215"), colW("ISSI"), colW("DB0XXX-12"), colW("4CE"), colW("59m"),
+                                        colW("talking in 2620001"), colW("talking in 2620001"), colW("talking in 2620001") }, { 7, 1, 5, 4, 3 }, on);
+            }
+            if (ImGui::BeginTable(CONCAT("##_tetra_subs_tab_", name), 8, flags, ImVec2(menuWidth, paged ? 0.0f : tableHeight((int)stations.size())), paged ? 0.0f : innerW(minSt))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("ISSI", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHide, colW("16777215"), 0);
-                ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, colW("ISSI"), 1);
+                ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 1), colW("ISSI"), 1);
                 ImGui::TableSetupColumn("Call", ImGuiTableColumnFlags_WidthFixed, colW("DB0XXX-12"), 2);
-                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed, colW("4CE"), 3);
-                ImGui::TableSetupColumn("Seen", ImGuiTableColumnFlags_WidthFixed, colW("59m"), 4);
-                ImGui::TableSetupColumn("Groups (scan list)", ImGuiTableColumnFlags_WidthStretch, 1.0f, 6);
+                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 3), colW("4CE"), 3);
+                ImGui::TableSetupColumn("Seen", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 4), colW("59m"), 4);
+                ImGui::TableSetupColumn("Groups (scan list)", ImGuiTableColumnFlags_WidthStretch | colFlags(on, 5), 1.0f, 6);
                 ImGui::TableSetupColumn("Activity", ImGuiTableColumnFlags_WidthStretch, 1.2f, 5);
-                ImGui::TableSetupColumn("Info", ImGuiTableColumnFlags_WidthStretch, 1.0f, 7);
+                ImGui::TableSetupColumn("Info", ImGuiTableColumnFlags_WidthStretch | colFlags(on, 7), 1.0f, 7);
                 ImGui::TableHeadersRow();
                 struct StRow { const TetraSubscriber* s; std::string call, info, act; };
                 std::vector<StRow> rows;
@@ -6635,7 +7434,8 @@ private:
                     default: return cmpStr(a.info, b.info);
                     }
                 });
-                for (auto& row : rows) {
+                for (int ri = lp.first; ri < lp.first + lp.count && ri < (int)rows.size(); ri++) {
+                    const StRow& row = rows[ri];
                     const TetraSubscriber& sub = *row.s;
                     const std::string& call = row.call;
                     const std::string& info = row.info;
@@ -6692,6 +7492,7 @@ private:
                     tw::TextU(info.c_str());
                 }
                 ImGui::EndTable();
+                if (paged) { pageWheel(pgId, lp); }
             }
             ImGui::EndTabItem();
         }
@@ -6700,16 +7501,26 @@ private:
         std::string grTitle = "Groups (" + std::to_string(groups.size()) + ")###_tetra_tab_gr_" + name;
         if (ImGui::BeginTabItem(grTitle.c_str())) {
             float minGr = colW("16777215") + colW("TETRA Oberbayern") + colW("4E") + colW("59m") + 2 * colW("2620001 DB0XXX") + colW("Attached");
-            if (ImGui::BeginTable(CONCAT("##_tetra_grp_tab_", name), 8, flags, ImVec2(menuWidth, tableHeight((int)groups.size())), innerW(minGr + colW("10000001, 10000002")))) {
+            const std::string pgId = "gr" + name;
+            ListPage lp = paged ? listPage(pgId, (int)groups.size(), listRowsFit(ImGui::GetContentRegionAvail().y, (int)groups.size(), true))
+                                : ListPage{ 0, (int)groups.size() };
+            if (paged) { pageBar(pgId, lp, false); }
+            std::vector<bool> on(8, true);
+            if (paged) {
+                // dropped first: Attached by, Last talker, Attached, Seen, TS
+                fitColumns(menuWidth, { colW("16777215"), colW("TETRA Oberbayern"), colW("4E"), colW("59m"), colW("2620001 DB0XXX"),
+                                        colW("2620001 DB0XXX"), colW("Attached"), colW("10000001, 10000002") }, { 7, 5, 6, 3, 2 }, on);
+            }
+            if (ImGui::BeginTable(CONCAT("##_tetra_grp_tab_", name), 8, flags, ImVec2(menuWidth, paged ? 0.0f : tableHeight((int)groups.size())), paged ? 0.0f : innerW(minGr + colW("10000001, 10000002")))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("GSSI", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHide, colW("16777215"), 0);
                 ImGui::TableSetupColumn("Talkgroup", ImGuiTableColumnFlags_WidthStretch, 1.2f, 1);
-                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed, colW("4E"), 2);
-                ImGui::TableSetupColumn("Seen", ImGuiTableColumnFlags_WidthFixed, colW("59m"), 3);
+                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 2), colW("4E"), 2);
+                ImGui::TableSetupColumn("Seen", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 3), colW("59m"), 3);
                 ImGui::TableSetupColumn("Talker", ImGuiTableColumnFlags_WidthStretch, 1.0f, 4);
-                ImGui::TableSetupColumn("Last talker", ImGuiTableColumnFlags_WidthStretch, 1.0f, 5);
-                ImGui::TableSetupColumn("Attached", ImGuiTableColumnFlags_WidthFixed, colW("Attached"), 6);
-                ImGui::TableSetupColumn("Attached by", ImGuiTableColumnFlags_WidthStretch, 1.2f, 7);
+                ImGui::TableSetupColumn("Last talker", ImGuiTableColumnFlags_WidthStretch | colFlags(on, 5), 1.0f, 5);
+                ImGui::TableSetupColumn("Attached", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 6), colW("Attached"), 6);
+                ImGui::TableSetupColumn("Attached by", ImGuiTableColumnFlags_WidthStretch | colFlags(on, 7), 1.2f, 7);
                 ImGui::TableHeadersRow();
                 struct GrRow { const TetraSubscriber* g; std::string info; int members; std::string by, byTip; };
                 std::vector<GrRow> grows;
@@ -6741,7 +7552,8 @@ private:
                     default: return cmpStr(a.by, b.by);
                     }
                 });
-                for (auto& grow : grows) {
+                for (int ri = lp.first; ri < lp.first + lp.count && ri < (int)grows.size(); ri++) {
+                    const GrRow& grow = grows[ri];
                     const TetraSubscriber& g = *grow.g;
                     const std::string& info = grow.info;
                     long ago = (long)(now - g.lastSeen);
@@ -6782,6 +7594,7 @@ private:
                     } else { tw::TextDisabled("-"); }
                 }
                 ImGui::EndTable();
+                if (paged) { pageWheel(pgId, lp); }
             }
             ImGui::EndTabItem();
         }
@@ -6790,27 +7603,37 @@ private:
         std::vector<TetraTrafficEntry> traffic = subscribers.trafficSnapshot();
         std::string trTitle = "Traffic (" + std::to_string(traffic.size()) + ")###_tetra_tab_tr_" + name;
         if (ImGui::BeginTabItem(trTitle.c_str())) {
-            if (ImGui::SmallButton(CONCAT("Clear##_tetra_tr_clr_", name))) { subscribers.clearTraffic(); traffic.clear(); }
+            // rows shown (call control can be hidden); newest first
+            std::vector<const TetraTrafficEntry*> rows;
+            rows.reserve(traffic.size());
+            for (auto it = traffic.rbegin(); it != traffic.rend(); ++it) {
+                bool control = it->pdu != "D-SDS-DATA" && it->pdu != "D-STATUS" && it->pdu != "encrypted";
+                if (trafficHideControl && control) { continue; }
+                rows.push_back(&*it);
+            }
+            const std::string pgId = "tr" + name;
+            float tabH = paged ? ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() : 0.0f;
+            ListPage lp = paged ? listPage(pgId, (int)rows.size(), listRowsFit(tabH, (int)rows.size(), false)) : ListPage{ 0, (int)rows.size() };
+            if (ImGui::SmallButton(CONCAT("Clear##_tetra_tr_clr_", name))) { subscribers.clearTraffic(); traffic.clear(); rows.clear(); lp.count = 0; }
             tw::SameCheckbox(CONCAT("Hide call control##_tetra_tr_cc_", name), &trafficHideControl);
+            if (paged) { pageBar(pgId, lp, true); }
             float minTr = colW("00:00:00") + colW("TS") + colW("D-TX-GRANTED") + 2 * colW("2620001 DB0XXX") + colW("SDS text: Hello World");
-            if (ImGui::BeginTable(CONCAT("##_tetra_tr_tab2_", name), 6, flags, ImVec2(menuWidth, tableHeight((int)traffic.size())), innerW(minTr))) {
+            std::vector<bool> on(6, true);
+            if (paged) {
+                // dropped first: TS, PDU (time, to, from and content stay)
+                fitColumns(menuWidth, { colW("00:00:00"), colW("2620001 DB0XXX"), colW("D-TX-GRANTED"), colW("2620001 DB0XXX"), colW("TS"),
+                                        colW("SDS text: Hello World") }, { 4, 2 }, on);
+            }
+            if (ImGui::BeginTable(CONCAT("##_tetra_tr_tab2_", name), 6, flags, ImVec2(menuWidth, paged ? 0.0f : tableHeight((int)traffic.size())), paged ? 0.0f : innerW(minTr))) {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHide, colW("00:00:00"), 0);
                 ImGui::TableSetupColumn("To", ImGuiTableColumnFlags_WidthStretch, 0.8f, 1);
-                ImGui::TableSetupColumn("PDU", ImGuiTableColumnFlags_WidthFixed, colW("D-TX-GRANTED"), 2);
+                ImGui::TableSetupColumn("PDU", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 2), colW("D-TX-GRANTED"), 2);
                 ImGui::TableSetupColumn("From", ImGuiTableColumnFlags_WidthStretch, 0.8f, 3);
-                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed, colW("TS"), 4);
+                ImGui::TableSetupColumn("TS", ImGuiTableColumnFlags_WidthFixed | colFlags(on, 4), colW("TS"), 4);
                 ImGui::TableSetupColumn("Content", ImGuiTableColumnFlags_WidthStretch, 2.0f, 5);
                 ImGui::TableHeadersRow();
-                // newest first; only the visible rows are drawn (up to 1000 entries)
-                std::vector<const TetraTrafficEntry*> rows;
-                rows.reserve(traffic.size());
-                for (auto it = traffic.rbegin(); it != traffic.rend(); ++it) {
-                    bool control = it->pdu != "D-SDS-DATA" && it->pdu != "D-STATUS" && it->pdu != "encrypted";
-                    if (trafficHideControl && control) { continue; }
-                    rows.push_back(&*it);
-                }
-                // unsorted: newest first (as received)
+                // only the visible rows are drawn (up to 1000 entries); unsorted: newest first (as received)
                 sortRows(rows, [&](const TetraTrafficEntry* a, const TetraTrafficEntry* b, int col) {
                     switch (col) {
                     case 0: return cmpNum((double)a->t, (double)b->t);
@@ -6821,9 +7644,7 @@ private:
                     default: return cmpStr(a->text, b->text);
                     }
                 });
-                ImGuiListClipper clipper;
-                clipper.Begin((int)rows.size());
-                while (clipper.Step()) for (int ri = clipper.DisplayStart; ri < clipper.DisplayEnd; ri++) {
+                auto trRow = [&](int ri) {
                     const TetraTrafficEntry* it = rows[ri];
                     bool control = it->pdu != "D-SDS-DATA" && it->pdu != "D-STATUS" && it->pdu != "encrypted";
                     struct tm lt;
@@ -6859,8 +7680,18 @@ private:
                     if (it->hasPos && ImGui::IsItemHovered()) {
                         ImGui::SetTooltip("Position %.5f, %.5f", it->lat, it->lon);
                     }
+                };
+                // instrument view: the rows of the page; classic: scrolling, only the visible rows
+                if (paged) {
+                    for (int ri = lp.first; ri < lp.first + lp.count && ri < (int)rows.size(); ri++) { trRow(ri); }
+                }
+                else {
+                    ImGuiListClipper clipper;
+                    clipper.Begin((int)rows.size());
+                    while (clipper.Step()) { for (int ri = clipper.DisplayStart; ri < clipper.DisplayEnd; ri++) { trRow(ri); } }
                 }
                 ImGui::EndTable();
+                if (paged) { pageWheel(pgId, lp); }
             }
             ImGui::EndTabItem();
         }
@@ -6979,6 +7810,7 @@ private:
     int gainLastSet = -1;
     SourceGainInterface* ovIf = nullptr;
     long long ovLast = -1;
+    uint64_t vemJumpsLast = 0;                 // slot grid jumps of the modulation accuracy already reported
     bool lossThisSecond = false;               // overflow or timing slip since the last alarm check
     uint32_t slipLast = 0;
     std::vector<int> secOrder;                 // menu sections in display order
@@ -7005,6 +7837,8 @@ private:
     int txaFftIdx = 1;        // 0: 4096, 1: 8192, 2: 16384
     int txaAvg = 20;
     float txaLimit[3] = { -60.0f, -70.0f, -70.0f };   // dBc at 25 / 50 / 75 kHz
+    bool txaPowerKnown = false;                         // -36 dBm rule (7.1.3.2)
+    float txaPowerDbm = 30.0f;
     int freqRef = 0;   // frequency reference of the SDR: 0 internal, 1 external 10 MHz, 2 calibrated
     bool focusConstWin = false;
     // trends, further carriers, burst analysis (v0.18)
@@ -7111,7 +7945,27 @@ private:
     int decoder_mode = 0;
 
     bool constellation8 = true;
-    bool hamMode = true; // amateur radio edition: default
+    bool hamMode = true; // amateur radio duplex table (default); ETSI table otherwise
+    bool stationsOn = true;   // stations list, name lists, stations CSV (own or amateur radio networks)
+    // softkey column: key height, compact view selection and the counts of the
+    // last frame (the column never scrolls)
+    float softH = 34.0f;
+    bool softCompact = false;
+    // Measure side column: plot height of the mini trends, heights of the other parts (last frame)
+    float miniH = 0.0f, miniFixedH = 0.0f, lastResH = 0.0f, measTableH = 0.0f, measNotesH = 0.0f;
+    // main view: available height, height used by the flexible plot, other parts per view (last frame)
+    float mainFlexAvail = 0.0f, mainFlexUsed = 0.0f;
+    float mainFlexRest[16] = {};
+    // instrument view: current page of each paged list
+    std::map<std::string, int> listPages;
+    // windows that would scroll (last frame), for the headless test
+    std::mutex overflowMtx;
+    std::string overflowList;
+    std::string overflowText() { std::lock_guard<std::mutex> lck(overflowMtx); return overflowList; }
+    // trends view: height of the note and timeslot table below the panels, shown in the last frame
+    float trTsH = 0.0f;
+    bool trTsShown = true;
+    int softCount = 0, softGroups = 0, softCountPrev = 0, softGroupsPrev = 0;
     int hamTable[8][16];
     std::string hamTableStatus;
     TetraSubscriberTable subscribers;
@@ -7145,9 +7999,23 @@ private:
     int instMainCur = -1;
     int instWorst = 0;            // worst assessment of the last drawn table (message line)
     std::string instWorstText;
-    bool settingsOpen = false, cellDetailsOpen = false;
+    bool settingsOpen = false;
     int settingsPage = 0;
+    // main area of Monitor / Measure: 0 the view, 1 cell details, 2 events (softkeys)
+    int instPage = 0;
+    int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
     bool rfOpen = false;     // RF / Gain window (instrument UI)
+    // I/Q recording softkey (recorder module): state of the last frame, request of "inst iqrec"
+    RecorderStatus iqRec;
+    std::atomic<bool> iqRecOn{ false }, iqRecAvail{ false };
+    std::atomic<int> iqRecReq{ 0 };
+    std::string recorderErr;
+    // message line notice "... saved: file  [Open folder]"
+    std::string fileNoticeText, fileNoticeFolder, fileNoticeLog;
+    std::chrono::steady_clock::time_point fileNoticeT;
+    bool fileNoticeOn = false, fileNoticeLogging = false, fileNoticeRec = false;
+    uint64_t fileNoticePackDone = 0;   // packings of the recorder seen (RecorderStatus::packDone)
+    std::atomic<bool> fileNoticeShown{false};   // for "inst state" (HTTP thread)
     bool instLeftReg = false;   // content column registered as left panel
     int instViewSeen = -1;      // mode*100+view last seen (an analysis starts with its view)
     // burst, multipath and TX analysis run only while their view is shown: all of
@@ -7222,6 +8090,7 @@ private:
     float levelCalEff = 0.0f;     // calibration corrected by the gain change since then
     FolderSelect logFolder;
     ExternalOpener opener;
+    std::string manualLabelSet;   // label of the manual button in the top bar (empty: not registered)
     std::string logError;
     TetraMeasurements meas;
     int rotIdx = 0;

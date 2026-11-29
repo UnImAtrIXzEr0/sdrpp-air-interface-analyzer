@@ -12,6 +12,7 @@
 #include <map>
 #include <vector>
 #include "tx_analysis_math.h"
+#include "etsi_ul_vem.h"
 
 struct TetraBurstResult {
     int state = 0;                 // 0 no data, 1 no bursts (no transmission or continuous), 2 bursts
@@ -40,12 +41,16 @@ struct TetraBurstResult {
     int transN = 0;
     float transDbc[3][5] = {};
     float transFloorDbc[5] = {};
-    // switching transients as in EN 300 392-2 6.4.2.2.2 / EN 300 394-1 7.1.4:
-    // peak power through the TETRA filter at -25 / +25 kHz over the ramp-up
-    // [0] and ramp-down [1] period, maximum hold since the last reset (dBc
-    // relative to the mean channel power of the useful part)
+    // switching transients (TS 100 394-1 V4.1.1 7.1.4 and 8.4, TS 100 392-2
+    // V3.10.1 6.4.2.2.2): peak power through the TETRA filter at -25 / +25 kHz
+    // over the ramp-up [0] and ramp-down [1] period, in dBc relative to the
+    // mean channel power of the useful part.
+    //  transPeakAvgDbc: peak of each burst, averaged over the bursts (8.4:
+    //    200 bursts, results averaged) - the value judged against the limit
+    //  transPeakDbc: maximum hold since the last reset (6.4.2.2.2)
     bool transPeakValid = false;
     float transPeakDbc[2][2] = { { NAN, NAN }, { NAN, NAN } };
+    float transPeakAvgDbc[2][2] = { { NAN, NAN }, { NAN, NAN } };
     float transPeakFloorDbc = NAN;   // the same detector on a quiet stretch
     // receiver overload check (option, needs the DL tap): downlink power during
     // the bursts relative to just before / after them. A continuous downlink must
@@ -53,6 +58,35 @@ struct TetraBurstResult {
     bool desenseValid = false;
     int desenseN = 0;
     float desenseDb = NAN;   // > 0: downlink weaker during the bursts
+    // modulation accuracy and frequency error of the uplink bursts (ETSI
+    // TS 100 394-1 V4.1.1, 10.1.3 and 10.2.1, see etsi_ul_vem.h), statistics
+    // over the last TARGET measured bursts; limits "in any burst" apply to
+    // the worst burst (the maxima)
+    struct UlVem {
+        static constexpr int TARGET = 200;   // TS 100 394-1 10.1.3 b), 10.2.1 b)
+        bool on = false;
+        bool cellKnown = false;    // scrambling code known: CRC-checked ideal symbols possible
+        int n = 0;                 // bursts in the statistics
+        uint64_t measured = 0, rejected = 0;
+        int nNub1 = 0, nNub2 = 0, nCb = 0;
+        int nCrc = 0, nPartial = 0, nDecision = 0;   // where S(k) came from
+        double rmsMean = NAN, rmsMax = NAN;
+        double peakMax = NAN;
+        int peakMaxSym = -1;       // SN of the largest peak vector error
+        int decisionOver = 0;      // bursts with S(k) from decisions and a peak > 0.3 (decisions less certain)
+        double c0Mean = NAN, c0Max = NAN;
+        double freqMean = NAN, freqStd = NAN, freqMaxAbs = NAN;   // Hz vs. the tap frequency
+        // shown separately: normal uplink bursts with training sequence 1 (TS 100
+        // 394-1 10.1.1) with S(k) of every block CRC-checked (chk) or S(k) at least
+        // partly from symbol decisions, e.g. speech (dec); other burst types (oth:
+        // training sequence 2, control uplink bursts), which 10.1.1 does not measure
+        struct Part {
+            int n = 0;
+            double rmsMean = NAN, rmsMax = NAN, peakMax = NAN;
+            int peakMaxSym = -1;
+            double c0Max = NAN;
+        } chk, dec, oth;
+    } ulVem;
 };
 
 class TetraBurstDsp {
@@ -71,6 +105,7 @@ public:
         transCount = 0;
         transFloorCount = 0;
         for (auto& w : peakHold) { for (auto& v : w) { v = 0.0; } }
+        for (auto& w : peakAvg) { for (auto& v : w) { v = 0.0; } }
         peakFloor = 0.0;
         peakRef = 0.0;
         peakN = 0;
@@ -79,6 +114,18 @@ public:
         acc = TetraBurstResult();
         recent.clear();
         processedValid = false;
+        vemHist.clear();
+        vemMeasured = 0;
+        vemRejected = 0;
+    }
+
+    // modulation accuracy of the bursts: on/off, scrambling code of the cell
+    // (0: not known) and samples per symbol of the SDR (sample clock)
+    void setUlVem(bool on, uint32_t scr, double sps) {
+        if (scr != vemScr) { vemHist.clear(); }
+        vemOn = on;
+        vemScr = scr;
+        vemSps = sps > 0.0 ? sps : (double)etsi_vem::SPS;
     }
 
     const TetraBurstResult& result() const { return acc; }
@@ -92,6 +139,7 @@ public:
                  const std::vector<std::complex<float>>* raw = nullptr, int rawDelay = 0,
                  const std::vector<std::complex<float>>* dl = nullptr) {
         curRaw = raw;
+        curX = &x;
         curDl = (dl && dl->size() == x.size()) ? dl : nullptr;
         curRawDelay = rawDelay;
         const size_t W = x.size();
@@ -157,12 +205,21 @@ public:
             size_t i = processed > base ? (size_t)(processed - base) : 0;
             i = (std::max)(i, preN + SMOOTH);
             const size_t quietN = (size_t)(FS * 0.001);
+            // a mobile station's ramp can cross the threshold briefly before the
+            // burst (short step, dip, then full power): dips shorter than 0.5 ms
+            // belong to the burst, so its start is the first crossing
+            const size_t dipN = (size_t)(FS * 0.0005);
             for (; i + postN < W; i++) {
                 if (!(ps[i - 1] < thr && ps[i] >= thr)) { continue; }
                 bool quiet = true;
                 for (size_t k = i - quietN; k < i; k++) { if (ps[k] >= thr) { quiet = false; break; } }
                 size_t j = i;
-                while (j < W && ps[j] >= thr) { j++; }
+                while (j < W) {
+                    while (j < W && ps[j] >= thr) { j++; }
+                    size_t g = j;
+                    while (g < W && g - j < dipN && ps[g] < thr) { g++; }
+                    if (g < W && g - j < dipN) { j = g; } else { break; }
+                }
                 if (j >= W) { break; }
                 double d = (double)(j - i) / FS;
                 if (quiet && d >= 0.003 && d <= 0.016) { addBurst(ps, p, i, j, fl, d > 0.009 ? 0 : 1, avgN, nowS); }
@@ -178,6 +235,8 @@ public:
         if (!prof[c].empty()) { evaluate(c, fl); }
         acc.fs = FS;
         acc.preS = PRE;
+        vemResult();
+        curX = nullptr;
         if (desenseCount > 0) {
             acc.desenseValid = desenseCount >= 3;
             acc.desenseN = desenseCount;
@@ -185,7 +244,12 @@ public:
         }
         if (peakN > 0) {
             acc.transPeakValid = true;
-            for (int r = 0; r < 2; r++) { for (int o = 0; o < 2; o++) { acc.transPeakDbc[r][o] = (float)(10.0 * std::log10((std::max)(peakHold[r][o], 1e-30))); } }
+            for (int r = 0; r < 2; r++) {
+                for (int o = 0; o < 2; o++) {
+                    acc.transPeakDbc[r][o] = (float)(10.0 * std::log10((std::max)(peakHold[r][o], 1e-30)));
+                    acc.transPeakAvgDbc[r][o] = (float)(10.0 * std::log10((std::max)(peakAvg[r][o], 1e-30)));
+                }
+            }
             acc.transPeakFloorDbc = (peakFloor > 0.0 && peakRef > 0.0) ? (float)(10.0 * std::log10(peakFloor / peakRef)) : NAN;
         }
         if (transCount > 0) {
@@ -226,6 +290,7 @@ private:
         pbAvg[cls] = n == 1 ? pb : pbAvg[cls] + a * (pb - pbAvg[cls]);
         if (cls == 0) { acc.nFull++; } else { acc.nHalf++; }
         recent.push_back(nowS);
+        if (vemOn && curX) { vemBurst(0.5 * (double)(i + j), cls == 0 ? 2 : 1); }
         // overload check: downlink power in the useful part of the burst vs.
         // 1..3 ms before and after it (the downlink is continuous)
         if (curDl && i >= 3 * ms1 && j + 3 * ms1 < W) {
@@ -269,7 +334,14 @@ private:
                     double pk[2][2] = { { peakPower(u0, u1, -25000.0), peakPower(u0, u1, 25000.0) },
                                         { peakPower(d0, d1, -25000.0), peakPower(d0, d1, 25000.0) } };
                     if (pk[0][0] >= 0.0 && pk[1][1] >= 0.0) {
-                        for (int r = 0; r < 2; r++) { for (int o = 0; o < 2; o++) { peakHold[r][o] = (std::max)(peakHold[r][o], pk[r][o] / ref); } }
+                        // running mean over the last avgN bursts, like the averaged profile
+                        int na = (std::min)(peakN + 1, (std::max)(1, avgN));
+                        for (int r = 0; r < 2; r++) {
+                            for (int o = 0; o < 2; o++) {
+                                peakHold[r][o] = (std::max)(peakHold[r][o], pk[r][o] / ref);
+                                peakAvg[r][o] = peakN ? peakAvg[r][o] + (pk[r][o] / ref - peakAvg[r][o]) / na : pk[r][o] / ref;
+                            }
+                        }
                         peakRef = peakN ? peakRef + (ref - peakRef) / (peakN + 1) : ref;
                         peakN++;
                     }
@@ -427,6 +499,62 @@ private:
         return true;
     }
 
+    // one burst: centre (x index) and length class (2 full, 1 half slot)
+    void vemBurst(double centre, int length) {
+        etsi_ul_vem::Meas m = etsi_ul_vem::measureBurst(*curX, centre, length, vemScr, vemSps);
+        if (!m.ok) { vemRejected++; return; }
+        vemMeasured++;
+        vemHist.push_back(m);
+        while ((int)vemHist.size() > TetraBurstResult::UlVem::TARGET) { vemHist.pop_front(); }
+    }
+    void vemResult() {
+        TetraBurstResult::UlVem r;
+        r.on = vemOn;
+        r.cellKnown = vemScr != 0;
+        r.measured = vemMeasured;
+        r.rejected = vemRejected;
+        r.n = (int)vemHist.size();
+        if (r.n > 0) {
+            double sr = 0.0, sc = 0.0, sf = 0.0, sff = 0.0;
+            r.rmsMax = r.peakMax = r.c0Max = r.freqMaxAbs = 0.0;
+            for (const etsi_ul_vem::Meas& m : vemHist) {
+                if (m.type == etsi_ul_vem::UL_NUB1) { r.nNub1++; } else if (m.type == etsi_ul_vem::UL_NUB2) { r.nNub2++; } else { r.nCb++; }
+                if (m.src == etsi_ul_vem::SRC_CRC) { r.nCrc++; } else if (m.src == etsi_ul_vem::SRC_PARTIAL) { r.nPartial++; } else { r.nDecision++; }
+                sr += m.fit.rmsVe;
+                sc += m.fit.residualCarrier;
+                sf += m.freqHz;
+                sff += m.freqHz * m.freqHz;
+                r.rmsMax = (std::max)(r.rmsMax, m.fit.rmsVe);
+                r.c0Max = (std::max)(r.c0Max, m.fit.residualCarrier);
+                r.freqMaxAbs = (std::max)(r.freqMaxAbs, std::fabs(m.freqHz));
+                if (m.fit.peakVe > r.peakMax) { r.peakMax = m.fit.peakVe; r.peakMaxSym = m.fit.peakSym + 1; }
+                if (m.src != etsi_ul_vem::SRC_CRC && m.fit.peakVe > 0.3) { r.decisionOver++; }
+            }
+            r.rmsMean = sr / r.n;
+            r.c0Mean = sc / r.n;
+            r.freqMean = sf / r.n;
+            r.freqStd = r.n > 1 ? std::sqrt((std::max)(0.0, (sff - sf * sf / r.n) / (r.n - 1))) : 0.0;
+            for (const etsi_ul_vem::Meas& m : vemHist) {
+                TetraBurstResult::UlVem::Part& p = m.type != etsi_ul_vem::UL_NUB1 ? r.oth : m.src == etsi_ul_vem::SRC_CRC ? r.chk : r.dec;
+                if (p.n++ == 0) { p.rmsMean = p.rmsMax = p.peakMax = p.c0Max = 0.0; }
+                p.rmsMean += m.fit.rmsVe;
+                p.rmsMax = (std::max)(p.rmsMax, m.fit.rmsVe);
+                p.c0Max = (std::max)(p.c0Max, m.fit.residualCarrier);
+                if (m.fit.peakVe > p.peakMax) { p.peakMax = m.fit.peakVe; p.peakMaxSym = m.fit.peakSym + 1; }
+            }
+            if (r.chk.n > 0) { r.chk.rmsMean /= r.chk.n; }
+            if (r.dec.n > 0) { r.dec.rmsMean /= r.dec.n; }
+            if (r.oth.n > 0) { r.oth.rmsMean /= r.oth.n; }
+        }
+        acc.ulVem = r;
+    }
+
+    const std::vector<std::complex<float>>* curX = nullptr;
+    bool vemOn = false;
+    uint32_t vemScr = 0;
+    double vemSps = etsi_vem::SPS;
+    std::deque<etsi_ul_vem::Meas> vemHist;
+    uint64_t vemMeasured = 0, vemRejected = 0;
     const std::vector<std::complex<float>>* curRaw = nullptr;
     const std::vector<std::complex<float>>* curDl = nullptr;
     double desenseDbAvg = 0.0;
@@ -439,6 +567,7 @@ private:
     std::vector<float> rrcTaps;
     std::map<int, std::vector<std::complex<float>>> rrcShift;
     double peakHold[2][2] = {};
+    double peakAvg[2][2] = {};
     double peakFloor = 0.0, peakRef = 0.0;
     int peakN = 0;
 
