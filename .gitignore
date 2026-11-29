@@ -64,3 +64,4 @@ tools/
 # Editor/compiler caches
 .cache/
 .tempdir/
+root/res/manual/

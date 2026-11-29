@@ -3074,6 +3074,11 @@ private:
 
     // every frame (GUI thread): register / remove the panels in the main window
     void updatePanels() {
+        // manual in the top bar ("?" button, F1); the label follows the language
+        if (enabled) {
+            std::string ml = std::string(ui_text::T("Manual")) + " (F1)";
+            if (ml != manualLabelSet) { gui::mainWindow.setManual([this]() { openManual(); }, ml); manualLabelSet = ml; }
+        }
         // instrument UI (test version) replaces the tile column and its presets
         if (instUi && enabled) {
             if (!instActive) { removePanels(); instActive = true; }
@@ -3101,6 +3106,7 @@ private:
         if (tilesDirty && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { saveTiles(); }
     }
     void removePanels() {
+        if (!manualLabelSet.empty()) { gui::mainWindow.setManual(nullptr, ""); manualLabelSet.clear(); }
         if (sideRegistered) { gui::mainWindow.setSidePanel(nullptr, nullptr); sideRegistered = false; }
         if (bottomRegistered) { gui::mainWindow.setBottomPanel(nullptr, nullptr); bottomRegistered = false; }
         if (instActive) { removeInstPanels(); }
@@ -5288,6 +5294,25 @@ private:
             tw::TextColored(tc::bad(), "%s %s", ui_text::T("Could not open the folder:"), opener.message().c_str());
         }
     }
+    // manual (PDF, German / English) in the resources folder: res/manual on Windows,
+    // usr/share/sdrpp/manual in the AppImage; opened in the language of the interface,
+    // otherwise the other language; without the PDF the release page of this version
+    void openManual() {
+        core::configManager.acquire();
+        std::string res = core::configManager.conf.contains("resourcesDirectory") ? core::configManager.conf["resourcesDirectory"].get<std::string>() : std::string();
+        core::configManager.release();
+        bool de = ui_text::lang() == ui_text::DE;
+        std::error_code ec;
+        for (const char* f : { de ? "manual_de.pdf" : "manual_en.pdf", de ? "manual_en.pdf" : "manual_de.pdf" }) {
+            if (res.empty()) { break; }
+            std::filesystem::path p = std::filesystem::absolute(std::filesystem::path(res) / "manual" / f, ec);
+            if (!ec && std::filesystem::is_regular_file(p, ec)) { opener.open(p.string()); return; }
+        }
+        std::string v = TETRA_PLUGIN_VERSION;
+        std::string tag = "v" + v + (v.find("-test") != std::string::npos ? "" : "-beta");
+        opener.open("https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/releases/tag/" + tag);
+    }
+
     // message line: what was just saved, with "Open folder" (30 s); after a CSV log
     // or an I/Q recording ends (however it was stopped) and after a report
     void setFileNotice(const char* what, const std::string& path) {
@@ -5374,6 +5399,10 @@ private:
             }
             if (ImGui::Selectable(ui_text::L(pages[i], std::string("_inst_setp_") + std::to_string(i) + name).c_str(), settingsPage == i)) { settingsPage = i; }
         }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
+        if (ImGui::Button((std::string("?  ") + ui_text::T("Manual") + " (F1)##_inst_set_manual_" + name).c_str(), ImVec2(-1.0f, 0.0f))) { openManual(); }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
@@ -7731,6 +7760,7 @@ private:
     float levelCalEff = 0.0f;     // calibration corrected by the gain change since then
     FolderSelect logFolder;
     ExternalOpener opener;
+    std::string manualLabelSet;   // label of the manual button in the top bar (empty: not registered)
     std::string logError;
     TetraMeasurements meas;
     int rotIdx = 0;

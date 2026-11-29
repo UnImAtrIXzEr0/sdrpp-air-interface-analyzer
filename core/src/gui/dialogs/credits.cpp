@@ -36,6 +36,7 @@ namespace credits {
         ImGui::TextUnformatted("revised and extended for amateur radio TETRA by Dennis, DB2OE.");
         ImGui::TextDisabled("Not an official release of SDR++ or SDR++Brown and not endorsed by their authors.");
         ImGui::TextDisabled("Please report problems with this edition only at github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/issues");
+        ImGui::TextDisabled("Manual (German / English): F1 or the \"?\" button at the top right.");
         ImGui::EndGroup();
         ImGui::SameLine(0.0f, 40.0f * style::uiScale);
         ImGui::Image(icons::LOGO, imageSize);

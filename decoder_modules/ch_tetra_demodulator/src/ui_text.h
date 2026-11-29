@@ -278,6 +278,7 @@ namespace ui_text {
             { "I/Q recording saved:", "I/Q-Aufnahme gespeichert:" },
             { "Report created:", "Bericht erstellt:" },
             { "Open folder", "Ordner öffnen" },
+            { "Manual", "Handbuch" },
             { "Copy path", "Pfad kopieren" },
             { "Open", "Öffnen" },
             { "Could not open the folder:", "Ordner ließ sich nicht öffnen:" },
