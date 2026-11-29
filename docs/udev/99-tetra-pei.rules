@@ -1,0 +1,13 @@
+# TETRA radio on its PEI over USB (Linux).
+# Some radios present the PEI as vendor-specific USB interfaces that no kernel
+# driver claims (seen: 0cad:9019 "TETRA PEI interface", two interfaces with
+# bulk endpoints). This rule binds the usbserial "generic" driver to them, so
+# that /dev/ttyUSB* and /dev/serial/by-id/... appear, readable for the group
+# dialout. Further radios: copy the two rules with their idVendor/idProduct
+# (shown by lsusb).
+#
+# Install:  sudo cp 99-tetra-pei.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload-rules
+#           then unplug and plug in the radio
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0cad", ATTR{idProduct}=="9019", RUN+="/bin/sh -c '/sbin/modprobe usbserial; echo 0cad 9019 > /sys/bus/usb-serial/drivers/generic/new_id 2>/dev/null || true'"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0cad", ATTRS{idProduct}=="9019", MODE="0660", GROUP="dialout"

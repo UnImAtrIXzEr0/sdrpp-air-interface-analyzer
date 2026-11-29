@@ -2,8 +2,8 @@
 // Map of the drive test: the drive track on a plane in metres (local
 // equirectangular projection around the view centre - accurate on
 // drive-test distances), zoom with the mouse wheel, pan by dragging, scale
-// bar, north arrow, legend, the cell site with distance rings and the
-// current position. Colours and ranges as in the KMZ/KML export
+// bar, north arrow, legend, the cell site with distance rings, the
+// current position and the events of a TETRA radio on the PEI. Colours and ranges as in the KMZ/KML export
 // (coverage_scale.h). Map tiles can later be drawn underneath.
 
 #include <algorithm>
@@ -18,6 +18,7 @@
 #include "coverage_scale.h"
 #include "drive_track.h"
 #include "map_tiles.h"
+#include "pei.h"
 #include "tetra_colors.h"
 #include "tetra_layout.h"
 #include "ui_text.h"
@@ -164,6 +165,7 @@ public:
             if (!map) { drawGrid(dl, p0, p1, cx, cy); }
             if (siteValid) { drawSite(dl, p0, p1, cx, cy, true); }
             drawPoints(dl, p0, p1, cx, cy, pts, hovered);
+            drawRadioMarkers(dl, p0, p1, cx, cy, pts);
             if (siteValid) { drawSite(dl, p0, p1, cx, cy, false); }
             if (curValid) { drawCurrent(dl, cx, cy, curLat, curLon, curCourse); }
             drawScaleBar(dl, p0, p1);
@@ -176,6 +178,8 @@ public:
             dl->AddText(ImVec2((float)cx - ts.x * 0.5f, (float)cy - ts.y * 0.5f), dimCol, t);
         }
         if (!pts.empty()) { lastDbm = pts.back().dbm; }
+        hasRadio = false;
+        for (auto& p : pts) { if (p.radioReg >= 0) { hasRadio = true; break; } }
         drawLegend(dl, p0, p1);
         if (picking) {
             const char* t = ui_text::T("Click on the map to set the cell site (right click: cancel)");
@@ -338,6 +342,50 @@ private:
         }
     }
 
+    static bool radioOk(int s) { return s == 1 || s == 5; }   // registered (EN 300 392-5 6.17.46)
+
+    // 1: radio lost the network, 2: registered again, 3: location area changed
+    static void radioSymbol(ImDrawList* dl, ImVec2 s, int kind, float r) {
+        float us = style::uiScale;
+        ImU32 edge = IM_COL32(20, 20, 20, 230), white = IM_COL32(255, 255, 255, 255);
+        if (kind == 1) {
+            dl->AddCircleFilled(s, r, ImGui::ColorConvertFloat4ToU32(tc::bad()), 16);
+            dl->AddCircle(s, r, edge, 16, 1.0f * us);
+            float d = r * 0.5f;
+            dl->AddLine(ImVec2(s.x - d, s.y - d), ImVec2(s.x + d, s.y + d), white, 2.0f * us);
+            dl->AddLine(ImVec2(s.x - d, s.y + d), ImVec2(s.x + d, s.y - d), white, 2.0f * us);
+        }
+        else if (kind == 2) {
+            dl->AddCircle(s, r, edge, 16, 4.0f * us);
+            dl->AddCircle(s, r, ImGui::ColorConvertFloat4ToU32(tc::good()), 16, 2.5f * us);
+        }
+        else {
+            ImVec2 q[4] = { ImVec2(s.x, s.y - r), ImVec2(s.x + r, s.y), ImVec2(s.x, s.y + r), ImVec2(s.x - r, s.y) };
+            dl->AddConvexPolyFilled(q, 4, ImGui::ColorConvertFloat4ToU32(tc::val()));
+            dl->AddPolyline(q, 4, edge, ImDrawFlags_Closed, 1.0f * us);
+        }
+    }
+
+    // where the radio on the PEI lost the network, got it back or changed the location area
+    void drawRadioMarkers(ImDrawList* dl, ImVec2 p0, ImVec2 p1, double cx, double cy, const std::vector<DrivePoint>& pts) {
+        float r = 6.5f * style::uiScale;
+        for (size_t i = 1; i < pts.size(); i++) {
+            const DrivePoint& a = pts[i - 1];
+            const DrivePoint& b = pts[i];
+            if (a.radioReg < 0 || b.radioReg < 0) { continue; }
+            int kind = 0;
+            if (radioOk(a.radioReg) && !radioOk(b.radioReg)) { kind = 1; }
+            else if (!radioOk(a.radioReg) && radioOk(b.radioReg)) { kind = 2; }
+            else if (radioOk(b.radioReg) && a.radioLa >= 0 && b.radioLa >= 0 && a.radioLa != b.radioLa) { kind = 3; }
+            if (!kind) { continue; }
+            double x, y;
+            project(b.lat, b.lon, x, y);
+            ImVec2 s((float)(cx + x), (float)(cy + y));
+            if (s.x < p0.x - r || s.y < p0.y - r || s.x > p1.x + r || s.y > p1.y + r) { continue; }
+            radioSymbol(dl, s, kind, r);
+        }
+    }
+
     // white arrow in the direction of travel (circle when standing)
     void drawCurrent(ImDrawList* dl, double cx, double cy, double lat, double lon, float course) {
         float us = style::uiScale;
@@ -411,6 +459,7 @@ private:
         cov::Scale s = cov::scaleFor(metric, lastDbm, crcLimit);
         float lh = ImGui::GetTextLineHeight(), pad = 8 * us, bw = 200 * us, bh = 12 * us;
         float h = pad + lh + 4 * us + bh + 4 * us + lh + 4 * us + lh + pad;
+        if (hasRadio) { h += 3 * (lh + 4 * us); }
         ImVec2 a(p0.x + 10 * us, p1.y - 10 * us - h);
         ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
         bg.w = 0.85f;
@@ -436,6 +485,14 @@ private:
         dl->AddCircleFilled(dc, 5 * us, IM_COL32(0, 0, 0, 255), 12);
         dl->AddCircle(dc, 5 * us, IM_COL32(200, 200, 200, 255), 12, 1.0f);
         dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T("no service"));
+        if (hasRadio) {
+            static const char* t[3] = { "Radio (PEI): no network", "Radio (PEI): registered again", "Radio (PEI): location area change" };
+            for (int k = 0; k < 3; k++) {
+                y += lh + 4 * us;
+                radioSymbol(dl, ImVec2(a.x + pad + 6 * us, y + lh * 0.5f), k + 1, 5 * us);
+                dl->AddText(ImVec2(a.x + pad + 16 * us, y), tcol, ui_text::T(t[k]));
+            }
+        }
     }
 
     static void tipRow(const char* k, const char* fmt, ...) {
@@ -470,7 +527,12 @@ private:
             if (!std::isnan(p.crcPct)) { row("CRC errors", "%.1f %%", p.crcPct); }
             if (p.mcc != 0) { row("Cell", "MCC %d MNC %d CC %d", p.mcc, p.mnc, p.cc); }
             if (p.dlHz > 0) { row("Downlink", "%.4f MHz", p.dlHz / 1e6); }
+            if (p.la >= 0) { row("Location area (LA)", "%d", p.la); }
             row("Service", "%s", ui_text::T(p.service ? "yes" : "no"));
+            if (p.radioReg >= 0) {
+                if (p.radioLa >= 0) { row("Radio (PEI)", "%s, LA %d", ui_text::T(pei::regText(p.radioReg)), p.radioLa); }
+                else { row("Radio (PEI)", "%s", ui_text::T(pei::regText(p.radioReg))); }
+            }
             if (siteValid) { row("Distance to cell site", "%s", drivemap::distText(std::round(drivemap::distanceM(siteLat, siteLon, p.lat, p.lon))).c_str()); }
             ImGui::EndTable();
         }
@@ -479,4 +541,5 @@ private:
 
 public:
     bool lastDbm = false;         // unit of the level scale (from the newest point)
+    bool hasRadio = false;        // the track has values of a radio on the PEI (legend)
 };

@@ -785,6 +785,22 @@ sdrpp</pre></li>
 </ol>
 <p>Port und Baudrate werden gespeichert; war das GPS beim Beenden verbunden, verbindet sich das Programm beim nächsten Start wieder.</p>
 
+<h2>TETRA-Funkgerät über die PEI (optional)</h2>
+<p>Zusätzlich zum SDR kann ein TETRA-Funkgerät über seine Peripheriegeräte-Schnittstelle (PEI, ETSI EN 300 392-5) mitlaufen. Das Programm fragt nur genormte AT-Befehle ab: Registrierstatus, Aufenthaltsbereich (LA) und Netzkennung (<code>+CREG</code>), Betriebsart (<code>+CTOM</code>), Zellmerkmale (<code>+CTBCT</code>) und die eigene Kennung (<code>+CNUMF</code>). Das Funkgerät sendet dafür nichts über die Luftschnittstelle. So zeigt die Messfahrt, wo ein echtes Endgerät das Netz verliert, wieder findet oder den Aufenthaltsbereich wechselt, und daneben den Pegel des SDR an derselben Stelle. Einen Pegel liefert die PEI nicht: <code>+CSQ</code> ist in der Norm optional, und nicht jedes Funkgerät beantwortet es.</p>
+<ol class="steps">
+  <li><b>Funkgerät programmieren</b> (Programmiersoftware des Herstellers; Feldnamen hier am Beispiel der englischen Oberfläche eines verbreiteten Herstellers):
+    <ul>
+      <li><span class="ui">Connectivity → USB → USB Connectivity Mode</span> = <span class="ui">PEI</span> (lässt sich meist auch im Menü des Funkgeräts unter den USB-Einstellungen umstellen).</li>
+      <li><span class="ui">Feature Flags → External Device</span> einschalten; ausgeschaltet sperrt es jede Verbindung zu einem Zusatzgerät.</li>
+      <li><span class="ui">Data Services → AT Commands → 7 Digit MNI</span> einschalten: Dann kommt die Netzkennung wie in der Norm mit 7 Ziffern (MCC 3, MNC 4). Ausgeschaltet senden manche Geräte 8 Ziffern (MNC 5-stellig); das Programm liest beides.</li>
+      <li><span class="ui">Data Services → PEI Parameters</span> (Baudrate usw.) gilt nur für ein serielles Datenkabel; über USB spielt die Baudrate keine Rolle.</li>
+    </ul></li>
+  <li><b>Anschließen.</b> Windows: Treiber des Herstellers installieren, das Funkgerät erscheint als COM-Port. Linux: Manche Funkgeräte melden die PEI als herstellerspezifische USB-Schnittstelle, die kein Treiber von selbst übernimmt (in <code>sudo dmesg</code> steht dann nur „TETRA PEI interface“, aber kein <code>ttyUSB</code>). Die mitgelieferte udev-Regel <code>docs/udev/99-tetra-pei.rules</code> nach <code>/etc/udev/rules.d/</code> kopieren, <code>sudo udevadm control --reload-rules</code> ausführen und das Funkgerät neu anstecken; danach gibt es <code>/dev/ttyUSB0</code> und <code>/dev/ttyUSB1</code> (Benutzer in die Gruppe <code>dialout</code>). Bei einem anderen Gerät die USB-Kennung aus <code>lsusb</code> in die Regel eintragen.</li>
+  <li><b>Verbinden.</b> Im Fenster <span class="ui">GPS-Empfänger</span> (Softkey <span class="ui">GPS...</span>) bzw. im Bereich <span class="ui">GPS &amp; coverage map</span> unter <span class="ui">TETRA-Funkgerät (PEI)</span> den Port wählen und <span class="ui">Verbinden</span> drücken. Hat das Funkgerät zwei Ports, ist nur einer die AT-Schnittstelle: Meldet das Programm „Das Gerät antwortet, aber nicht als TETRA-Funkgerät“ oder bleibt es bei „Warte auf das Funkgerät“, den anderen Port nehmen. Der Port der GPS-Maus lässt sich nicht wählen.</li>
+  <li>Angezeigt werden Registrierstatus, LA, MCC/MNC, Betriebsart (TMO/DMO) und die ITSI. Port und Verbindung werden gespeichert wie beim GPS.</li>
+</ol>
+<p><b>Auf der Karte</b> markieren Symbole die Stellen, an denen sich der Zustand des Funkgeräts ändert: rotes Kreuz = Netz verloren, grüner Ring = wieder registriert, Raute = LA-Wechsel. Die Legende zeigt sie, sobald die Fahrt Werte des Funkgeräts enthält; der Tooltip eines Punkts nennt Zustand und LA. Die Wechsel stehen außerdem in <code>_events.csv</code>. Antwortet das Funkgerät 25 s lang nicht, gelten seine Werte als unbekannt.</p>
+
 <h2 id="s16-1">Karte der Messfahrt</h2>
 <p>Das Programm zeichnet im Hintergrund jede Sekunde mit GPS-Fix einen Punkt mit den Messwerten auf – unabhängig vom CSV-Log und vom gewählten Modus, bis 24 Stunden (danach fallen die ältesten Punkte weg). Diese Spur liegt nur im Speicher und beginnt nach einem Neustart leer; für eine dauerhafte Aufzeichnung den CSV-Log mitlaufen lassen. Die Hauptansicht der Messfahrt zeigt sie als Karte.</p>
 <figure><img src="shots/inst_drivemap_de.png" style="max-height:100mm"><figcaption>Abb. 20 – Modus <span class="ui">Messfahrt</span> mit der Karte einer geladenen Fahrt, Kartenwert <span class="ui">Pegel</span>, Standort mit Entfernungsringen, ohne Kartenhintergrund (synthetische Beispielfahrt).</figcaption></figure>
@@ -797,7 +813,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Folgen</span> (Follow)</td><td>Chip: hält die aktuelle GPS-Position in der Mitte. Bei einer geladenen Fahrt nur mit verbundenem GPS bedienbar.</td></tr>
 <tr><td><span class="ui">Leeren</span> (Clear) / <span class="ui">Live</span></td><td><span class="ui">Leeren</span> löscht die aufgezeichnete Spur (nicht den CSV-Log). Ist eine Fahrt geladen, steht hier <span class="ui">Live</span>: zurück zur laufenden Aufzeichnung.</td></tr>
 </table>
-<p><b>Bedienung:</b> Das <b>Mausrad</b> zoomt um die Mausposition, bei <span class="ui">Folgen</span> um die aktuelle Position (0,2 m bis 20 km je Bildpunkt). <b>Ziehen</b> mit der linken Maustaste verschiebt die Karte und schaltet <span class="ui">Folgen</span> aus. Ein <b>Doppelklick</b> passt die ganze Fahrt ein wie <span class="ui">Alles</span>. Steht die Maus auf einem Punkt, zeigt ein Tooltip alle Werte dieser Sekunde: <span class="ui">Zeit</span>, <span class="ui">Pegel</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (falls gemessen), <span class="ui">CRC-Fehler</span>, <span class="ui">Zelle</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Empfang</span> (ja/nein) und – mit gesetztem Standort – <span class="ui">Abstand zum Standort</span>.</p>
+<p><b>Bedienung:</b> Das <b>Mausrad</b> zoomt um die Mausposition, bei <span class="ui">Folgen</span> um die aktuelle Position (0,2 m bis 20 km je Bildpunkt). <b>Ziehen</b> mit der linken Maustaste verschiebt die Karte und schaltet <span class="ui">Folgen</span> aus. Ein <b>Doppelklick</b> passt die ganze Fahrt ein wie <span class="ui">Alles</span>. Steht die Maus auf einem Punkt, zeigt ein Tooltip alle Werte dieser Sekunde: <span class="ui">Zeit</span>, <span class="ui">Pegel</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (falls gemessen), <span class="ui">CRC-Fehler</span>, <span class="ui">Zelle</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Aufenthaltsbereich (LA)</span>, <span class="ui">Empfang</span> (ja/nein), mit Funkgerät <span class="ui">Funkgerät (PEI)</span> und – mit gesetztem Standort – <span class="ui">Abstand zum Standort</span>.</p>
 <p><b>Farben:</b> Die Punkte gehen von rot (schlecht) über gelb nach grün (gut). Die Skalen sind fest, damit Fahrten vergleichbar sind, und dieselben wie im Export:</p>
 <table class="plain nobreak">
 <tr><th style="width:26%">Kartenwert</th><th>rot … grün</th></tr>
@@ -1039,6 +1055,8 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>cell_match</code>, <code>gps_fix</code>, <code>lat</code>, <code>lon</code>, <code>alt_m</code>, <code>speed_kmh</code>, <code>sats</code>, <code>hdop</code></td><td>Zellsperre und Position</td></tr>
 <tr><td><code>ts1_traffic_pct … ts4_traffic_pct</code></td><td>Verkehrsanteil je Zeitschlitz</td></tr>
 <tr><td><code>carrier_vs_sysinfo_hz</code></td><td>Träger minus SYSINFO-Frequenz</td></tr>
+<tr><td><code>la</code></td><td>Aufenthaltsbereich der empfangenen Zelle aus D-MLE-SYSINFO; leer vor der ersten SYSINFO</td></tr>
+<tr><td><code>radio_la</code>, <code>radio_reg</code>, <code>radio_mni</code></td><td>TETRA-Funkgerät an der PEI: LA (nur wenn registriert), Registrierstatus nach EN 300 392-5 (1 = Heimatnetz, 5 = Fremdnetz, 0 = sucht, 2 = kein Netz, 3 = abgewiesen), Netzkennung wie gesendet; leer ohne Funkgerät</td></tr>
 </table>
 
 <h2 id="s19-3">Glossar</h2>

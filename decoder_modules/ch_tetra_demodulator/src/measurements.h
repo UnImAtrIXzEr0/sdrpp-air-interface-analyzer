@@ -24,6 +24,7 @@
 #include "dsp/osmotetra_dec.h"
 #include "subscribers.h"
 #include "gps.h"
+#include "pei.h"
 #include "trend.h"
 
 #define TETRA_PLUGIN_VERSION "0.25.1"
@@ -74,6 +75,7 @@ struct TetraMeasSnapshot {
 
     // Network
     int mcc = 0, mnc = 0, cc = 0;
+    int la = -1;                 // location area from SYSINFO, -1 not received
     int dlFreq = 0, ulFreq = 0;
     int ts[4] = { 0, 0, 0, 0 };
     // Timeslot occupancy from the AACH (frames 1..17), per timeslot:
@@ -86,6 +88,9 @@ struct TetraMeasSnapshot {
 
     // Position (GPS mouse)
     GpsFix gps;
+
+    // TETRA radio on its PEI (optional)
+    PeiState radio;
 
     // Cell lock: -1 = no lock set, 0 = other/no cell received, 1 = locked cell
     int cellMatch = -1;
@@ -162,6 +167,7 @@ public:
     }
 
     void setGps(NmeaGps* gps) { _gps = gps; }
+    void setPei(PeiRadio* pei) { _pei = pei; }
     void setLevelCal(float db) { levelCal.store(db); }
 
     // Cell lock for coverage measurements (0 = don't care for that field)
@@ -212,7 +218,8 @@ public:
                          "crc_bsch_ok;crc_bsch_fail;crc_sb2_ok;crc_sb2_fail;crc_ndb_ok;crc_ndb_fail;crc_schf_ok;crc_schf_fail;"
                          "mcc;mnc;cc;dl_freq_hz;ul_freq_hz;ts1;ts2;ts3;ts4;"
                          "level_dbm;cell_match;gps_fix;lat;lon;alt_m;speed_kmh;sats;hdop;"
-                         "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz\n");
+                         "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz;"
+                         "la;radio_la;radio_reg;radio_mni\n");
         fflush(logFile);
         eventFile = fopen((logPath.substr(0, logPath.size() - 4) + "_events.csv").c_str(), "w");
         if (eventFile) { fprintf(eventFile, "time;event\n"); fflush(eventFile); }
@@ -408,6 +415,7 @@ private:
             s.mcc = _dec->getMcc();
             s.mnc = _dec->getMnc();
             s.cc = _dec->getCc();
+            s.la = _dec->getLa();
             s.dlFreq = _dec->getDlFreq();
             s.ulFreq = _dec->getUlFreq();
             for (int i = 0; i < 4; i++) { s.ts[i] = _dec->getTimeslotContent(i); }
@@ -446,6 +454,10 @@ private:
         }
         s.levelCalDb = levelCal.load();
         if (_gps) { s.gps = _gps->get(); }
+        if (_pei) {
+            s.radio = _pei->get();
+            radioEvents(s.radio);
+        }
         {
             CellLock l = getCellLock();
             if (l.active) {
@@ -492,7 +504,12 @@ private:
             if (std::isnan(pct)) { fprintf(logFile, ";"); }
             else { fprintf(logFile, "%.0f;", pct); }
         }
-        if (s.absErrValid) { fprintf(logFile, "%.2f\n", s.absErrHz); } else { fprintf(logFile, "\n"); }
+        if (s.absErrValid) { fprintf(logFile, "%.2f;", s.absErrHz); } else { fprintf(logFile, ";"); }
+        // location area: of the received cell, and of the radio's serving cell (empty when unknown)
+        if (s.la >= 0) { fprintf(logFile, "%d;", s.la); } else { fprintf(logFile, ";"); }
+        if (s.radio.connected && s.radio.la >= 0) { fprintf(logFile, "%d;", s.radio.la); } else { fprintf(logFile, ";"); }
+        if (s.radio.connected && s.radio.regStat >= 0) { fprintf(logFile, "%d;", s.radio.regStat); } else { fprintf(logFile, ";"); }
+        fprintf(logFile, "%s\n", s.radio.connected ? s.radio.mni.c_str() : "");
         if (trafficFile && _subs) {
             bool en = _stationsEnabled ? _stationsEnabled() : true;
             auto tr = _subs->takeNewTraffic();
@@ -557,7 +574,33 @@ private:
         p.mnc = s.mnc;
         p.cc = s.cc;
         p.dlHz = (double)s.dlFreq;
+        p.la = s.la;
+        if (s.radio.connected) {
+            p.radioReg = s.radio.regStat;
+            p.radioLa = s.radio.la;
+        }
         driveTrack.add(p);
+    }
+
+    // event log entries when the radio loses or regains the network or changes the location area
+    void radioEvents(const PeiState& r) {
+        char b[160];
+        if (r.connected != prevRadioConn) {
+            addEvent(r.connected ? "Radio (PEI) connected" : "Radio (PEI) not answering");
+            prevRadioConn = r.connected;
+        }
+        if (!r.connected || r.regStat < 0) { return; }
+        bool was = prevRadioReg == 1 || prevRadioReg == 5;
+        if (prevRadioReg >= 0 && r.registered() != was) {
+            snprintf(b, sizeof(b), "Radio (PEI): %s (%d)", pei::regText(r.regStat), r.regStat);
+            addEvent(b);
+        }
+        else if (r.registered() && was && prevRadioLa >= 0 && r.la >= 0 && r.la != prevRadioLa) {
+            snprintf(b, sizeof(b), "Radio (PEI): location area %d -> %d", prevRadioLa, r.la);
+            addEvent(b);
+        }
+        prevRadioReg = r.regStat;
+        if (r.la >= 0) { prevRadioLa = r.la; }
     }
 
     void addTrend(const TetraMeasSnapshot& s) {
@@ -595,6 +638,9 @@ private:
     std::function<double()> _vfoFreq;
     std::function<bool()> _decoderActive;
     NmeaGps* _gps = nullptr;
+    PeiRadio* _pei = nullptr;
+    int prevRadioReg = -1, prevRadioLa = -1;
+    bool prevRadioConn = false;
     std::atomic<float> levelCal { 0.0f };
     std::mutex lockMtx;
     CellLock cellLock;

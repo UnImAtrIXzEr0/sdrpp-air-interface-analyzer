@@ -23,6 +23,9 @@ struct DrivePoint {
     bool dbm = false;
     int mcc = 0, mnc = 0, cc = 0;
     double dlHz = 0;
+    int la = -1;             // location area of the received cell, -1 unknown
+    int radioReg = -1;       // TETRA radio on the PEI: +CREG <Reg stat>, -1 no radio
+    int radioLa = -1;        // its location area, -1 unknown / not registered
 };
 
 class DriveTrack {

@@ -785,6 +785,22 @@ sdrpp</pre></li>
 </ol>
 <p>Port and baud rate are saved; if the GPS was connected when the program was closed, it connects again at the next start.</p>
 
+<h2>TETRA radio on the PEI (optional)</h2>
+<p>In addition to the SDR, a TETRA radio can run along on its Peripheral Equipment Interface (PEI, ETSI EN 300 392-5). The program only queries standard AT commands: registration state, location area (LA) and network identity (<code>+CREG</code>), operating mode (<code>+CTOM</code>), cell features (<code>+CTBCT</code>) and the radio's own identity (<code>+CNUMF</code>). The radio transmits nothing over the air because of this. The drive test thus shows where a real terminal loses the network, finds it again or changes the location area, next to the SDR level at the same place. The PEI does not deliver a level: <code>+CSQ</code> is optional in the standard and not every radio answers it.</p>
+<ol class="steps">
+  <li><b>Program the radio</b> (programming software of the maker; field names as in the English interface of a widely used maker):
+    <ul>
+      <li><span class="ui">Connectivity → USB → USB Connectivity Mode</span> = <span class="ui">PEI</span> (usually also available in the radio's menu under the USB settings).</li>
+      <li>Switch on <span class="ui">Feature Flags → External Device</span>; switched off, it blocks any connection to a peripheral device.</li>
+      <li>Switch on <span class="ui">Data Services → AT Commands → 7 Digit MNI</span>: the network identity then comes with 7 digits (MCC 3, MNC 4) as in the standard. Switched off, some radios send 8 digits (MNC with 5 digits); the program reads both.</li>
+      <li><span class="ui">Data Services → PEI Parameters</span> (baud rate etc.) only applies to a serial data cable; over USB the baud rate does not matter.</li>
+    </ul></li>
+  <li><b>Connect.</b> Windows: install the maker's driver, the radio appears as a COM port. Linux: some radios present the PEI as vendor-specific USB interfaces that no driver claims by itself (<code>sudo dmesg</code> then only shows “TETRA PEI interface”, but no <code>ttyUSB</code>). Copy the supplied udev rule <code>docs/udev/99-tetra-pei.rules</code> to <code>/etc/udev/rules.d/</code>, run <code>sudo udevadm control --reload-rules</code> and plug the radio in again; then <code>/dev/ttyUSB0</code> and <code>/dev/ttyUSB1</code> exist (add the user to the <code>dialout</code> group). For another device enter its USB ID from <code>lsusb</code> in the rule.</li>
+  <li><b>Connect in the program.</b> In the window <span class="ui">GPS receiver</span> (softkey <span class="ui">GPS...</span>) or in the section <span class="ui">GPS &amp; coverage map</span>, under <span class="ui">TETRA radio (PEI)</span> choose the port and press <span class="ui">Connect</span>. If the radio has two ports, only one is the AT interface: if the program reports “The device answers, but not as a TETRA radio” or stays at “Waiting for the radio”, take the other port. The port of the GPS mouse cannot be chosen.</li>
+  <li>Shown are registration state, LA, MCC/MNC, operating mode (TMO/DMO) and the ITSI. Port and connection are saved as for the GPS.</li>
+</ol>
+<p><b>On the map</b> symbols mark where the state of the radio changes: red cross = network lost, green ring = registered again, diamond = LA change. The legend shows them as soon as the drive contains values of the radio; the tooltip of a point gives state and LA. The changes are also written to <code>_events.csv</code>. If the radio does not answer for 25 s, its values count as unknown.</p>
+
 <h2 id="s16-1">Map of the drive test</h2>
 <p>In the background the program records a point with the measured values for every second with a GPS fix – independent of the CSV log and of the chosen mode, up to 24 hours (after that the oldest points are dropped). This track is kept in memory only and starts empty after a restart; for a permanent record let the CSV log run. The main view of the drive test shows it as a map.</p>
 <figure><img src="shots/inst_drivemap_en.png" style="max-height:100mm"><figcaption>Fig. 20 – Mode <span class="ui">Drive test</span> with the map of a loaded drive, map value <span class="ui">Level</span>, cell site with distance rings, no map background (synthetic example drive).</figcaption></figure>
@@ -797,7 +813,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Follow</span></td><td>Chip: keeps the current GPS position in the centre. With a loaded drive usable only with GPS connected.</td></tr>
 <tr><td><span class="ui">Clear</span> / <span class="ui">Live</span></td><td><span class="ui">Clear</span> deletes the recorded track (not the CSV log). With a loaded drive the button reads <span class="ui">Live</span>: back to the running recording.</td></tr>
 </table>
-<p><b>Operation:</b> The <b>mouse wheel</b> zooms around the mouse position, with <span class="ui">Follow</span> around the current position (0.2 m to 20 km per pixel). <b>Dragging</b> with the left mouse button moves the map and switches <span class="ui">Follow</span> off. A <b>double click</b> fits the whole drive like <span class="ui">Fit</span>. With the mouse on a point, a tooltip shows all values of that second: <span class="ui">Time</span>, <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (if measured), <span class="ui">CRC errors</span>, <span class="ui">Cell</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Service</span> (yes/no) and – with the cell site set – <span class="ui">Distance to cell site</span>.</p>
+<p><b>Operation:</b> The <b>mouse wheel</b> zooms around the mouse position, with <span class="ui">Follow</span> around the current position (0.2 m to 20 km per pixel). <b>Dragging</b> with the left mouse button moves the map and switches <span class="ui">Follow</span> off. A <b>double click</b> fits the whole drive like <span class="ui">Fit</span>. With the mouse on a point, a tooltip shows all values of that second: <span class="ui">Time</span>, <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">BER</span> (if measured), <span class="ui">CRC errors</span>, <span class="ui">Cell</span> (MCC, MNC, CC), <span class="ui">Downlink</span>, <span class="ui">Location area (LA)</span>, <span class="ui">Service</span> (yes/no), with a radio <span class="ui">Radio (PEI)</span> and – with the cell site set – <span class="ui">Distance to cell site</span>.</p>
 <p><b>Colours:</b> The points go from red (poor) through yellow to green (good). The scales are fixed so that drives are comparable, and the same as in the export:</p>
 <table class="plain nobreak">
 <tr><th style="width:26%">Map value</th><th>red … green</th></tr>
@@ -1039,6 +1055,8 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>cell_match</code>, <code>gps_fix</code>, <code>lat</code>, <code>lon</code>, <code>alt_m</code>, <code>speed_kmh</code>, <code>sats</code>, <code>hdop</code></td><td>cell lock and position</td></tr>
 <tr><td><code>ts1_traffic_pct … ts4_traffic_pct</code></td><td>traffic share per timeslot</td></tr>
 <tr><td><code>carrier_vs_sysinfo_hz</code></td><td>carrier minus SYSINFO frequency</td></tr>
+<tr><td><code>la</code></td><td>location area of the received cell from D-MLE-SYSINFO; empty before the first SYSINFO</td></tr>
+<tr><td><code>radio_la</code>, <code>radio_reg</code>, <code>radio_mni</code></td><td>TETRA radio on the PEI: LA (only when registered), registration state per EN 300 392-5 (1 = home network, 5 = visited network, 0 = searching, 2 = no network, 3 = rejected), network identity as sent; empty without a radio</td></tr>
 </table>
 
 <h2 id="s19-3">Glossary</h2>

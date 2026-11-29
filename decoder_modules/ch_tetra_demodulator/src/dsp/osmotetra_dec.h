@@ -167,6 +167,8 @@ namespace dsp {
         int getMcc() { return tms->t_display_st->mcc; }
         int getMnc() { return tms->t_display_st->mnc; }
         int getCc() { return tms->t_display_st->cc; }
+        // location area from D-MLE-SYSINFO (TS 100 392-2 18.4.2.2, mandatory), -1 before the first SYSINFO
+        int getLa() { return tms->t_display_st->sysinfo_valid ? tms->t_display_st->la : -1; }
         bool getLastCrcFail() { return tms->t_display_st->last_crc_fail; }
         bool getAdvancedLink() { return tms->t_display_st->advanced_link; }
         bool getAirEncryption() { return tms->t_display_st->air_encryption; }

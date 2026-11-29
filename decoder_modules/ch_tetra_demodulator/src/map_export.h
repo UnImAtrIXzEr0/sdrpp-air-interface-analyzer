@@ -72,6 +72,9 @@ public:
         double level = 0, mer = 0, ber = 0, crcPct = 0, dlHz = 0;
         std::string berS, mcc, mnc, cc;
         bool service = false;  // cell received (and matching the lock, if requested)
+        int la = -1;           // location area of the received cell , -1 unknown or older log
+        int radioReg = -1;     // radio on the PEI: registration state, -1 no radio
+        int radioLa = -1;      // radio on the PEI: location area, -1 unknown
     };
 
     // Reads the samples with GPS fix of a measurement CSV; returns an error text or ""
@@ -94,6 +97,7 @@ public:
         int cDbm = col("level_dbm"), cDbfs = col("level_dbfs"), cMer = col("mer_db"), cBer = col("ber");
         int cState = col("rx_state"), cMatch = col("cell_match"), cMcc = col("mcc"), cMnc = col("mnc"), cCc = col("cc");
         int cDl = col("dl_freq_hz");
+        int cLa = col("la"), cRadioLa = col("radio_la"), cRadioReg = col("radio_reg");
         int cCrcOk[4] = { col("crc_bsch_ok"), col("crc_sb2_ok"), col("crc_ndb_ok"), col("crc_schf_ok") };
         int cCrcFail[4] = { col("crc_bsch_fail"), col("crc_sb2_fail"), col("crc_ndb_fail"), col("crc_schf_fail") };
         if (cLat < 0 || cLon < 0) { return "CSV has no position columns (log from v0.5.0 or newer needed)"; }
@@ -128,6 +132,10 @@ public:
             r.mnc = get(cMnc);
             r.cc = get(cCc);
             r.dlHz = atof(get(cDl).c_str());
+            auto optInt = [&](int c) { std::string v = get(c); return v.empty() ? -1 : atoi(v.c_str()); };
+            r.la = optInt(cLa);
+            r.radioLa = optInt(cRadioLa);
+            r.radioReg = optInt(cRadioReg);
             rows.push_back(r);
         }
         if (rows.empty()) { return "No samples with GPS position in " + csvPath; }

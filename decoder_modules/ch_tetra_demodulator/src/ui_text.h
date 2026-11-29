@@ -226,6 +226,28 @@ namespace ui_text {
             { "Disconnect", "Trennen" },
             { "Waiting for NMEA data (check port/baud rate)", "Warte auf NMEA-Daten (Port/Baudrate prüfen)" },
             { "No GPS fix yet (%d satellites)", "Noch kein GPS-Fix (%d Satelliten)" },
+            // TETRA radio on the PEI
+            { "TETRA radio (PEI)", "TETRA-Funkgerät (PEI)" },
+            { "(select radio port)", "(Port des Funkgeräts wählen)" },
+            { "Optional: registration state and location area of a TETRA radio\n"
+              "(PEI, standard AT commands) are logged with the drive test.\n"
+              "The radio sends nothing over the air because of this.",
+              "Optional: Registrierstatus und Aufenthaltsbereich (LA) eines TETRA-Funkgeräts\n"
+              "(PEI, genormte AT-Befehle) werden bei der Messfahrt mitgeschrieben.\n"
+              "Das Funkgerät sendet dafür nichts über die Luftschnittstelle." },
+            { "Waiting for the radio (port, USB mode PEI in the radio?)", "Warte auf das Funkgerät (Port, USB-Modus PEI im Funkgerät?)" },
+            { "The device answers, but not as a TETRA radio (other port?)", "Das Gerät antwortet, aber nicht als TETRA-Funkgerät (anderer Port?)" },
+            { "searching", "sucht Netz" },
+            { "registered, home network", "registriert, Heimatnetz" },
+            { "not registered, no network", "nicht registriert, kein Netz" },
+            { "system reject", "vom Netz abgewiesen" },
+            { "unknown", "unbekannt" },
+            { "registered, visited network", "registriert, Fremdnetz" },
+            { "Radio (PEI)", "Funkgerät (PEI)" },
+            { "Location area (LA)", "Aufenthaltsbereich (LA)" },
+            { "Radio (PEI): no network", "Funkgerät (PEI): kein Netz" },
+            { "Radio (PEI): registered again", "Funkgerät (PEI): wieder registriert" },
+            { "Radio (PEI): location area change", "Funkgerät (PEI): LA-Wechsel" },
             { "Decoder EVM", "Decoder-EVM" },
             { "Stations", "Stationen" },
             { "no fix (%d sat)", "kein Fix (%d Sat.)" },
