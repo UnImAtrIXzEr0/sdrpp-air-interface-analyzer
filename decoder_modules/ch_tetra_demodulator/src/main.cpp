@@ -167,6 +167,8 @@ public:
         if (config.conf[name].contains("txaLimits") && config.conf[name]["txaLimits"].is_array() && config.conf[name]["txaLimits"].size() == 3) {
             for (int i = 0; i < 3; i++) { txaLimit[i] = config.conf[name]["txaLimits"][i]; }
         }
+        if (config.conf[name].contains("txaPowerKnown")) { txaPowerKnown = config.conf[name]["txaPowerKnown"]; }
+        if (config.conf[name].contains("txaPowerDbm")) { txaPowerDbm = std::clamp((float)config.conf[name]["txaPowerDbm"], -20.0f, 60.0f); }
         if (config.conf[name].contains("compOriginOffset")) { compOriginOffset = config.conf[name]["compOriginOffset"]; }
         if (config.conf[name].contains("afc")) { afcEnabled = config.conf[name]["afc"]; }
         if (config.conf[name].contains("autoGain")) { autoGain = config.conf[name]["autoGain"]; }
@@ -3835,7 +3837,7 @@ private:
         if (r.valid) {
             int sd = r.acpDbc[2] >= r.acpDbc[3] ? 2 : 3;
             bool lim = r.acpDbc[sd] - r.acpFloorDbc[sd] < 3.0;
-            ImGui::TextColored(lim ? tc::grey() : (r.acpDbc[sd] <= -60.0 ? tc::good() : tc::bad()), "%.1f dBc%s", r.acpDbc[sd], lim ? " *" : "");
+            ImGui::TextColored(lim ? tc::grey() : (r.acpDbc[sd] <= txaEffLimit(0) ? tc::good() : tc::bad()), "%.1f dBc%s", r.acpDbc[sd], lim ? " *" : "");
             if (lim && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("receiver limited")); }
             row("Occupied BW");
             ImGui::TextColored(tc::val(), "%.2f kHz", r.obwHz / 1000.0);
@@ -4304,6 +4306,13 @@ private:
                 int s = (r.rmsMax < 0.10 && r.peakMax < 0.30 && r.c0Max < 0.05) ? ST_OK : ST_BAD;
                 measRow("Mod. accuracy 10.1.3", s, "10 / 30 %", "%.1f / %.0f %% (%d)", r.rmsMean * 100.0, r.peakMax * 100.0, r.n);
             }
+            if (r.nFreq > 0 && !std::isnan(r.errMaxAbs)) {
+                // TS 100 394-1 7.3.2.2 / 10.2.2: every burst within the limit
+                char limTxt[24];
+                snprintf(limTxt, sizeof(limTxt), "±%.0f Hz", r.errLimitHz);
+                if (freqRef == 0) { measRow("Freq. error 10.2.2", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+                else { measRow("Freq. error 10.2.2", r.errOut == 0 ? ST_OK : ST_BAD, limTxt, "%+.1f Hz (max %.0f)", r.errMean, r.errMaxAbs); }
+            }
         }
         TetraBurstResult br = burstRun && burstAn.isRunning() ? burstAn.get() : TetraBurstResult();
         const TetraBurstResult::UlVem& uv = br.ulVem;
@@ -4501,8 +4510,10 @@ private:
                 acpLimited = acp - r.acpFloorDbc[sd] < 3.0;
             }
         }
-        // ACP +-25 kHz, worse side; BS / MS classes 1-3: -60 dBc (table 7.2)
-        alignMeter("Adjacent channel", txaRun ? "-60 dBc (±25 kHz)" : ui_text::T("TX spectrum off"), acp, "%.1f", "dBc", -80.0, -50.0, -80.0, -60.0, alignRef.acp, txaRun && !std::isnan(acp), w, h, acpLimited);
+        // ACP +-25 kHz, worse side, against the limit set under ACP limits (default -60 dBc, table 7.2)
+        char acpLimTxt[32];
+        snprintf(acpLimTxt, sizeof(acpLimTxt), "%.0f dBc (±25 kHz)", txaEffLimit(0));
+        alignMeter("Adjacent channel", txaRun ? acpLimTxt : ui_text::T("TX spectrum off"), acp, "%.1f", "dBc", -80.0, -50.0, -80.0, (double)txaEffLimit(0), alignRef.acp, txaRun && !std::isnan(acp), w, h, acpLimited);
         if (!txaRun) {
             if (ImGui::SmallButton(ui_text::L("Start TX spectrum analysis", "_inst_txa_" + name).c_str())) { txaRun = true; saveTxaConfig(); }
         }
@@ -5858,7 +5869,17 @@ private:
         config.conf[name]["txaFft"] = txaFftIdx;
         config.conf[name]["txaAvg"] = txaAvg;
         config.conf[name]["txaLimits"] = json::array({ txaLimit[0], txaLimit[1], txaLimit[2] });
+        config.conf[name]["txaPowerKnown"] = txaPowerKnown;
+        config.conf[name]["txaPowerDbm"] = txaPowerDbm;
         config.release(true);
+    }
+
+    // ACP limit at 25 / 50 / 75 kHz (i = 0..2); TS 100 394-1 7.1.3.2: no requirement
+    // below -36 dBm, applied to the transmit power entered under ACP limits
+    float txaEffLimit(int i) const {
+        float l = txaLimit[i];
+        if (txaPowerKnown) { l = (std::max)(l, -36.0f - txaPowerDbm); }
+        return l;
     }
 
     void drawTxaSpectrum(const TxAnalysisResult& r, float width, double rxDcHz) {
@@ -6032,6 +6053,17 @@ private:
         };
         tw::Text("Channel power:"); tw::SameTextColored(val, "%.1f dBFS", r.chanPowerDbfs);
         tw::SameTextDisabled("(%d avg)", r.averages);
+        if (r.acpBursts > 0) {
+            tw::Text("ACP:"); tw::SameTextColored(r.acpBursts >= 200 ? good : val, "TS 100 394-1 8.3, %d/200 bursts", r.acpBursts);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Average power through the TETRA filter in the adjacent channels during the\n"
+                                  "useful part (SN0 .. SNmax) of normal downlink bursts with training sequence 1,\n"
+                                  "over the last 200 bursts, relative to the power of the useful part at the\n"
+                                  "symbol times (8.1). Spectrum values (all bursts): %.1f / %.1f dBc at -/+25 kHz.",
+                                  r.acpSpecDbc[2], r.acpSpecDbc[3]);
+            }
+        }
+        else { tw::Text("ACP:"); tw::SameTextColored(warn, "%s", ui_text::T("from the spectrum (no normal downlink bursts found)")); }
         if (ImGui::BeginTable(CONCAT("##_tetra_acp_", name), 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("ACP");
             ImGui::TableSetupColumn("lower dBc");
@@ -6044,9 +6076,9 @@ private:
                 int lo = 2 - i, hi = 3 + i;
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(lbl[i]);
-                ImGui::TableSetColumnIndex(1); acpCell(r.acpDbc[lo], r.acpFloorDbc[lo], txaLimit[i]);
-                ImGui::TableSetColumnIndex(2); acpCell(r.acpDbc[hi], r.acpFloorDbc[hi], txaLimit[i]);
-                ImGui::TableSetColumnIndex(3); tw::Text("%.0f", txaLimit[i]);
+                ImGui::TableSetColumnIndex(1); acpCell(r.acpDbc[lo], r.acpFloorDbc[lo], txaEffLimit(i));
+                ImGui::TableSetColumnIndex(2); acpCell(r.acpDbc[hi], r.acpFloorDbc[hi], txaEffLimit(i));
+                ImGui::TableSetColumnIndex(3); tw::Text("%.0f", txaEffLimit(i));
                 ImGui::TableSetColumnIndex(4); tw::TextDisabled("%.0f", (std::max)(r.acpFloorDbc[lo], r.acpFloorDbc[hi]));
             }
             ImGui::EndTable();
@@ -6063,16 +6095,26 @@ private:
             if (tw::SameSmallButton(CONCAT("MS class 4/4L##_tetra_lp2_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.1 (below 700 MHz): -55 / -70 / -70 dBc"); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz##_tetra_lp3_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -65.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (75 kHz: -70 dBc for BS classes 1-3 and MS 1/1L)"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)"); }
+            if (tw::SameSmallButton(CONCAT("> 700 MHz, BS 1-3 / MS 1, 1L##_tetra_lp4_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -70.0f; ch = true; }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3 with note 1: -55 / -65 / -70 dBc"); }
+            ch |= ImGui::Checkbox(CONCAT("Transmit power known##_tetra_txapk_", name), &txaPowerKnown);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("TS 100 394-1 7.1.3.2: no requirement below -36 dBm. The limit becomes\n"
+                                  "max(limit, -36 dBm - transmit power), e.g. -66 dBc for 1 W (30 dBm).\n"
+                                  "Over the air the received level says nothing about the transmit power.");
+            }
+            if (txaPowerKnown) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(menuWidth * 0.25f);
+                if (ImGui::InputFloat(CONCAT("dBm##_tetra_txapw_", name), &txaPowerDbm, 1.0f, 3.0f, "%.1f")) { txaPowerDbm = std::clamp(txaPowerDbm, -20.0f, 60.0f); ch = true; }
+            }
             if (ch) { saveTxaConfig(); }
-            // TS 100 394-1 V4.1.1 8.3 times the measurement to the useful part of normal
-            // downlink bursts with training sequence 1; this spectrum is not gated
-            tw::TextDisabled("Average power through the TETRA filter (RRC 0.35) at +-25 / 50 / 75 kHz\n"
-                             "(TS 100 394-1 7.1.3). Not gated to the bursts: on a continuous downlink the\n"
-                             "only difference to 8.3 is that all burst types count. One average = 0.25 s\n"
-                             "(about 17 bursts); 12 or more cover the 200 bursts of 8.3.\n"
-                             "Never stricter than -36 dBm. Own floor of the test system must be below\n"
-                             "-70 / -80 / -80 dBc (B.1.2.3).");
+            tw::TextDisabled("TS 100 394-1 7.1.3 / 8.3: average power through the TETRA filter (RRC 0.35)\n"
+                             "at +-25 / 50 / 75 kHz during the useful part of normal downlink bursts with\n"
+                             "training sequence 1, 200 bursts, relative to the power of the useful part.\n"
+                             "Without such bursts (e.g. uplink) the values come from the spectrum.\n"
+                             "Own floor of the test system must be below -70 / -80 / -80 dBc (B.1.2.3).");
             ImGui::TreePop();
         }
 
@@ -6248,7 +6290,9 @@ private:
         chanAn.loop(enabled && mpRun && vfo != nullptr, mainVfoFreq());
         {
             TetraMeasSnapshot vm = meas.get();
-            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc);
+            // nominal frequency only when the SYSINFO belongs to this carrier (absErrValid)
+            vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc,
+                       vm.absErrValid && vm.dlFreq > 0 ? (double)vm.dlFreq : 0.0);
         }
         alarmLoop();
         {
@@ -7432,6 +7476,8 @@ private:
     int txaFftIdx = 1;        // 0: 4096, 1: 8192, 2: 16384
     int txaAvg = 20;
     float txaLimit[3] = { -60.0f, -70.0f, -70.0f };   // dBc at 25 / 50 / 75 kHz
+    bool txaPowerKnown = false;                         // -36 dBm rule (7.1.3.2)
+    float txaPowerDbm = 30.0f;
     int freqRef = 0;   // frequency reference of the SDR: 0 internal, 1 external 10 MHz, 2 calibrated
     bool focusConstWin = false;
     // trends, further carriers, burst analysis (v0.18)
