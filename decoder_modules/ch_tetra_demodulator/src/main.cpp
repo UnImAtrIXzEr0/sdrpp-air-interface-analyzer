@@ -1288,7 +1288,7 @@ private:
         }
         if (_this->instUi) {
             if (tw::SameSmallButton(CONCAT("Settings...##_tetra_inst_set_", _this->name))) { _this->settingsOpen = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Instrument view: modes and softkeys on the right.\nClassic layout: Settings -> Display & operation."); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Settings of the analyzer"); }
         }
         else if (tw::SameSmallButton(CONCAT("Layout...##_tetra_layout_", _this->name))) { ImGui::OpenPopup(CONCAT("##_tetra_layout_pop_", _this->name)); }
         if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip("Layout presets: sections as tiles in a column next to the waterfall"); }
@@ -4124,7 +4124,8 @@ private:
 
     void loadInstConfig() {
         json& c = config.conf[name];
-        if (c.contains("instUi")) { instUi = c["instUi"]; }
+        // the classic layout is no longer offered: always the instrument view (debug command "ui" for tests)
+        instUi = true;
         if (c.contains("instMode")) { instMode = std::clamp((int)c["instMode"], 0, IM_COUNT - 1); }
         if (c.contains("instView")) { instView = std::clamp((int)c["instView"], 0, IV_COUNT - 1); }
         if (c.contains("instSideW")) { instSideW = (float)c["instSideW"] * style::uiScale; }
@@ -4399,20 +4400,24 @@ private:
     std::vector<TopItem> topItems() {
         std::vector<TopItem> v;
         char b[64];
+        // only for hardware that is connected and answers: GPS mouse with NMEA data
+        // or the radio as position source; the radio when it answers on the PEI
+        PeiState p = pei.get();
+        bool peiUp = pei.isRunning() && p.connected;
         if (posRunning()) {
             GpsFix g = posFix();
-            if (!g.valid) { snprintf(b, sizeof(b), ui_text::T("no fix (%d sat)"), g.sats); v.push_back({ "GPS", b, tc::warn(), 1 }); }
-            else { snprintf(b, sizeof(b), ui_text::T("fix, %d sat"), g.sats); v.push_back({ "GPS", b, tc::good(), 1 }); }
+            bool up = posSource == 1 ? peiUp : g.connected;
+            if (up) {
+                if (!g.valid) { snprintf(b, sizeof(b), ui_text::T("no fix (%d sat)"), g.sats); v.push_back({ "GPS", b, tc::warn(), 1 }); }
+                else { snprintf(b, sizeof(b), ui_text::T("fix, %d sat"), g.sats); v.push_back({ "GPS", b, tc::good(), 1 }); }
+            }
         }
-        else if (instMode == IM_DRIVE) { v.push_back({ "GPS", ui_text::T("off"), tc::grey(), 1 }); }
-        if (pei.isRunning()) {
-            PeiState p = pei.get();
-            std::string val = !p.connected ? ui_text::T("no answer") : p.registered() ? ui_text::T("registered") : ui_text::T("not registered");
-            ImVec4 c = !p.connected ? tc::warn() : p.registered() ? tc::good() : tc::bad();
-            v.push_back({ ui_text::T("Radio"), val, c, 2 });
+        if (peiUp) {
+            std::string val = p.registered() ? ui_text::T("registered") : ui_text::T("not registered");
+            v.push_back({ ui_text::T("Radio"), val, p.registered() ? tc::good() : tc::bad(), 2 });
             if (msgCfg.on) {
                 int n = msgUnreadTotal();
-                v.push_back({ ui_text::T("Messages"), n > 0 ? std::to_string(n) : std::string("0"), n > 0 ? tc::warn() : tc::grey(), 3 });
+                v.push_back({ ui_text::T("Messages"), std::to_string(n), n > 0 ? tc::warn() : tc::grey(), 3 });
             }
         }
         return v;
@@ -6444,12 +6449,6 @@ private:
             if (ImGui::Combo(ui_text::L("Language", "_inst_lang_" + name).c_str(), &lang, "English\0Deutsch\0")) {
                 ui_text::lang() = lang;
                 saveInstConfig();
-            }
-            bool classic = !instUi;
-            if (ImGui::Checkbox(ui_text::L("Classic layout (everything in the menu)", "_inst_classic_" + name).c_str(), &classic)) {
-                instUi = !classic;
-                saveInstConfig();
-                if (classic) { gui::mainWindow.showMenu = true; }
             }
             coreSection("Theme", "Theme", true);
             break;
