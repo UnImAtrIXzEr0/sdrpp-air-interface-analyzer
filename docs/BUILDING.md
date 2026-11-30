@@ -166,7 +166,7 @@ this edition is neither built nor tested for Android.
 The headless tests need Python 3, `numpy` and an X server (or `xvfb-run`):
 
 ```sh
-xvfb-run -a -s "-screen 0 1600x1000x24" python3 e2e/test_tetra_schwartz.py
+xvfb-run -a -s "-screen 0 1600x1000x24" python3 e2e/test_analyzer.py
 ```
 
 The test recording `e2e/recordings/tetra_synthetic.wav` is a synthetic cell
