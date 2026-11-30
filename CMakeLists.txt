@@ -293,8 +293,6 @@ endif (OPT_BUILD_ANDROID_AUDIO_SINK)
 
 if (OPT_BUILD_AUDIO_SINK)
 add_subdirectory("sink_modules/audio_sink")
-# same as audio_sink but with mic enabled
-add_subdirectory("sink_modules/brown_audio_sink")
 endif (OPT_BUILD_AUDIO_SINK)
 
 if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")

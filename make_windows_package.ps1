@@ -92,7 +92,6 @@ Get-ChildItem 'C:/vcpkg/installed/x64-windows/bin/boost_*.dll' -ErrorAction Sile
 
 # Copy sink modules
 cp $build_dir/sink_modules/audio_sink/$RELDIR/audio_sink.dll sdrpp_windows_x64/modules/
-cp $build_dir/sink_modules/brown_audio_sink/$RELDIR/brown_audio_sink.dll sdrpp_windows_x64/modules/
 cp "C:/Program Files (x86)/RtAudio/bin/rtaudio.dll" sdrpp_windows_x64/
 
 cp $build_dir/sink_modules/network_sink/$RELDIR/network_sink.dll sdrpp_windows_x64/modules/

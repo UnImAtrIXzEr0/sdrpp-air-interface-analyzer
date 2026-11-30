@@ -704,7 +704,6 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["moduleInstances"]["USRP Source"]["enabled"] = true;
 
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
-    defConfig["moduleInstances"]["Brown Audio Sink"] = "brown_audio_sink";
     defConfig["moduleInstances"]["Network Sink"] = "network_sink";
 
     defConfig["moduleInstances"]["Radio"]["module"] = "radio";
@@ -967,6 +966,22 @@ int sdrpp_main(int argc, char* argv[]) {
             }
         }
         c["tetraAnalyzerName"] = 1;
+    }
+    // v0.26: the sink "Brown Audio" (module brown_audio_sink) was removed. On
+    // PipeWire/PulseAudio systems it hung the program when selected (it opened
+    // busy ALSA hw devices in blocking mode); its only extra, the microphone
+    // input, is not used by this edition. Streams using it fall back to "Audio".
+    {
+        auto& c = core::configManager.conf;
+        if (c.contains("moduleInstances") && c["moduleInstances"].is_object()) {
+            c["moduleInstances"].erase("Brown Audio Sink");
+        }
+        if (c.contains("streams") && c["streams"].is_object()) {
+            for (auto it = c["streams"].begin(); it != c["streams"].end(); ++it) {
+                json& st = it.value();
+                if (st.is_object() && st.contains("sink") && st["sink"] == "Brown Audio") { st["sink"] = "Audio"; }
+            }
+        }
     }
     // Theme "Professional 2" was renamed to "RoSc" (v0.12.1)
     if (core::configManager.conf.contains("theme") && core::configManager.conf["theme"].is_string() &&
