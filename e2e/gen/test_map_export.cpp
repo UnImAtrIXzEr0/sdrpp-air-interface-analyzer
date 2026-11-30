@@ -2,7 +2,7 @@
 // geometry and track (drive_map.h, drive_track.h) on their own:
 // writes two small drives (time stamps with UTC offset as in new logs,
 // and without as in logs of v0.24.0 and older), exports them and checks the time
-// conversion. The KMZ/KML contents are checked by test_tetra_schwartz.py.
+// conversion. The KMZ/KML contents are checked by test_analyzer.py.
 #include "map_export.h"
 #include "drive_map.h"
 #include "map_store.h"

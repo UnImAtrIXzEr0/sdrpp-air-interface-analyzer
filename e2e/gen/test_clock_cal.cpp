@@ -2,7 +2,7 @@
 // (decoder_modules/ch_tetra_demodulator/src/clock_cal.h) with a simulated
 // source and a simulated carrier measurement.
 //
-// Build and run (from the repository root; test_tetra_schwartz.py does this):
+// Build and run (from the repository root; test_analyzer.py does this):
 //   g++ -std=c++17 -DTETRA_CLOCK_CAL_STANDALONE -Icore/src -Idecoder_modules/ch_tetra_demodulator/src e2e/gen/test_clock_cal.cpp -o test_clock_cal
 //   ./test_clock_cal
 

@@ -20,7 +20,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from e2e_common import SDRPPTestContext, get_base_config, http_get  # noqa: E402
-import test_tetra_schwartz as T  # noqa: E402
+import test_analyzer as T  # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "docshots")
 os.makedirs(OUT, exist_ok=True)

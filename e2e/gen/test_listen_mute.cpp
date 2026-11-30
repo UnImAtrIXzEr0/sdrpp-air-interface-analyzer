@@ -4,7 +4,7 @@
 // order the decoder delivers them: the MAC-RESOURCE address callback (with the
 // channel allocation) first, then the layer 3 PDU of the same MAC-RESOURCE.
 //
-// Build and run (from the repository root; test_tetra_schwartz.py does this):
+// Build and run (from the repository root; test_analyzer.py does this):
 //   D=decoder_modules/ch_tetra_demodulator/src
 //   g++ -std=c++17 -I$D -I$D/decoder/src e2e/gen/test_listen_mute.cpp -o test_listen_mute
 //   ./test_listen_mute
