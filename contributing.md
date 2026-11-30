@@ -1,6 +1,6 @@
 # Contributing
 
-The SDR++ Air Interface Analyzer is maintained by Dennis, DB2OE, as a tool for
+The SDR++ Air Interface Analyzer is maintained by UnImAtrIXzEr0 as a tool for
 our own needs (see the [readme](readme.md): no community project, no
 support). Contributions are welcome, but there is no promise that they are
 taken over, answered or released.
