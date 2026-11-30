@@ -510,7 +510,7 @@ namespace sds {
     struct TxSpec {
         int pid = 130;           // 130, 137, 2, 9 or the home mode display PID (any TL PID with a text SDU)
         bool group = false;      // to a group: no report, service selection "group", no concatenation
-        bool report = true;      // request "message received" report (individual SDS-TL only)
+        bool report = false;     // request "message received" report (individual SDS-TL only)
         int concat = 138;        // long texts: 138 (user data header) or 140 (29.5.14)
         int maxBits = 1184;      // longest SDS the radio accepts (+CMGS=? of the radio)
         int maxChars = 0;        // limit of the text (home mode display 24), 0 none

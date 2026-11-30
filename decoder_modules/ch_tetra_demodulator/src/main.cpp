@@ -258,7 +258,9 @@ public:
                 if (!b.id.empty() && !b.name.empty()) { msgBook.push_back(b); }
             }
         }
-        if (config.conf[name].contains("msgReport")) { msgReport = config.conf[name]["msgReport"]; }
+        // the delivery report is off after every start: a radio or network that sends no
+        // report makes the cell or the radio repeat the message
+        msgReport = false;
         msgCfg.on = false;
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
         {
@@ -2781,7 +2783,10 @@ private:
         bool noRep = !tl || msgPeerGroup || hmd;
         if (noRep) { style::beginDisabled(); }
         bool rep = msgReport && !noRep;
-        if (ImGui::Checkbox(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; saveMsgConfig(); }
+        if (ImGui::Checkbox(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", ui_text::T("Request a delivery report (off after every start).\nOnly if the receiving radio and the network send reports:\nwithout a report the cell or the radio may repeat the message."));
+        }
         if (noRep) { style::endDisabled(); }
         if (hmd) { ImGui::SameLine(); tw::TextDisabled("%s", ui_text::T("goes to all (broadcast, GSSI 16777215)")); }
         // the text, length and coding
@@ -2821,7 +2826,6 @@ private:
     void saveMsgConfig() {
         config.acquire();
         config.conf[name]["msgPid"] = msgPid;
-        config.conf[name]["msgReport"] = msgReport;
         config.release(true);
     }
 
@@ -8711,7 +8715,7 @@ private:
     bool msgOpen = false;
     bool topItemsSet = false;   // GPS / radio items registered in the top bar
     int msgPid = 130;
-    bool msgReport = true;
+    bool msgReport = false;
     std::string msgPeer, msgSendErr;
     bool msgPeerGroup = false, msgNewGroup = false;
     std::pair<std::string, bool> msgDelAsk;   // conversation to delete (question open)

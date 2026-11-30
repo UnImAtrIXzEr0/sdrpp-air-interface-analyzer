@@ -352,6 +352,8 @@ namespace ui_text {
             { "Delete the conversation with %s?", "Gespräch mit %s löschen?" },
             { "goes to all (broadcast, GSSI 16777215)", "geht an alle (Rundsendung, GSSI 16777215)" },
             { "Report", "Bericht" },
+            { "Request a delivery report (off after every start).\nOnly if the receiving radio and the network send reports:\nwithout a report the cell or the radio may repeat the message.",
+              "Empfangsbestätigung anfordern (nach jedem Start aus).\nNur wenn das empfangende Gerät und das Netz sie senden:\nohne Bestätigung wiederholt die Zelle oder das Gerät die Nachricht eventuell." },
             { "Send", "Senden" },
             { "%zu / %zu characters, %s - the radio transmits", "%zu / %zu Zeichen, %s - das Funkgerät sendet" },
             { "waiting", "wartet" },

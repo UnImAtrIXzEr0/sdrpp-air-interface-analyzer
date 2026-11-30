@@ -384,7 +384,7 @@ public:
         bool group = false;
         int pid = 130;           // 130 text, 137 immediate, 2 / 9 simple, the home mode display PID
         int concat = 138;        // long texts: 138 or 140
-        bool report = true;
+        bool report = false;
         std::string text;        // UTF-8
     };
     // queue a message; 0 and err if it cannot be sent
