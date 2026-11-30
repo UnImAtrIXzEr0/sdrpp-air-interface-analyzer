@@ -2921,10 +2921,15 @@ private:
                             : cur ? sports::label(*cur, ui_text::T("TETRA radio")) : sel + "  (" + ui_text::T("not present") + ")";
         ImGui::SetNextItemWidth(width);
         if (ImGui::BeginCombo((std::string("##") + id + name).c_str(), preview.c_str())) {
+            // no known radio found (e.g. a driver that does not report the USB id):
+            // all ports are offered rather than none
+            bool anyRadio = false;
+            for (auto& p : ports) { if (p.radio) { anyRadio = true; } }
+            bool all = portsAll || (kind != 0 && !anyRadio);
             int n = 0;
             for (auto& p : ports) {
                 bool fits = kind == 0 ? !p.radio : p.radio;
-                if (!fits && !portsAll) { continue; }
+                if (!fits && !all) { continue; }
                 bool other = false;
                 for (int k = 0; k < 3; k++) { if (k != kind && inUse[k] && sports::same(*used[k], p.path)) { other = true; } }
                 if (other) { continue; }
@@ -4417,7 +4422,7 @@ private:
         return ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + ImGui::CalcTextSize(it.value.c_str()).x + 2.0f * pad;
     }
     float topItemsWidth() {
-        if (!enabled) { return 0.0f; }
+        if (!enabled || !instUi) { return 0.0f; }   // the dialogs they open belong to the instrument view
         auto v = topItems();
         float w = 0.0f;
         for (size_t i = 0; i < v.size(); i++) { w += topItemW(v[i]) + (i ? ImGui::GetStyle().ItemSpacing.x : 0.0f); }
@@ -4425,7 +4430,7 @@ private:
     }
     // like a button (frame, hover), the value in its state colour
     void drawTopItems() {
-        if (!enabled) { return; }
+        if (!enabled || !instUi) { return; }
         auto v = topItems();
         float h = 32.0f * style::uiScale;
         for (size_t i = 0; i < v.size(); i++) {

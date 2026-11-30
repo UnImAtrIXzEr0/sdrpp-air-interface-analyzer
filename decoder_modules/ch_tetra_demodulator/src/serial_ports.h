@@ -7,7 +7,8 @@
 //
 //  - Linux: /sys/class/tty/ttyUSB* and ttyACM*, the USB ids and the interface
 //    number from the parent directories in sysfs.
-//  - Windows: every present device with a "PortName" (class Ports or Modem),
+//  - Windows: every present device with a COM name ("PortName", class Ports;
+//    "AttachedTo", class Modem),
 //    the ids from its hardware id "USB\VID_xxxx&PID_xxxx&MI_xx"; COM ports
 //    without such a device (virtual ports) are added without ids.
 //
@@ -18,10 +19,14 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <setupapi.h>
 #pragma comment(lib, "setupapi.lib")
@@ -81,13 +86,19 @@ namespace sports {
             SP_DEVINFO_DATA d;
             d.cbSize = sizeof(d);
             for (DWORD i = 0; SetupDiEnumDeviceInfo(h, i, &d); i++) {
-                HKEY k = SetupDiOpenDevRegKey(h, &d, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
-                if (k == INVALID_HANDLE_VALUE) { continue; }
+                // the COM name: "PortName" in the device key (class Ports), for
+                // modems "AttachedTo" in the driver key
                 char name[64] = {};
-                DWORD sz = sizeof(name) - 1, type = 0;
-                LONG r = RegQueryValueExA(k, "PortName", nullptr, &type, (BYTE*)name, &sz);
-                RegCloseKey(k);
-                if (r != ERROR_SUCCESS || type != REG_SZ || strncmp(name, "COM", 3) != 0) { continue; }
+                auto readKey = [&](DWORD which, const char* value) {
+                    HKEY k = SetupDiOpenDevRegKey(h, &d, DICS_FLAG_GLOBAL, 0, which, KEY_READ);
+                    if (k == INVALID_HANDLE_VALUE) { return false; }
+                    DWORD sz = sizeof(name) - 1, type = 0;
+                    memset(name, 0, sizeof(name));
+                    LONG r = RegQueryValueExA(k, value, nullptr, &type, (BYTE*)name, &sz);
+                    RegCloseKey(k);
+                    return r == ERROR_SUCCESS && type == REG_SZ && strncmp(name, "COM", 3) == 0;
+                };
+                if (!readKey(DIREG_DEV, "PortName") && !readKey(DIREG_DRV, "AttachedTo")) { continue; }
                 Port p;
                 p.dev = p.path = name;
                 char buf[1024] = {};
@@ -107,7 +118,14 @@ namespace sports {
                     }
                 }
                 p.radio = knownRadio(p.vid, p.pid);
-                out.push_back(p);
+                // the same COM port from two devices (port and modem): keep the one with the USB id
+                bool dup = false;
+                for (auto& q : out) {
+                    if (canon(q.dev) != canon(p.dev)) { continue; }
+                    dup = true;
+                    if (q.vid < 0 && p.vid >= 0) { q = p; }
+                }
+                if (!dup) { out.push_back(p); }
             }
             SetupDiDestroyDeviceInfoList(h);
         }

@@ -64,6 +64,12 @@ One surface, like a measuring instrument (the **instrument view**, standard):
 - **Drive tests**: NMEA GPS receiver, CSV log (time stamps with UTC offset),
   map of the drive, map export for Google Earth, propagation diagram around
   the base station – see [Drive test and maps](#drive-test-and-maps).
+- **TETRA radio as a second receiver** (tested with Motorola MXP600/MXP660 on
+  USB): registration and location area over the PEI (standard AT commands),
+  received level, C1 and serving carrier from the radio's measurement stream,
+  GPS of the radio, map of the radio level and the serving cell, drive
+  statistics, replay of a drive, SDS ping and a **text messenger** (SDS,
+  phone book; the radio only transmits when you send).
 - **Instrument view** with modes and softkeys (see above); themes Night blue
   amber (default), Night blue, RoSc light, RoSc dark, KeSi and KeSiPro. In the classic layout: your own tile column,
   touch view for tablets.
