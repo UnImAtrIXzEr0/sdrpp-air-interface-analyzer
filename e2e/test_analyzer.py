@@ -545,6 +545,9 @@ def test_layout_stability():
             ctx.sleep(1.5)
             http_get(ctx.base_url, "/sdr/start")
             ctx.module_cmd("TETRA Analyzer", "set_offset", "-3000")
+            # the classic layout (menu with tiles) is no longer offered in the GUI and is
+            # ignored in the config; this test still measures it until its code is removed
+            ctx.module_cmd("TETRA Analyzer", "inst", "ui 0")
             ctx.module_cmd("TETRA Analyzer", "set_layout", "1")   # tiles: Network & cell stays in the menu
             locked = False
             t0 = time.time()
