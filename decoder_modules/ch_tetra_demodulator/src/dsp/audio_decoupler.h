@@ -12,6 +12,7 @@
 // sink is too slow, the oldest audio is dropped instead of RF samples.
 #include <dsp/processor.h>
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -77,13 +78,28 @@ namespace dsp {
         }
 
     private:
+        // Jitter buffer: TETRA speech arrives in bursts (480 samples = 60 ms per
+        // TDMA frame, nothing in frame 18, plus the block size of the DSP chain),
+        // while the sound card takes it evenly. Without a reserve the sink runs
+        // dry between bursts and plays short holes of silence (audible as
+        // crackling). So output starts only once PREBUFFER samples are queued,
+        // and again after the queue has stayed empty for STARVE_MS (the sink side
+        // then holds less than about 70 ms).
         void pump() {
             const size_t chunk = 800;   // 100 ms at 8 kHz
+            bool priming = true;
             while (true) {
                 size_t n = 0;
                 {
                     std::unique_lock<std::mutex> lck(_fifoMtx);
-                    _fifoCv.wait(lck, [this] { return _pumpStop || !_fifo.empty(); });
+                    if (priming) {
+                        _fifoCv.wait(lck, [this] { return _pumpStop || _fifo.size() >= PREBUFFER; });
+                        priming = false;
+                    }
+                    else if (!_fifoCv.wait_for(lck, std::chrono::milliseconds(STARVE_MS), [this] { return _pumpStop || !_fifo.empty(); })) {
+                        priming = true;
+                        continue;
+                    }
                     if (_pumpStop) { return; }
                     n = (std::min)(_fifo.size(), chunk);
                     std::copy(_fifo.begin(), _fifo.begin() + n, base_type::out.writeBuf);
@@ -94,6 +110,8 @@ namespace dsp {
             }
         }
 
+        static constexpr size_t PREBUFFER = 1600;  // 200 ms at 8 kHz
+        static constexpr int STARVE_MS = 50;
         std::deque<float> _fifo;
         std::mutex _fifoMtx;
         std::condition_variable _fifoCv;
