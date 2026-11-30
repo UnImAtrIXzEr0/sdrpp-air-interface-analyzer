@@ -43,8 +43,8 @@ One surface, like a measuring instrument (the **instrument view**, standard):
   time (24 h in memory).
 - Everything that used to be in the SDR menu is in **Settings**; **RF / Gain**
   opens the SDR source in a window of its own. Texts in English or German.
-- The former layout with the menu column stays available: Settings → Display &
-  operation → Classic layout.
+- Buttons at the top right for the **GPS receiver**, the **TETRA radio** and
+  its **messages** – shown only while that hardware is connected.
 
 ## What it does
 
@@ -71,8 +71,7 @@ One surface, like a measuring instrument (the **instrument view**, standard):
   statistics, replay of a drive, SDS ping and a **text messenger** (SDS,
   phone book; the radio only transmits when you send).
 - **Instrument view** with modes and softkeys (see above); themes Night blue
-  amber (default), Night blue, RoSc light, RoSc dark, KeSi and KeSiPro. In the classic layout: your own tile column,
-  touch view for tablets.
+  amber (default), Night blue, RoSc light, RoSc dark, KeSi and KeSiPro.
 - Automatic RF gain that looks for the best signal-to-noise ratio, dBm
   calibration, snap to carrier, lock VFO.
 - **No decryption.** Encrypted traffic stays encrypted.
@@ -184,7 +183,10 @@ answer, a fix or a new function – we decide what gets changed.
 - **Questions, measurement experiences, ideas:** [Discussions](https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/discussions).
 - Please do not post data of real networks or other people (ISSIs, names,
   positions) in screenshots or logs.
-- Pull requests may be offered; whether they are taken over is decided by the maintainer.
+- Pull requests may be offered; whether they are taken over is decided by the
+  maintainer. More in [contributing.md](contributing.md).
+- The program is developed with the help of an AI assistant (Claude by
+  Anthropic); every change is reviewed and tested by the maintainer.
 
 ## Legal notes
 
