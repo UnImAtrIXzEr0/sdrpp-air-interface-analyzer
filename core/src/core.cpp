@@ -560,7 +560,7 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["bandColors"]["marine"] = "#00FFFFFF";
     defConfig["bandColors"]["military"] = "#FFFF00FF";
     defConfig["bandPlan"] = "General";
-    defConfig["bandPlanEnabled"] = true;
+    defConfig["bandPlanEnabled"] = false;   // AIA: no band plan over the spectrum by default
     defConfig["bandPlanPos"] = 0;
     defConfig["centerTuning"] = false;
     defConfig["colorMap"] = "Classic";
@@ -938,6 +938,12 @@ int sdrpp_main(int argc, char* argv[]) {
         core::configManager.conf["min"] = -110.0;
         core::configManager.conf["max"] = -40.0;
         core::configManager.conf["hamTetraDefaults8"] = 1;
+    }
+    // v0.26: band plan over the spectrum off by default (not needed for TETRA,
+    // DAB+ or DVB-T2); switched off once in existing configurations
+    if (!core::configManager.conf.contains("hamTetraDefaults9")) {
+        core::configManager.conf["bandPlanEnabled"] = false;
+        core::configManager.conf["hamTetraDefaults9"] = 1;
     }
     // v0.24: the module instance "TETRA Demodulator" is now "TETRA Analyzer"
     // (module id ch_tetra_demodulator unchanged). Every top-level map keyed by the

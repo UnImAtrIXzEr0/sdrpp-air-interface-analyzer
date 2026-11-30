@@ -174,7 +174,7 @@ public:
             drawNorth(dl, p0, p1);
         }
         else {
-            const char* t = ui_text::T("No GPS samples yet - connect the GPS receiver (softkey GPS...).");
+            const char* t = ui_text::T("No GPS samples yet - connect the GPS receiver (Settings, GPS receiver).");
             ImVec2 ts = ImGui::CalcTextSize(t);
             dl->AddText(ImVec2((float)cx - ts.x * 0.5f, (float)cy - ts.y * 0.5f), dimCol, t);
         }

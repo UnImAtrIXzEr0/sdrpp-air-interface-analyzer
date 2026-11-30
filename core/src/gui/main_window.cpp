@@ -794,9 +794,24 @@ void MainWindow::draw() {
 
     // ImGui::EndChild();
 
+    // AIA: status items of a module, right-aligned left of the manual button
+    if (topItemsFn && topItemsW) {
+        auto fn = topItemsFn;
+        float iw = topItemsW();
+        float right = ImGui::GetWindowSize().x - (48 * style::uiScale) - 12.0f * style::uiScale
+                    - (manualFn ? manualButtonWidth() + 12.0f * style::uiScale : 0.0f);
+        float x = right - iw;
+        // only where it does not cover the frequency display
+        if (iw > 0.0f && x > ImGui::GetCursorPosX()) {
+            ImGui::SetCursorPosX(x);
+            ImGui::SetCursorPosY(10.0f * style::uiScale);
+            fn();
+            ImGui::SameLine();
+        }
+    }
     // AIA: manual (button left of the logo, F1)
     if (manualFn) {
-        std::string lbl = "?  " + manualLabel + "##_aia_manual";
+        std::string lbl = manualLabel + "##_aia_manual";
         float bw = manualButtonWidth();
         float bh = 32.0f * style::uiScale;
         ImGui::SetCursorPosX(ImGui::GetWindowSize().x - (48 * style::uiScale) - bw - 12.0f * style::uiScale);

@@ -400,7 +400,9 @@ public:
         spec.report = r.report;
         spec.concat = r.concat == 140 ? 140 : 138;
         spec.maxBits = maxSdsBits;
-        spec.maxChars = (r.pid == msg.hmdPid || r.pid == 204 || r.pid == 220) ? 24 : 0;
+        bool hmd = r.pid == msg.hmdPid;
+        spec.maxChars = hmd ? 24 : 0;
+        spec.allow7 = !hmd;   // the MXP showed the home mode display text in ISO 8859-1 (coding 1)
         spec.text = sds::fromUtf8(r.text);
         std::vector<sds::TxPart> parts;
         int coding = 0;
@@ -455,6 +457,18 @@ public:
         }
         msgVer++;
     }
+    // delete one conversation (messages still to be sent stay)
+    void deleteConversation(const std::string& peer, bool group) {
+        std::lock_guard<std::mutex> lck(mtx);
+        std::vector<pei::ChatMsg> keep;
+        for (auto& m : msgs) {
+            bool queued = m.out && (m.state == pei::M_QUEUED || m.state == pei::M_SENDING);
+            if (m.peer != peer || m.group != group || queued) { keep.push_back(m); }
+        }
+        msgs = keep;
+        msgVer++;
+    }
+
     void clearMessages() {
         std::lock_guard<std::mutex> lck(mtx);
         std::vector<pei::ChatMsg> keep;
@@ -763,6 +777,8 @@ private:
             r = whole;
         }
         if (r.what == sds::RX_INVALID) { return; }
+        // our own message to a group the radio is in (or to all) comes back: already shown as sent
+        if (!own.empty() && calling == own && !called.empty() && called != own) { return; }
         pei::ChatMsg m;
         m.id = ++msgIds;
         m.out = false;

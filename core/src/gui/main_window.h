@@ -63,6 +63,11 @@ public:
     // that knows the manual sets it (label in the language of the interface).
     // nullptr removes the button.
     void setManual(std::function<void()> openFunc, const std::string& label) { manualFn = openFunc; manualLabel = label; }
+    // AIA: status items of a module in the top bar, right-aligned left of the
+    // manual button (e.g. GPS and radio, clickable). widthFunc returns the width
+    // the items need (pixels, scaled); drawFunc draws them from the cursor on,
+    // within the button height. nullptr removes them.
+    void setTopItems(std::function<float()> widthFunc, std::function<void()> drawFunc) { topItemsW = widthFunc; topItemsFn = drawFunc; }
 
     // AIA: full-width strip directly below the top bar (above menu, waterfall
     // and side panel); drawFunc == nullptr or height <= 0 removes it. height in pixels
@@ -163,8 +168,10 @@ protected:
     bool sideDrag = false, bottomDrag = false;
     std::function<void()> topPanelFn, messageBarFn, mainViewFn;
     std::function<void()> manualFn;
+    std::function<float()> topItemsW;
+    std::function<void()> topItemsFn;
     float manualButtonWidth() const {
-        std::string lbl = "?  " + manualLabel;
+        const std::string& lbl = manualLabel;
         return ImGui::CalcTextSize(lbl.c_str()).x + 2.0f * ImGui::GetStyle().FramePadding.x;
     }
     std::string manualLabel;

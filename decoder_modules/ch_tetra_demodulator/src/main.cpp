@@ -61,6 +61,7 @@
 #include "radioid.h"
 #include "gps.h"
 #include "pei.h"
+#include "serial_ports.h"
 #include "radio_stream.h"
 #include "propagation.h"
 #include "map_export.h"
@@ -248,7 +249,15 @@ public:
         pingCfg.on = false;
         if (config.conf[name].contains("msgHmdPid")) { msgCfg.hmdPid = std::clamp((int)config.conf[name]["msgHmdPid"], 128, 254); }
         if (config.conf[name].contains("msgPid")) { msgPid = config.conf[name]["msgPid"]; }
-        if (config.conf[name].contains("msgConcat")) { msgConcat = config.conf[name]["msgConcat"] == 140 ? 140 : 138; }
+        if (config.conf[name].contains("msgBook") && config.conf[name]["msgBook"].is_array()) {
+            for (auto& e : config.conf[name]["msgBook"]) {
+                BookEntry b;
+                b.id = e.value("id", std::string());
+                b.group = e.value("group", false);
+                b.name = e.value("name", std::string());
+                if (!b.id.empty() && !b.name.empty()) { msgBook.push_back(b); }
+            }
+        }
         if (config.conf[name].contains("msgReport")) { msgReport = config.conf[name]["msgReport"]; }
         msgCfg.on = false;
         if (config.conf[name].contains("mapMetric")) { mapMetric = config.conf[name]["mapMetric"]; }
@@ -305,7 +314,7 @@ public:
         applyDuplexMode();
         radioid.setDirectory(rootDir());
         radioid.loadAsync();
-        gpsPorts = NmeaGps::listPorts();
+        ports = listPorts();
         if (gpsStartNow && !gpsPort.empty()) { gps.start(gpsPort, gpsBaud); }
         pei.setGpsPoll(posSource == 1);
         pei.setPing(pingCfg);
@@ -600,11 +609,12 @@ public:
             else if (k == "msg") { msgCfg.on = (v == "1"); pei.setMessenger(msgCfg); }   // messenger on/off (tests with a fake radio)
             else if (k == "msgwin") { msgOpen = (v == "1"); }
             else if (k == "msgpeer") { msgPeerGroup = !v.empty() && v[0] == 'G'; msgPeer = msgPeerGroup ? v.substr(1) : v; }
+            else if (k == "msgpid") { msgPid = atoi(v.c_str()); }   // PID for sending (tests)
             else if (k == "msglog") { msgLog = (v == "1"); }   // messages into the drive file on/off (tests)
             else if (k == "msgsend") {
                 // send <text> to the current conversation with the current settings (tests with a fake radio)
                 PeiRadio::OutRequest q;
-                q.dest = msgPeer; q.group = msgPeerGroup; q.pid = msgPid; q.concat = msgConcat; q.report = msgReport; q.text = v;
+                q.dest = msgPeer; q.group = msgPeerGroup; q.pid = msgPid; q.concat = 138; q.report = msgReport; q.text = v;
                 std::string err;
                 if (!pei.sendMessage(q, err)) { msgSendErr = err; }
             }
@@ -2509,7 +2519,7 @@ private:
             config.release(true);
         }
         ImGui::SameLine();
-        tw::TextDisabled("%s", ui_text::T("Motorola 220, BDBOS 204"));
+        tw::TextDisabled("%s", ui_text::T("as in the codeplug (Display Parameters), usually 220"));
         if (ImGui::Checkbox(ui_text::L("Save messages in the drive file", "_tetra_msg_log_" + name).c_str(), &msgLog)) {}
         ImGui::SameLine();
         tw::TextDisabled("%s", ui_text::T("off after every start; otherwise messages are never written to logs or exports"));
@@ -2526,7 +2536,38 @@ private:
     }
 
     // PIDs offered for sending: number and name
-    std::vector<int> msgSendPids() { return { 130, 137, 2, 9, msgCfg.hmdPid }; }
+    // PID 2 and 9 (simple text without SDS-TL) are not taken by Motorola radios (tested 30.11.): receive only
+    std::vector<int> msgSendPids() { return { 130, 137, msgCfg.hmdPid }; }
+    // phone book: own names for ISSIs / GSSIs (settings file), kept when a conversation is deleted
+    struct BookEntry { std::string id; bool group = false; std::string name; };
+    void saveMsgBook() {
+        config.acquire();
+        json a = json::array();
+        for (auto& b : msgBook) { a.push_back({ { "id", b.id }, { "group", b.group }, { "name", b.name } }); }
+        config.conf[name]["msgBook"] = a;
+        config.release(true);
+    }
+    int bookFind(const std::string& id, bool group) {
+        for (size_t i = 0; i < msgBook.size(); i++) { if (msgBook[i].id == id && msgBook[i].group == group) { return (int)i; } }
+        return -1;
+    }
+    // name of a conversation partner: phone book, else call sign (radioid.net) or talkgroup name, "" none
+    std::string msgName(const std::string& id, bool group) {
+        int i = bookFind(id, group);
+        if (i >= 0) { return msgBook[i].name; }
+        if (id == MSG_BROADCAST && group) { return ui_text::T("all"); }
+        if (!stationsOn) { return ""; }
+        uint32_t ssi = (uint32_t)strtoul(id.c_str(), nullptr, 10);
+        std::string call, info;
+        describeSsi(ssi, group ? TetraSubscriber::KIND_GROUP : TetraSubscriber::KIND_INDIVIDUAL, call, info);
+        return group ? info : call;
+    }
+    std::string msgPeerLabel(const std::string& id, bool group) {
+        std::string l = std::string(group ? ui_text::T("Group") : "ISSI") + " " + id;
+        std::string n = msgName(id, group);
+        if (!n.empty()) { l += "  " + n; }
+        return l;
+    }
     std::string pidLabel(int pid) {
         return "PID " + std::to_string(pid) + " - " + ui_text::T(sds::pidName(pid).c_str());
     }
@@ -2601,18 +2642,74 @@ private:
             msgNewBuf[0] = 0;
         }
         if (!canOpen) { style::endDisabled(); }
+        // phone book: name for the number above (or the open conversation)
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint(CONCAT("##_tetra_msgbookname_", name), ui_text::T("Name or call sign"), msgBookName, sizeof(msgBookName));
+        std::string bookId = canOpen ? pei::ssiOf(msgNewBuf) : msgPeer;
+        bool bookGroup = canOpen ? msgNewGroup : msgPeerGroup;
+        bool canBook = !bookId.empty() && strlen(msgBookName) > 0;
+        if (!canBook) { style::beginDisabled(); }
+        if (ImGui::Button(ui_text::L("Save in the phone book", "_tetra_msgbooksave_" + name).c_str())) {
+            int i = bookFind(bookId, bookGroup);
+            if (i >= 0) { msgBook[i].name = msgBookName; }
+            else { msgBook.push_back({ bookId, bookGroup, msgBookName }); }
+            std::sort(msgBook.begin(), msgBook.end(), [](const BookEntry& a, const BookEntry& b) { return a.name < b.name; });
+            saveMsgBook();
+            msgBookName[0] = 0;
+        }
+        if (!canBook) { style::endDisabled(); }
+        if (!msgBook.empty() && ImGui::CollapsingHeader((std::string(ui_text::T("Phone book")) + " (" + std::to_string(msgBook.size()) + ")##_tetra_msgbook_" + name).c_str())) {
+            int del = -1;
+            for (size_t i = 0; i < msgBook.size(); i++) {
+                auto& b = msgBook[i];
+                std::string l = b.name + "  (" + (b.group ? "G " : "") + b.id + ")##_tetra_msgbk_" + std::to_string(i) + name;
+                float xw = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+                if (ImGui::Selectable(l.c_str(), false, 0, ImVec2(ImGui::GetContentRegionAvail().x - xw, 0))) { msgPeer = b.id; msgPeerGroup = b.group; }
+                ImGui::SameLine();
+                if (ImGui::SmallButton(("x##_tetra_msgbkdel_" + std::to_string(i) + name).c_str())) { del = (int)i; }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Remove from the phone book")); }
+            }
+            if (del >= 0) { msgBook.erase(msgBook.begin() + del); saveMsgBook(); }
+        }
         ImGui::Separator();
         if (!msgPeer.empty() && std::find(convs.begin(), convs.end(), std::make_pair(msgPeer, msgPeerGroup)) == convs.end()) {
             convs.insert(convs.begin(), { msgPeer, msgPeerGroup });
         }
         for (auto& c : convs) {
             std::string key = (c.second ? "G" : "I") + c.first;
-            std::string lbl = std::string(c.second ? ui_text::T("Group") : "ISSI") + " " + c.first;
+            std::string lbl = msgPeerLabel(c.first, c.second);
+            bool bc = c.second && c.first == MSG_BROADCAST;
             if (unread[key] > 0) { lbl += "  (" + std::to_string(unread[key]) + ")"; }
-            if (ImGui::Selectable((lbl + "##_tetra_msgc_" + key + name).c_str(), c.first == msgPeer && c.second == msgPeerGroup)) {
+            // delete: x next to the entry or right click; not the broadcast conversation
+            float xw = bc ? 0.0f : ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+            if (ImGui::Selectable((lbl + "##_tetra_msgc_" + key + name).c_str(), c.first == msgPeer && c.second == msgPeerGroup,
+                                  0, ImVec2(ImGui::GetContentRegionAvail().x - xw, 0))) {
                 msgPeer = c.first;
                 msgPeerGroup = c.second;
             }
+            if (bc) { continue; }
+            bool ask = false;
+            if (ImGui::BeginPopupContextItem(("##_tetra_msgcx_" + key + name).c_str())) {
+                if (ImGui::MenuItem(ui_text::T("Delete conversation"))) { ask = true; }
+                ImGui::EndPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton(("x##_tetra_msgdel_" + key + name).c_str())) { ask = true; }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Delete conversation")); }
+            if (ask) { msgDelAsk = c; ImGui::OpenPopup(CONCAT("##_tetra_msgdelq_", name)); }
+        }
+        if (ImGui::BeginPopup(CONCAT("##_tetra_msgdelq_", name))) {
+            std::string who = msgPeerLabel(msgDelAsk.first, msgDelAsk.second);
+            ImGui::Text(ui_text::T("Delete the conversation with %s?"), who.c_str());
+            if (ImGui::Button(ui_text::L("Delete", "_tetra_msgdely_" + name).c_str())) {
+                pei.deleteConversation(msgDelAsk.first, msgDelAsk.second);
+                msgRead.erase((msgDelAsk.second ? "G" : "I") + msgDelAsk.first);
+                if (msgPeer == msgDelAsk.first && msgPeerGroup == msgDelAsk.second) { msgPeer.clear(); }
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(ui_text::L("Cancel", "_tetra_msgdeln_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
+            ImGui::EndPopup();
         }
         if (convs.empty()) { tw::TextDisabled("%s", ui_text::T("no messages yet")); }
         ImGui::EndChild();
@@ -2632,7 +2729,7 @@ private:
         for (auto& m : msgList) {
             if (m.peer != msgPeer || m.group != msgPeerGroup) { continue; }
             lastId = (std::max)(lastId, m.id);
-            // header: time, direction, sender (groups), type when not a plain text
+            // header: time, sender (groups), PID with its name (every SDS type 4, also PID 130)
             char tb[32];
             time_t tt = (time_t)m.t;
             struct tm lt;
@@ -2640,7 +2737,7 @@ private:
             strftime(tb, sizeof(tb), "%d.%m. %H:%M:%S", &lt);
             std::string head = tb;
             if (!m.out && m.group) { head += "  " + std::string(ui_text::T("from")) + " " + m.from; }
-            if (m.ai == 12 && m.pid >= 0 && m.pid != 130) { head += "  " + pidLabel(m.pid); }
+            if (m.ai == 12 && m.pid >= 0) { head += "  " + pidLabel(m.pid); }
             if (m.parts > 1) { head += "  (" + std::to_string(m.parts) + " " + ui_text::T("parts") + ")"; }
             if (!m.stamp.empty()) { head += "  " + std::string(ui_text::T("time stamp")) + " " + m.stamp; }   // Tab. 29.40
             float bw = cw * 0.72f;
@@ -2681,24 +2778,15 @@ private:
         bool hmd = msgPid == msgCfg.hmdPid;
         bool tl = sds::usesTl(msgPid);
         ImGui::SameLine();
-        if (!tl || msgPeerGroup) { style::beginDisabled(); }
-        bool rep = msgReport && tl && !msgPeerGroup;
+        bool noRep = !tl || msgPeerGroup || hmd;
+        if (noRep) { style::beginDisabled(); }
+        bool rep = msgReport && !noRep;
         if (ImGui::Checkbox(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; saveMsgConfig(); }
-        if (!tl || msgPeerGroup) { style::endDisabled(); }
-        // long-text combo next to it when it fits, otherwise in its own row (small windows)
-        float catW = ImGui::GetFontSize() * 12;
-        float catNeed = catW + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(ui_text::T("Long texts")).x + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < catNeed) { ImGui::NewLine(); }
-        ImGui::SetNextItemWidth(catW);
-        const char* cn[] = { "PID 138 - user data header", "PID 140 - concatenated SDS" };
-        int ci = msgConcat == 140 ? 1 : 0;
-        if (!tl || hmd || msgPeerGroup) { style::beginDisabled(); }
-        if (ImGui::Combo(ui_text::L("Long texts", "_tetra_msgcat_" + name).c_str(), &ci, cn, 2)) { msgConcat = ci ? 140 : 138; saveMsgConfig(); }
-        if (!tl || hmd || msgPeerGroup) { style::endDisabled(); }
+        if (noRep) { style::endDisabled(); }
+        if (hmd) { ImGui::SameLine(); tw::TextDisabled("%s", ui_text::T("goes to all (broadcast, GSSI 16777215)")); }
         // the text, length and coding
         std::u32string u = sds::fromUtf8(msgBuf);
-        int coding = sds::chooseCoding(u, true);
+        int coding = sds::chooseCoding(u, !hmd);
         size_t maxC = hmd ? 24 : (!tl || msgPeerGroup) ? (coding == 0 ? 160 : coding == 1 ? 140 : 70) : (size_t)sds::MAX_TEXT;
         float sendW = ImGui::CalcTextSize(ui_text::T("Send")).x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetFontSize();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - sendW - ImGui::GetStyle().ItemSpacing.x);
@@ -2712,14 +2800,18 @@ private:
         if (!msgSendErr.empty()) { ImGui::SameLine(); tw::TextColored(tc::bad(), "  %s", msgSendErr.c_str()); }
         if (send && can) {
             PeiRadio::OutRequest q;
-            q.dest = msgPeer;
-            q.group = msgPeerGroup;
+            q.dest = hmd ? std::string(MSG_BROADCAST) : msgPeer;   // home mode display: to all
+            q.group = hmd || msgPeerGroup;
             q.pid = msgPid;
-            q.concat = msgConcat;
-            q.report = msgReport;
+            q.concat = 138;   // long texts: user data header (Motorola), PID 140 is received only
+            q.report = msgReport && !hmd;
             q.text = msgBuf;
             std::string err;
-            if (pei.sendMessage(q, err)) { msgBuf[0] = 0; msgSendErr.clear(); }
+            if (pei.sendMessage(q, err)) {
+                msgBuf[0] = 0;
+                msgSendErr.clear();
+                if (hmd) { msgPeer = MSG_BROADCAST; msgPeerGroup = true; }
+            }
             else { msgSendErr = ui_text::T(err.c_str()); }
         }
         ImGui::EndGroup();
@@ -2729,7 +2821,6 @@ private:
     void saveMsgConfig() {
         config.acquire();
         config.conf[name]["msgPid"] = msgPid;
-        config.conf[name]["msgConcat"] = msgConcat;
         config.conf[name]["msgReport"] = msgReport;
         config.release(true);
     }
@@ -2819,6 +2910,51 @@ private:
         }
     }
 
+    // port selection: only the ports that fit (kind 0 GPS: not a radio, 1/2 PEI / stream:
+    // a known radio), without the ports the other two functions have connected; "Show all
+    // serial ports" in the list for special cases (PEI over an RS-232 cable)
+    void portCombo(const char* id, std::string& sel, const char* cfgKey, int kind, float width) {
+        const std::string* used[3] = { &gpsPort, &peiPort, &rstreamPort };
+        bool inUse[3] = { gps.isRunning(), pei.isRunning(), rstream.isRunning() };   // only a connected port is taken
+        const sports::Port* cur = sports::find(ports, sel);
+        std::string preview = sel.empty() ? std::string(ui_text::T(kind == 0 ? "(select GPS port)" : "(select radio port)"))
+                            : cur ? sports::label(*cur, ui_text::T("TETRA radio")) : sel + "  (" + ui_text::T("not present") + ")";
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo((std::string("##") + id + name).c_str(), preview.c_str())) {
+            int n = 0;
+            for (auto& p : ports) {
+                bool fits = kind == 0 ? !p.radio : p.radio;
+                if (!fits && !portsAll) { continue; }
+                bool other = false;
+                for (int k = 0; k < 3; k++) { if (k != kind && inUse[k] && sports::same(*used[k], p.path)) { other = true; } }
+                if (other) { continue; }
+                n++;
+                if (ImGui::Selectable((sports::label(p, ui_text::T("TETRA radio")) + "##" + p.path).c_str(), sports::same(p.path, sel))) {
+                    sel = p.path;
+                    config.acquire();
+                    config.conf[name][cfgKey] = sel;
+                    config.release(true);
+                }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", p.path.c_str()); }
+            }
+            if (n == 0) { tw::TextDisabled("%s", ui_text::T(kind == 0 ? "no serial ports found" : "no TETRA radio found (USB mode PEI in the radio?)")); }
+            ImGui::Separator();
+            ImGui::Checkbox(ui_text::L("Show all serial ports", std::string("_portsall_") + id + name).c_str(), &portsAll);
+            ImGui::EndCombo();
+        }
+        if (tw::SameButton(ui_text::L("Rescan", std::string("_scan_") + id + name).c_str())) { ports = listPorts(); }
+    }
+    // test hook: SDRPP_PORTS_ROOT points to a directory tree in place of /sys and /dev
+    static std::vector<sports::Port> listPorts() {
+        const char* r = getenv("SDRPP_PORTS_ROOT");
+        return sports::list(r ? std::string(r) : std::string());
+    }
+    // the selected port is a known radio on USB: there the baud rate has no effect
+    bool portIsUsbRadio(const std::string& sel) {
+        const sports::Port* p = sports::find(ports, sel);
+        return p && p->radio;
+    }
+
     void drawGpsConnect(float menuWidth) {
         ImVec4 good = tc::good();
         ImVec4 warn = tc::warn();
@@ -2827,21 +2963,7 @@ private:
 
         // Port selection
         if (running) { style::beginDisabled(); }
-        std::string preview = gpsPort.empty() ? std::string(ui_text::T("(select GPS port)")) : gpsPort;
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetFontSize() * 6);
-        if (ImGui::BeginCombo(CONCAT("##_tetra_gps_port_", name), preview.c_str())) {
-            for (auto& p : gpsPorts) {
-                if (ImGui::Selectable(p.c_str(), p == gpsPort)) {
-                    gpsPort = p;
-                    config.acquire();
-                    config.conf[name]["gpsPort"] = gpsPort;
-                    config.release(true);
-                }
-            }
-            if (gpsPorts.empty()) { tw::TextDisabled("%s", ui_text::T("no serial ports found")); }
-            ImGui::EndCombo();
-        }
-        if (tw::SameButton(ui_text::L("Rescan", "_tetra_gps_scan_" + name).c_str())) { gpsPorts = NmeaGps::listPorts(); }
+        portCombo("_tetra_gps_port_", gpsPort, "gpsPort", 0, menuWidth - ImGui::GetFontSize() * 6);
         static const int bauds[] = { 4800, 9600, 19200, 38400, 57600, 115200 };
         static const char* baudTxt = "4800\0" "9600\0" "19200\0" "38400\0" "57600\0" "115200\0";   // separate literals: "\019" would be an octal escape
         int bi = 1;
@@ -2856,7 +2978,7 @@ private:
         if (running) { style::endDisabled(); }
         tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect")));
         if (!running) {
-            bool can = !gpsPort.empty();
+            bool can = !gpsPort.empty() && !(pei.isRunning() && sports::same(gpsPort, peiPort)) && !(rstream.isRunning() && sports::same(gpsPort, rstreamPort));
             if (!can) { style::beginDisabled(); }
             if (ImGui::Button(ui_text::L("Connect", "_tetra_gps_on_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
                 gps.start(gpsPort, gpsBaud);
@@ -2902,36 +3024,25 @@ private:
                                                "The radio sends nothing over the air because of this."));
         }
         if (running) { style::beginDisabled(); }
-        std::string preview = peiPort.empty() ? std::string(ui_text::T("(select radio port)")) : peiPort;
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetFontSize() * 6);
-        if (ImGui::BeginCombo(CONCAT("##_tetra_pei_port_", name), preview.c_str())) {
-            for (auto& p : gpsPorts) {
-                if (ImGui::Selectable(p.c_str(), p == peiPort)) {
-                    peiPort = p;
-                    config.acquire();
-                    config.conf[name]["peiPort"] = peiPort;
-                    config.release(true);
-                }
-            }
-            if (gpsPorts.empty()) { tw::TextDisabled("%s", ui_text::T("no serial ports found")); }
-            ImGui::EndCombo();
-        }
-        if (tw::SameButton(ui_text::L("Rescan", "_tetra_pei_scan_" + name).c_str())) { gpsPorts = NmeaGps::listPorts(); }
+        portCombo("_tetra_pei_port_", peiPort, "peiPort", 1, menuWidth - ImGui::GetFontSize() * 6);
         static const int bauds[] = { 9600, 19200, 38400, 57600, 115200 };
         static const char* baudTxt = "9600\0" "19200\0" "38400\0" "57600\0" "115200\0";
         int bi = 0;
         for (int i = 0; i < 5; i++) { if (bauds[i] == peiBaud) { bi = i; } }
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-        if (ImGui::Combo(CONCAT("Baud##_tetra_pei_baud_", name), &bi, baudTxt)) {
-            peiBaud = bauds[bi];
-            config.acquire();
-            config.conf[name]["peiBaud"] = peiBaud;
-            config.release(true);
+        bool usbRadio = portIsUsbRadio(peiPort);   // USB: the baud rate has no effect, not offered
+        if (!usbRadio) {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
+            if (ImGui::Combo(CONCAT("Baud##_tetra_pei_baud_", name), &bi, baudTxt)) {
+                peiBaud = bauds[bi];
+                config.acquire();
+                config.conf[name]["peiBaud"] = peiBaud;
+                config.release(true);
+            }
         }
         if (running) { style::endDisabled(); }
-        tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect")));
+        if (!usbRadio) { tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect"))); }
         if (!running) {
-            bool can = !peiPort.empty() && peiPort != gpsPort && !(rstream.isRunning() && peiPort == rstreamPort);
+            bool can = !peiPort.empty() && !(gps.isRunning() && sports::same(peiPort, gpsPort)) && !(rstream.isRunning() && sports::same(peiPort, rstreamPort));
             if (!can) { style::beginDisabled(); }
             if (ImGui::Button(ui_text::L("Connect", "_tetra_pei_on_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
                 pei.start(peiPort, peiBaud);
@@ -2980,25 +3091,10 @@ private:
                                                "The radio sends nothing over the air because of this."));
         }
         if (running) { style::beginDisabled(); }
-        std::string preview = rstreamPort.empty() ? std::string(ui_text::T("(select radio port)")) : rstreamPort;
-        ImGui::SetNextItemWidth(menuWidth - ImGui::GetFontSize() * 6);
-        if (ImGui::BeginCombo(CONCAT("##_tetra_rstream_port_", name), preview.c_str())) {
-            for (auto& p : gpsPorts) {
-                if (ImGui::Selectable(p.c_str(), p == rstreamPort)) {
-                    rstreamPort = p;
-                    config.acquire();
-                    config.conf[name]["rstreamPort"] = rstreamPort;
-                    config.release(true);
-                }
-            }
-            if (gpsPorts.empty()) { tw::TextDisabled("%s", ui_text::T("no serial ports found")); }
-            ImGui::EndCombo();
-        }
-        if (tw::SameButton(ui_text::L("Rescan", "_tetra_rstream_scan_" + name).c_str())) { gpsPorts = NmeaGps::listPorts(); }
+        portCombo("_tetra_rstream_port_", rstreamPort, "rstreamPort", 2, menuWidth - ImGui::GetFontSize() * 6);
         if (running) { style::endDisabled(); }
-        tw::SameLineFor(tw::buttonWidth(ui_text::T("Disconnect")));
         if (!running) {
-            bool can = !rstreamPort.empty() && rstreamPort != gpsPort && !(pei.isRunning() && rstreamPort == peiPort);
+            bool can = !rstreamPort.empty() && !(gps.isRunning() && sports::same(rstreamPort, gpsPort)) && !(pei.isRunning() && sports::same(rstreamPort, peiPort));
             if (!can) { style::beginDisabled(); }
             if (ImGui::Button(ui_text::L("Connect", "_tetra_rstream_on_" + name).c_str(), ImVec2(-FLT_MIN, 0))) {
                 rstream.start(rstreamPort);
@@ -3711,10 +3807,11 @@ private:
 
     // every frame (GUI thread): register / remove the panels in the main window
     void updatePanels() {
-        // manual in the top bar ("?" button, F1); the label follows the language
+        // manual in the top bar (button; also the key F1); the label follows the language
         if (enabled) {
-            std::string ml = std::string(ui_text::T("Manual")) + " (F1)";
+            std::string ml = ui_text::T("Manual");
             if (ml != manualLabelSet) { gui::mainWindow.setManual([this]() { openManual(); }, ml); manualLabelSet = ml; }
+            if (!topItemsSet) { gui::mainWindow.setTopItems([this]() { return topItemsWidth(); }, [this]() { drawTopItems(); }); topItemsSet = true; }
         }
         // instrument UI (test version) replaces the tile column and its presets
         if (instUi && enabled) {
@@ -3744,6 +3841,7 @@ private:
     }
     void removePanels() {
         if (!manualLabelSet.empty()) { gui::mainWindow.setManual(nullptr, ""); manualLabelSet.clear(); }
+        if (topItemsSet) { gui::mainWindow.setTopItems(nullptr, nullptr); topItemsSet = false; }
         if (sideRegistered) { gui::mainWindow.setSidePanel(nullptr, nullptr); sideRegistered = false; }
         if (bottomRegistered) { gui::mainWindow.setBottomPanel(nullptr, nullptr); bottomRegistered = false; }
         if (instActive) { removeInstPanels(); }
@@ -4235,42 +4333,137 @@ private:
             if (ok + fail > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * fail / (ok + fail)); } else { snprintf(b, sizeof(b), "--"); }
             statusItem("CRC errors", tc::val(), b, "188.8 %", true);
         }
-        // right: what matters in this mode
-        std::string right;
-        ImVec4 rc = tc::val();
-        const char* rl = "Playing";
-        if (instMode == IM_DRIVE) {
-            rl = "GPS";
-            GpsFix g = posFix();
-            if (!posRunning()) { right = ui_text::T("off"); rc = tc::grey(); }
-            else if (!g.valid) { snprintf(b, sizeof(b), "no fix (%d sat)", g.sats); right = b; rc = tc::warn(); }
-            else { snprintf(b, sizeof(b), "fix, %d sat", g.sats); right = b; rc = tc::good(); }
-        }
-        else if (instMode == IM_ALIGN) {
-            rl = "Reference";
+        // right: what matters in this mode (GPS and radio are in the top bar, topItems)
+        struct RightItem { const char* label; std::string value; ImVec4 col; int click; const char* tip; };
+        std::vector<RightItem> items;
+        if (instMode == IM_ALIGN) {
             static const char* refs[3] = { "internal", "external 10 MHz", "calibrated" };
-            right = std::string(alignRef.set ? ui_text::T("set") : ui_text::T("not set")) + " | " + ui_text::T(refs[std::clamp(freqRef, 0, 2)]);
-            rc = freqRef == 0 ? tc::warn() : tc::good();
+            items.push_back({ "Reference", std::string(alignRef.set ? ui_text::T("set") : ui_text::T("not set")) + " | " + ui_text::T(refs[std::clamp(freqRef, 0, 2)]),
+                              freqRef == 0 ? tc::warn() : tc::good(), 0, nullptr });
         }
-        else if (instMode == IM_MONITOR) { rl = nullptr; }
-        else {
+        else if (instMode == IM_MEASURE) {
             double t = playNow();
             if (play.valid && t - play.lastVoice <= PLAY_HANG_S) {
                 snprintf(b, sizeof(b), "TS%d  %s %u  %u", play.ts, ui_text::T("Group"), play.group, play.talker);
-                right = b;
+                items.push_back({ "Playing", b, tc::val(), 0, nullptr });
             }
-            else { right = ui_text::T("nothing"); rc = tc::grey(); }
+            else { items.push_back({ "Playing", ui_text::T("nothing"), tc::grey(), 0, nullptr }); }
         }
-        if (!rl) { return; }
-        float rw = ImGui::CalcTextSize(ui_text::T(rl)).x + ImGui::CalcTextSize(right.c_str()).x + ImGui::GetFontSize() * 1.2f;
-        float x = ImGui::GetWindowContentRegionMax().x - rw;
+        if (items.empty()) { return; }
+        float gap = ImGui::GetFontSize() * 0.35f, sep = ImGui::GetFontSize() * 1.4f;
+        auto itemW = [&](const RightItem& it) { return ImGui::CalcTextSize(ui_text::T(it.label)).x + gap + ImGui::CalcTextSize(it.value.c_str()).x; };
         ImGui::SameLine();
-        // narrow window: the right item is left out rather than drawn over the values
-        if (x <= ImGui::GetCursorPosX()) { return; }
+        // narrow window: the items at the front are left out rather than drawn over the values
+        float x0 = ImGui::GetCursorPosX() + ImGui::GetFontSize();
+        size_t first = 0;
+        float rw = 0.0f;
+        for (;;) {
+            rw = 0.0f;
+            for (size_t i = first; i < items.size(); i++) { rw += itemW(items[i]) + (i > first ? sep : 0.0f); }
+            if (ImGui::GetWindowContentRegionMax().x - rw >= x0 || first + 1 >= items.size()) { break; }
+            first++;
+        }
+        float x = ImGui::GetWindowContentRegionMax().x - rw;
+        if (x < x0) { return; }
         ImGui::SetCursorPosX(x);
-        ImGui::TextDisabled("%s", ui_text::T(rl));
-        ImGui::SameLine(0.0f, ImGui::GetFontSize() * 0.35f);
-        ImGui::TextColored(rc, "%s", right.c_str());
+        for (size_t i = first; i < items.size(); i++) {
+            const RightItem& it = items[i];
+            if (i > first) { ImGui::SameLine(0.0f, sep); }
+            ImGui::BeginGroup();
+            ImGui::TextDisabled("%s", ui_text::T(it.label));
+            ImGui::SameLine(0.0f, gap);
+            ImGui::TextColored(it.col, "%s", it.value.c_str());
+            ImGui::EndGroup();
+            if (it.click && ImGui::IsItemHovered()) {
+                // clickable: underlined, hand cursor, tooltip with the target
+                ImVec2 a = ImGui::GetItemRectMin(), e = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, e.y), e, ImGui::GetColorU32(it.col), 1.0f);
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("%s", ui_text::T(it.tip));
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                    if (it.click == 1) { gpsDlgOpen = true; }
+                    else if (msgCfg.on) { msgOpen = true; }
+                    else { settingsOpen = true; settingsPage = 13; }
+                }
+            }
+        }
+    }
+    // ---- top bar: GPS receiver and radio, in every mode; a click opens the GPS
+    // dialog / the messages (without messenger the settings page of the radio) ----
+    struct TopItem { std::string label, value; ImVec4 col; int click; };
+    std::vector<TopItem> topItems() {
+        std::vector<TopItem> v;
+        char b[64];
+        if (posRunning()) {
+            GpsFix g = posFix();
+            if (!g.valid) { snprintf(b, sizeof(b), ui_text::T("no fix (%d sat)"), g.sats); v.push_back({ "GPS", b, tc::warn(), 1 }); }
+            else { snprintf(b, sizeof(b), ui_text::T("fix, %d sat"), g.sats); v.push_back({ "GPS", b, tc::good(), 1 }); }
+        }
+        else if (instMode == IM_DRIVE) { v.push_back({ "GPS", ui_text::T("off"), tc::grey(), 1 }); }
+        if (pei.isRunning()) {
+            PeiState p = pei.get();
+            std::string val = !p.connected ? ui_text::T("no answer") : p.registered() ? ui_text::T("registered") : ui_text::T("not registered");
+            ImVec4 c = !p.connected ? tc::warn() : p.registered() ? tc::good() : tc::bad();
+            v.push_back({ ui_text::T("Radio"), val, c, 2 });
+            if (msgCfg.on) {
+                int n = msgUnreadTotal();
+                v.push_back({ ui_text::T("Messages"), n > 0 ? std::to_string(n) : std::string("0"), n > 0 ? tc::warn() : tc::grey(), 3 });
+            }
+        }
+        return v;
+    }
+    float topItemW(const TopItem& it) {
+        float pad = ImGui::GetStyle().FramePadding.x;
+        return ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + ImGui::CalcTextSize(it.value.c_str()).x + 2.0f * pad;
+    }
+    float topItemsWidth() {
+        if (!enabled) { return 0.0f; }
+        auto v = topItems();
+        float w = 0.0f;
+        for (size_t i = 0; i < v.size(); i++) { w += topItemW(v[i]) + (i ? ImGui::GetStyle().ItemSpacing.x : 0.0f); }
+        return w;
+    }
+    // like a button (frame, hover), the value in its state colour
+    void drawTopItems() {
+        if (!enabled) { return; }
+        auto v = topItems();
+        float h = 32.0f * style::uiScale;
+        for (size_t i = 0; i < v.size(); i++) {
+            const TopItem& it = v[i];
+            if (i) { ImGui::SameLine(); }
+            float w = topItemW(it);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            bool click = ImGui::InvisibleButton(("##_top_item_" + std::to_string(i) + name).c_str(), ImVec2(w, h));
+            bool hov = ImGui::IsItemHovered();
+            ImDrawList* dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
+            float ty = p.y + 0.5f * (h - ImGui::GetTextLineHeight());
+            float x = p.x + ImGui::GetStyle().FramePadding.x;
+            dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_TextDisabled), it.label.c_str());
+            x += ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f;
+            dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(it.col), it.value.c_str());
+            if (hov) {
+                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : "Settings: TETRA radio";
+                ImGui::SetTooltip("%s", ui_text::T(tip));
+            }
+            if (click) {
+                if (it.click == 1) { gpsDlgOpen = true; }
+                else if (it.click == 3) { msgOpen = true; }
+                else { settingsOpen = true; settingsPage = 13; }
+            }
+        }
+    }
+    // unread received messages of all conversations (for the status bar)
+    int msgUnreadTotal() {
+        uint64_t ver = pei.msgVersion();
+        if (ver != msgSeenVer) { msgList = pei.messages(); msgSeenVer = ver; }
+        int n = 0;
+        for (auto& m : msgList) {
+            if (m.out) { continue; }
+            auto it = msgRead.find((m.group ? "G" : "I") + m.peer);
+            if (it == msgRead.end() || m.id > it->second) { n++; }
+        }
+        return n;
     }
 
     // result of the last map export / map image, shown for 15 s in the message line
@@ -4362,7 +4555,7 @@ private:
         static const char* keys[] = { "Monitor", "Measure", "Drive test", "Alignment", "Spectrum", "Constellation",
                                       "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath",
                                       "Reset statistics", "Events", "Start CSV log", "Stop CSV log", "Create report", "Open log...",
-                                      "Lock cell", "Unlock cell", "Export map", "Save image", "Load drive...", "GPS...", "Cell site...", "Set reference", "Play anyway", "Cell details",
+                                      "Lock cell", "Unlock cell", "Export map", "Map as image", "Load drive...", "Back to live", "Cell site...", "Set reference", "Play anyway", "Cell details",
                                       "RF / Gain", "Settings", "Limits: mobile station", "Limits: base station" };
         static const char* toggles[] = { "Mute encrypted", "Hide call control", "8 points (pi/4)", "Remove I/Q offset",
                                          "Analysis", "Channel raster", "Overload check", "Ramp spectrum", "Delta to reference", "Hold" };
@@ -4601,6 +4794,10 @@ private:
         ImGui::PopStyleVar();
         return r;
     }
+    // tooltip of the key before (also when it is disabled): why it cannot be used now
+    void softTip(const char* why) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { ImGui::SetTooltip("%s", ui_text::T(why)); }
+    }
     void softGroup(const char* txt) {
         softGroups++;
         ImGui::Spacing();
@@ -4658,13 +4855,13 @@ private:
             bool act = instMode == i;
             if (softkey(instModeName(i), std::string("mode") + std::to_string(i), act ? 1 : 0, nullptr, false)) { setInstMode(i); }
         }
-        softGroup(instMode == IM_MEASURE ? "VIEW" : "SOFTKEYS");
+        softGroup(instMode == IM_MEASURE ? "VIEW" : instMode == IM_DRIVE ? "DRIVE" : "SOFTKEYS");
         bool logging = meas.isLogging();
         switch (instMode) {
         case IM_MONITOR:
             if (softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
             if (listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
-            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0)) { instPage = instPage == 1 ? 0 : 1; }
+            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
             if (stationsOn && decoder_mode == 0) {
                 if (softkey("Hide call control", "hidecc", trafficHideControl ? 1 : 0)) { trafficHideControl = !trafficHideControl; }
             }
@@ -4688,8 +4885,8 @@ private:
             }
             softGroup("SOFTKEYS");
             if (softkey("Reset statistics", "reset")) { meas.resetTotals(); }
-            if (softkey("Events", "events", instPage == 2 ? 1 : 0)) { instPage = instPage == 2 ? 0 : 2; }
-            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0)) { instPage = instPage == 1 ? 0 : 1; }
+            if (softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
+            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
             switch (instView) {
             case IV_CONST:
                 if (softkey("8 points (pi/4)", "c8", constellation8 ? 1 : 0)) { constellation8 = !constellation8; config.acquire(); config.conf[name]["constellation8"] = constellation8; config.release(true); }
@@ -4730,41 +4927,46 @@ private:
             if (softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
-            if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
-            TetraMeasurements::CellLock lock = meas.getCellLock();
-            bool decLocked = osmotetradecoder.getRxState() == 2 && osmotetradecoder.getMcc() != 0;
-            if (lock.active) {
-                if (softkey("Unlock cell", "lock")) { lock.active = false; meas.setCellLock(lock); }
+            // DRIVE: recording and cell lock (live only); a loaded drive offers the way back to live instead
+            if (driveLoaded) {
+                if (softkey("Back to live", "live")) { closeDrive(); }
             }
             else {
-                if (!decLocked) { style::beginDisabled(); }
-                if (softkey("Lock cell", "lock")) {
-                    lock.active = true;
-                    lock.mcc = osmotetradecoder.getMcc();
-                    lock.mnc = osmotetradecoder.getMnc();
-                    lock.cc = osmotetradecoder.getCc();
-                    lock.dlFreq = osmotetradecoder.getDlFreq();
-                    meas.setCellLock(lock);
+                if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+                TetraMeasurements::CellLock lock = meas.getCellLock();
+                bool decLocked = osmotetradecoder.getRxState() == 2 && osmotetradecoder.getMcc() != 0;
+                if (lock.active) {
+                    if (softkey("Unlock cell", "lock")) { lock.active = false; meas.setCellLock(lock); }
                 }
-                if (!decLocked) { style::endDisabled(); }
+                else {
+                    if (!decLocked) { style::beginDisabled(); }
+                    if (softkey("Lock cell", "lock")) {
+                        lock.active = true;
+                        lock.mcc = osmotetradecoder.getMcc();
+                        lock.mnc = osmotetradecoder.getMnc();
+                        lock.cc = osmotetradecoder.getCc();
+                        lock.dlFreq = osmotetradecoder.getDlFreq();
+                        meas.setCellLock(lock);
+                    }
+                    if (!decLocked) { style::endDisabled(); softTip("only when the decoder is locked to a cell"); }
+                }
             }
+            if (softkey("Load drive...", "loaddrive")) { driveFile.openDialog(); }
+            if (softkey("Create report", "report")) { instReport(); }
+            // MAP: everything that works on the map
+            softGroup("MAP");
             std::string logPath = driveLoaded ? driveLoadedPath : meas.getLogPath();
-            bool canExport = !logPath.empty() && !mapExport.busy();
+            bool busy = mapExport.busy();
+            bool canExport = !logPath.empty() && !busy;
             if (!canExport) { style::beginDisabled(); }
             if (softkey("Export map", "map")) {
                 startMapExport(logPath);
             }
-            if (!canExport) { style::endDisabled(); }
-            if (softkey("Load drive...", "loaddrive")) { driveFile.openDialog(); }
-            if (mapExport.busy()) { style::beginDisabled(); }
-            if (softkey("Save image", "mapimg")) { saveMapImage(); }
-            if (mapExport.busy()) { style::endDisabled(); }
-            if (softkey("GPS...", "gpsdlg")) { gpsDlgOpen = true; }
+            if (!canExport) { style::endDisabled(); softTip(busy ? "while a map export is running" : "only with a CSV log or a loaded drive"); }
+            if (busy) { style::beginDisabled(); }
+            if (softkey("Map as image", "mapimg")) { saveMapImage(); }
+            if (busy) { style::endDisabled(); softTip("while a map export is running"); }
             if (softkey("Cell site...", "sitedlg")) { siteDlgOpen = true; }
-            if (pei.isRunning() || msgOpen) {
-                if (softkey("Messages", "msgwin", msgOpen ? 1 : 0, nullptr, false)) { msgOpen = !msgOpen; }
-            }
-            if (softkey("Create report", "report")) { instReport(); }
             break;
         }
         case IM_ALIGN:
@@ -5463,13 +5665,7 @@ private:
         tw::Chip(ui_text::L("Follow", "_drv_follow_" + name).c_str(), &driveMap.follow, !driveLoaded || posRunning() || replayOn);
         ImGui::SameLine();
         if (ImGui::Button((std::string(last) + "##_drv_clr_" + name).c_str())) {
-            if (driveLoaded) {
-                driveLoaded = false;
-                replayOn = replayPlay = false;
-                driveLoadedPath.clear();
-                driveSeq = (uint64_t)-1;
-                driveMap.requestFit();
-            }
+            if (driveLoaded) { closeDrive(); }
             else {
                 meas.drive().clear();
             }
@@ -5565,6 +5761,14 @@ private:
     }
 
     // the drive map as PNG (twice the screen resolution) next to the CSV logs
+    // leaves a loaded drive: back to the live map
+    void closeDrive() {
+        driveLoaded = false;
+        replayOn = replayPlay = false;
+        driveLoadedPath.clear();
+        driveSeq = (uint64_t)-1;
+        driveMap.requestFit();
+    }
     void saveMapImage() {
         CoverageMapExporter::MapImageSpec sp;
         double k = 2.0;
@@ -6220,7 +6424,7 @@ private:
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Spacing();
-        if (ImGui::Button((std::string("?  ") + ui_text::T("Manual") + " (F1)##_inst_set_manual_" + name).c_str(), ImVec2(-1.0f, 0.0f))) { openManual(); }
+        if (ImGui::Button((std::string(ui_text::T("Manual")) + "##_inst_set_manual_" + name).c_str(), ImVec2(-1.0f, 0.0f))) { openManual(); }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
@@ -8489,7 +8693,8 @@ private:
     NmeaGps gps;
     std::string gpsPort;
     int gpsBaud = 9600;
-    std::vector<std::string> gpsPorts;   // serial ports, also offered for the radio
+    std::vector<sports::Port> ports;     // serial ports with the device behind them (serial_ports.h)
+    bool portsAll = false;               // lists: all serial ports instead of the fitting ones (not saved)
     PeiRadio pei;
     std::string peiPort;
     int peiBaud = 9600;
@@ -8500,10 +8705,15 @@ private:
     PeiRadio::MsgConfig msgCfg;     // messenger (switched on only by the user)
     bool msgLog = false;            // messages in the drive file: only by explicit choice, off at every start
     bool msgOpen = false;
-    int msgPid = 130, msgConcat = 138;
+    bool topItemsSet = false;   // GPS / radio items registered in the top bar
+    int msgPid = 130;
     bool msgReport = true;
     std::string msgPeer, msgSendErr;
     bool msgPeerGroup = false, msgNewGroup = false;
+    std::pair<std::string, bool> msgDelAsk;   // conversation to delete (question open)
+    std::vector<BookEntry> msgBook;
+    char msgBookName[48] = "";
+    static constexpr const char* MSG_BROADCAST = "16777215";   // GSSI FFFFFF hex: all (broadcast)
     char msgNewBuf[24] = "";
     char msgBuf[4096] = "";
     std::vector<pei::ChatMsg> msgList;

@@ -6,7 +6,7 @@
 //                      130 text, 137 immediate text (29.5.3, SDS-TL),
 //                      138 message with user data header (29.5.9, used for long texts),
 //                      12 / 140 concatenated SDS without / with SDS-TL (29.5.14),
-//                      220 home mode display (Motorola; 204 BDBOS), same layout as 130.
+//                      220 home mode display (Motorola, PID set in the codeplug), same layout as 130.
 //   SDS-TL PDUs (29.4.2): SDS-TRANSFER (table 29.14), SDS-REPORT, SDS-ACK,
 //                      SDS-SHORT REPORT (a status 0x7C00..0x7FFF).
 //   Text coding (table 29.29): 0 7-bit (GSM alphabet, packed after 29.5.4.2),
@@ -33,7 +33,7 @@ namespace sds {
             { 130, "Text message" }, { 131, "Location system" }, { 132, "WAP datagram (WDP)" }, { 133, "WAP control (WCMP)" },
             { 134, "Managed DMO" }, { 136, "End-to-end encrypted" }, { 137, "Immediate text (flash)" },
             { 138, "Message with user data header (long text)" }, { 140, "Concatenated SDS" }, { 141, "AGNSS" },
-            { 195, "Call-out / alerting (Motorola)" }, { 204, "Home mode display (BDBOS)" }, { 220, "Home mode display (Motorola)" },
+            { 195, "Call-out / alerting (Motorola)" }, { 220, "Home mode display (Motorola)" },
         };
         return v;
     }
@@ -428,7 +428,7 @@ namespace sds {
         r.immediate = r.pid == 137;
         // text and home mode display texts (and unknown TL PIDs, when their data reads as a text SDU)
         Rx t = r;
-        if (parseTextSdu(p + u, n - u, t, false) && t.hasText && (r.pid == 130 || r.pid == 137 || r.pid == 204 || r.pid == 220 || r.pid == hmdPid)) {
+        if (parseTextSdu(p + u, n - u, t, false) && t.hasText && (r.pid == 130 || r.pid == 137 || r.pid == 220 || r.pid == hmdPid)) {
             t.what = RX_TEXT;
             return t;
         }
@@ -514,6 +514,7 @@ namespace sds {
         int concat = 138;        // long texts: 138 (user data header) or 140 (29.5.14)
         int maxBits = 1184;      // longest SDS the radio accepts (+CMGS=? of the radio)
         int maxChars = 0;        // limit of the text (home mode display 24), 0 none
+        bool allow7 = true;      // 7-bit coding allowed (home mode display: ISO 8859-1 / UCS-2 only, as tested)
         std::u32string text;
     };
     struct TxPart {
@@ -533,7 +534,7 @@ namespace sds {
         bool tl = usesTl(s.pid);
         bool report = tl && s.report && !s.group;
         uint8_t hdr = (uint8_t)(((report ? 1 : 0) << 2) | ((s.group ? 1 : 0) << 1));   // type 0000, DRR, SS, S/F 0
-        int coding = chooseCoding(s.text, true);
+        int coding = chooseCoding(s.text, s.allow7);
         std::vector<uint8_t> body = encodeText(s.text, coding);
         // single SDS
         size_t head = tl ? 4 : 2;   // PID, type, reference, coding | PID, coding

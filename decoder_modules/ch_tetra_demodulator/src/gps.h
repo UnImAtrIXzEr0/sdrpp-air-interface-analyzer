@@ -48,32 +48,6 @@ class NmeaGps {
 public:
     ~NmeaGps() { stop(); }
 
-    static std::vector<std::string> listPorts() {
-        std::vector<std::string> ports;
-#ifdef _WIN32
-        char target[512];
-        for (int i = 1; i <= 64; i++) {
-            std::string name = "COM" + std::to_string(i);
-            if (QueryDosDeviceA(name.c_str(), target, sizeof(target))) { ports.push_back(name); }
-        }
-#else
-        const char* dirs[] = { "/dev/serial/by-id", "/dev" };
-        for (const char* d : dirs) {
-            DIR* dir = opendir(d);
-            if (!dir) { continue; }
-            struct dirent* e;
-            while ((e = readdir(dir)) != nullptr) {
-                std::string n = e->d_name;
-                bool want = (std::string(d) == "/dev/serial/by-id") ? (n[0] != '.')
-                          : (n.rfind("ttyACM", 0) == 0 || n.rfind("ttyUSB", 0) == 0);
-                if (want) { ports.push_back(std::string(d) + "/" + n); }
-            }
-            closedir(dir);
-        }
-#endif
-        return ports;
-    }
-
     bool start(const std::string& port, int baud) {
         stop();
         {
