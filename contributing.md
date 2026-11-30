@@ -5,6 +5,31 @@ our own needs (see the [readme](readme.md): no community project, no
 support). Contributions are welcome, but there is no promise that they are
 taken over, answered or released.
 
+## Built on the work of others
+
+This program would not exist without the people who built what it stands on.
+Our thanks go to:
+
+- **SDR++** by Alexandre Rouma (ON5RYZ) and the SDR++ contributors: the
+  receiver, the user interface and the module system (GPL-3.0).
+- **SDR++Brown** by sannysanoff and contributors: the code base of this
+  edition (v1.2.1, GPL-3.0).
+- **sdrpp-tetra-demodulator** by cropinghigh: the TETRA demodulator plugin we
+  started from (GPL-3.0).
+- **osmo-tetra** by Harald Welte, Sylvain Munaut, Holger Hans Peter Freyther
+  and the Osmocom contributors: the TETRA MAC decoder (AGPL-3.0).
+- **ETSI**: the TETRA standards the measurements follow and the reference
+  code of the speech codec (EN 300 395-2), which the build downloads from
+  etsi.org.
+- The libraries Dear ImGui, GLFW, FFTW, nlohmann/json, Portable File Dialogs,
+  VOLK, libcorrect and zstd, and the hardware donors and patrons of SDR++
+  listed in the program (Info / credits).
+- Map data: OpenStreetMap contributors, BKG (TopPlusOpen), basemap.de and EOX
+  (Sentinel-2 cloudless); callsigns from RadioID.net.
+
+Details on origin, authors and licences: [NOTICE.md](NOTICE.md). Please report
+problems with this edition here, not to the authors above.
+
 ## How the program is made
 
 The program is developed with the help of an AI assistant (Claude by
