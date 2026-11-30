@@ -2554,7 +2554,7 @@ private:
     void drawMsgWindow() {
         if (!msgOpen) { return; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2(std::min(vs.x * 0.9f, 860.0f * style::uiScale), (std::min)(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 860.0f * style::uiScale), (std::min)(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
         std::string title = std::string(ui_text::T("Messages")) + "###_tetra_msgwin_" + name;
         if (!ImGui::Begin(title.c_str(), &msgOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }

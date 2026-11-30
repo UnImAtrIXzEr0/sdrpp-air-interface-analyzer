@@ -612,9 +612,10 @@ namespace etsi_vem {
     // must lie where the grid of this burst puts it. 1: on the grid; -1: found only elsewhere
     // (shift in symbols, modulo one slot); 0: not found (no information, e.g. no signal).
     static constexpr int NEXT_EXTRA = 24;   // symbols after the next slot needed for the check
-    inline int nextSlotOnGrid(const std::vector<std::complex<float>>& y, double t0, double sps, bool mirror, double* shiftSym) {
+    // dir -1: the same check on the slot before (samples lost within the first part of this burst)
+    inline int nextSlotOnGrid(const std::vector<std::complex<float>>& y, double t0, double sps, bool mirror, double* shiftSym, int dir = 1) {
         const int ND = NSYM + NEXT_EXTRA - 4;
-        const double t1 = t0 + NSYM * sps;   // symbol 0 of the next slot
+        const double t1 = t0 + dir * NSYM * sps;   // symbol 0 of the next (previous) slot
         if (t1 - sps - SPS < 0.0 || t1 + (ND + 1) * sps + SPS >= (double)y.size()) { return 0; }
         std::vector<double> d(ND);
         std::vector<uint8_t> bits(2 * (size_t)ND);
@@ -760,6 +761,14 @@ namespace etsi_vem {
                         st.lastJumpMs = shift * m.fit.sps / FS * 1000.0;
                         jumpAbs = abs;
                         jumpValid = true;
+                        continue;
+                    }
+                    // and the slot before on the grid of this burst: otherwise the samples were lost
+                    // between its training sequence and this burst, possibly within this burst
+                    double shiftPrev = 0.0;
+                    if (nextSlotOnGrid(y, m.fit.timing, m.fit.sps, g.mirror, &shiftPrev, -1) < 0) {
+                        st.rejected++;
+                        st.rejBreak++;
                         continue;
                     }
                     st.measured++;
