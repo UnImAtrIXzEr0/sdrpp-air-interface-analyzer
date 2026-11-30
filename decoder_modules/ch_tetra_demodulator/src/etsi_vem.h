@@ -731,6 +731,10 @@ namespace etsi_vem {
                     for (uint64_t b : breaks) {
                         if (b < abs + SLOT + M && b + BREAK_GUARD + M > abs) { atBreak = true; break; }
                     }
+                    // the slot right after a jump of the grid: the samples lost lie between the
+                    // previous burst and the training sequence of this slot, possibly within its
+                    // first half, so this burst does not fit the model either
+                    if (jumpValid && abs <= jumpAbs + SLOT + SLOT / 2) { atBreak = true; }
                     if (atBreak) { st.rejected++; st.rejBreak++; continue; }
                     BurstMeas m = measureBurst(y, t, g.mirror, scr);
                     if (m.sb1) {
@@ -754,6 +758,8 @@ namespace etsi_vem {
                         st.rejBreak++;
                         st.gridJumps++;
                         st.lastJumpMs = shift * m.fit.sps / FS * 1000.0;
+                        jumpAbs = abs;
+                        jumpValid = true;
                         continue;
                     }
                     st.measured++;
@@ -769,6 +775,8 @@ namespace etsi_vem {
         }
 
     private:
+        uint64_t jumpAbs = 0;     // slot whose next slot was off the grid (last jump)
+        bool jumpValid = false;
         struct One { double rms, peak, c0; bool paDev; };
         struct OneF { double f, ppm, abs; };
         void summarise() {

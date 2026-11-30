@@ -924,7 +924,7 @@ def test_map_export():
             if z.testzip() is not None:
                 bad.append(name + ": KMZ CRC error")
             names = set(z.namelist())
-            want = {"doc.kml", "files/dot.png"} | {f"files/legend_{m}.png" for m in ("level", "mer", "ber", "quality")}
+            want = {"doc.kml", "files/dot.png"} | {f"files/legend_{m}.png" for m in ("level", "mer", "ber", "quality", "radio", "cell")}
             if names != want:
                 bad.append(f"{name}: KMZ contents {sorted(names)}")
             for n in want - {"doc.kml"}:
@@ -933,7 +933,7 @@ def test_map_export():
             for kind, src in (("kmz", z.read("doc.kml")), ("kml", open(os.path.join(tmpdir, name + ".kml"), "rb").read())):
                 doc = ET.fromstring(src).find("k:Document", ns)
                 folders = {f.findtext("k:name", None, ns): f for f in doc.findall("k:Folder", ns)}
-                exp = ["Level (dBm)", "MER (dB)", "BER", "Quality (CRC errors)", "No service", "Route"]
+                exp = ["Level (dBm)", "MER (dB)", "BER", "Quality (CRC errors)", "Serving cell", "No service", "Route"]
                 if list(folders) != exp:
                     bad.append(f"{name}.{kind}: folders {list(folders)}")
                     continue

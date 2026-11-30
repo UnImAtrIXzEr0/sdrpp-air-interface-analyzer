@@ -78,14 +78,14 @@ namespace sds {
     // ---------------- 7-bit alphabet (GSM default alphabet, TS 100 900) ----------------
     inline const char32_t* gsmBasic() {
         static const char32_t t[128] = {
-            U'@', U'£', U'$', U'¥', U'è', U'é', U'ù', U'ì', U'ò', U'Ç', U'\n', U'Ø', U'ø', U'\r', U'Å', U'å',
-            U'Δ', U'_', U'Φ', U'Γ', U'Λ', U'Ω', U'Π', U'Ψ', U'Σ', U'Θ', U'Ξ', 0x1B, U'Æ', U'æ', U'ß', U'É',
-            U' ', U'!', U'"', U'#', U'¤', U'%', U'&', U'\'', U'(', U')', U'*', U'+', U',', U'-', U'.', U'/',
+            U'@', (char32_t)0x00A3, U'$', (char32_t)0x00A5, (char32_t)0x00E8, (char32_t)0x00E9, (char32_t)0x00F9, (char32_t)0x00EC, (char32_t)0x00F2, (char32_t)0x00C7, U'\n', (char32_t)0x00D8, (char32_t)0x00F8, U'\r', (char32_t)0x00C5, (char32_t)0x00E5,
+            (char32_t)0x0394, U'_', (char32_t)0x03A6, (char32_t)0x0393, (char32_t)0x039B, (char32_t)0x03A9, (char32_t)0x03A0, (char32_t)0x03A8, (char32_t)0x03A3, (char32_t)0x0398, (char32_t)0x039E, 0x1B, (char32_t)0x00C6, (char32_t)0x00E6, (char32_t)0x00DF, (char32_t)0x00C9,
+            U' ', U'!', U'"', U'#', (char32_t)0x00A4, U'%', U'&', U'\'', U'(', U')', U'*', U'+', U',', U'-', U'.', U'/',
             U'0', U'1', U'2', U'3', U'4', U'5', U'6', U'7', U'8', U'9', U':', U';', U'<', U'=', U'>', U'?',
-            U'¡', U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O',
-            U'P', U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', U'Ä', U'Ö', U'Ñ', U'Ü', U'§',
-            U'¿', U'a', U'b', U'c', U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o',
-            U'p', U'q', U'r', U's', U't', U'u', U'v', U'w', U'x', U'y', U'z', U'ä', U'ö', U'ñ', U'ü', U'à',
+            (char32_t)0x00A1, U'A', U'B', U'C', U'D', U'E', U'F', U'G', U'H', U'I', U'J', U'K', U'L', U'M', U'N', U'O',
+            U'P', U'Q', U'R', U'S', U'T', U'U', U'V', U'W', U'X', U'Y', U'Z', (char32_t)0x00C4, (char32_t)0x00D6, (char32_t)0x00D1, (char32_t)0x00DC, (char32_t)0x00A7,
+            (char32_t)0x00BF, U'a', U'b', U'c', U'd', U'e', U'f', U'g', U'h', U'i', U'j', U'k', U'l', U'm', U'n', U'o',
+            U'p', U'q', U'r', U's', U't', U'u', U'v', U'w', U'x', U'y', U'z', (char32_t)0x00E4, (char32_t)0x00F6, (char32_t)0x00F1, (char32_t)0x00FC, (char32_t)0x00E0,
         };
         return t;
     }
@@ -93,7 +93,7 @@ namespace sds {
     inline const std::map<int, char32_t>& gsmExt() {
         static const std::map<int, char32_t> m = {
             { 0x0A, U'\f' }, { 0x14, U'^' }, { 0x28, U'{' }, { 0x29, U'}' }, { 0x2F, U'\\' },
-            { 0x3C, U'[' }, { 0x3D, U'~' }, { 0x3E, U']' }, { 0x40, U'|' }, { 0x65, U'€' },
+            { 0x3C, U'[' }, { 0x3D, U'~' }, { 0x3E, U']' }, { 0x40, U'|' }, { 0x65, (char32_t)0x20AC },
         };
         return m;
     }
