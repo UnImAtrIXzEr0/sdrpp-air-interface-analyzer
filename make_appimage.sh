@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build an AppImage from an SDR++ Brown build directory.
+# Build an AppImage from an SDR++ Air Interface Analyzer build directory.
 # Usage: ./make_appimage.sh <build_dir> [linuxdeploy]
 set -e
 
