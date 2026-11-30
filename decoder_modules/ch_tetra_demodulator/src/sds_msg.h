@@ -566,7 +566,7 @@ namespace sds {
             for (size_t k = 0; k < total; k++) {
                 TxPart p;
                 p.pdu = { 140, hdr, 0, 0x00 /* control: transfer, short reference set by setRef */, (uint8_t)total, (uint8_t)(k + 1) };
-                size_t a = k * per, b = std::min(ud.size(), a + per);
+                size_t a = k * per, b = (std::min)(ud.size(), a + per);
                 p.pdu.insert(p.pdu.end(), ud.begin() + (long)a, ud.begin() + (long)b);
                 p.report = report;
                 p.refIndex = (int)k;
@@ -582,7 +582,7 @@ namespace sds {
             for (size_t k = 0; k < total; k++) {
                 TxPart p;
                 p.pdu = { 138, hdr, 0, (uint8_t)coding, 5, 0x00, 3, 0 /* reference */, (uint8_t)total, (uint8_t)(k + 1) };
-                size_t a = k * per, b = std::min(body.size(), a + per);
+                size_t a = k * per, b = (std::min)(body.size(), a + per);
                 p.pdu.insert(p.pdu.end(), body.begin() + (long)a, body.begin() + (long)b);
                 p.report = report;
                 p.refIndex = (int)k;

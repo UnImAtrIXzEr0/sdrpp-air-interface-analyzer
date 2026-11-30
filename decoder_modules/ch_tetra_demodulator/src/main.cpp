@@ -2554,7 +2554,7 @@ private:
     void drawMsgWindow() {
         if (!msgOpen) { return; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2(std::min(vs.x * 0.9f, 860.0f * style::uiScale), std::min(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(ImVec2(std::min(vs.x * 0.9f, 860.0f * style::uiScale), (std::min)(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
         std::string title = std::string(ui_text::T("Messages")) + "###_tetra_msgwin_" + name;
         if (!ImGui::Begin(title.c_str(), &msgOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
@@ -2586,7 +2586,7 @@ private:
             std::string key = (it->group ? "G" : "I") + it->peer;
             if (!it->out && it->id > msgRead[key]) { unread[key]++; }
         }
-        float listW = std::min(ImGui::GetContentRegionAvail().x * 0.32f, ImGui::GetFontSize() * 15.0f);
+        float listW = (std::min)(ImGui::GetContentRegionAvail().x * 0.32f, ImGui::GetFontSize() * 15.0f);
         ImGui::BeginChild(CONCAT("##_tetra_msgconv_", name), ImVec2(listW, 0), true);
         tw::TextDisabled("%s", ui_text::T("New conversation"));
         ImGui::SetNextItemWidth(-1);
@@ -2631,7 +2631,7 @@ private:
         uint32_t lastId = 0;
         for (auto& m : msgList) {
             if (m.peer != msgPeer || m.group != msgPeerGroup) { continue; }
-            lastId = std::max(lastId, m.id);
+            lastId = (std::max)(lastId, m.id);
             // header: time, direction, sender (groups), type when not a plain text
             char tb[32];
             time_t tt = (time_t)m.t;
@@ -2772,7 +2772,7 @@ private:
         msgCacheVer = pei.msgVersion();
         for (auto& m : v) {   // loaded messages count as read
             std::string key = (m.group ? "G" : "I") + m.peer;
-            msgRead[key] = std::max(msgRead[key], m.id);
+            msgRead[key] = (std::max)(msgRead[key], m.id);
         }
     }
     void saveMsgCache() {
@@ -5519,7 +5519,7 @@ private:
         auto now = std::chrono::steady_clock::now();
         if (replayPlay) {
             double dt = std::chrono::duration<double>(now - replayLast).count();
-            replayT += std::min(dt, 0.5) * speeds[std::clamp(replaySpeed, 0, 2)];
+            replayT += (std::min)(dt, 0.5) * speeds[std::clamp(replaySpeed, 0, 2)];
             if (replayT >= tEnd) { replayT = tEnd; replayPlay = false; }
         }
         replayLast = now;
