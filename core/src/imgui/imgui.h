@@ -500,13 +500,16 @@ namespace ImGui
     IMGUI_API void          Image(ImTextureID user_texture_id, const ImVec2& size, const ImVec2& uv0 = ImVec2(0, 0), const ImVec2& uv1 = ImVec2(1,1), const ImVec4& tint_col = ImVec4(1,1,1,1), const ImVec4& border_col = ImVec4(0,0,0,0));
     IMGUI_API bool          ImageButton(ImTextureID user_texture_id, const ImVec2& size, const ImVec2& uv0 = ImVec2(0, 0),  const ImVec2& uv1 = ImVec2(1,1), int frame_padding = -1, const ImVec4& bg_col = ImVec4(0,0,0,0), const ImVec4& tint_col = ImVec4(1,1,1,1));    // <0 frame_padding uses default frame padding settings. 0 for no padding
     IMGUI_API bool          Checkbox(const char* label, bool* v);
-    // when set, Checkbox() draws through this function instead (the analyzer's on/off switch)
-    IMGUI_API extern bool   (*CheckboxOverride)(const char* label, bool* v);
+    // when set, Checkbox() draws through this function instead (the analyzer's on/off switch);
+    // functions, not a variable: on Windows only functions are exported from the core
+    IMGUI_API void          SetCheckboxOverride(bool (*fn)(const char* label, bool* v));
+    IMGUI_API bool          (*GetCheckboxOverride())(const char* label, bool* v);
     IMGUI_API bool          CheckboxFlags(const char* label, int* flags, int flags_value);
     IMGUI_API bool          CheckboxFlags(const char* label, unsigned int* flags, unsigned int flags_value);
     IMGUI_API bool          RadioButton(const char* label, bool active);                    // use with e.g. if (RadioButton("one", my_value==1)) { my_value = 1; }
     // when set, RadioButton() draws through this function instead (the analyzer's selection key)
-    IMGUI_API extern bool   (*RadioButtonOverride)(const char* label, bool active);
+    IMGUI_API void          SetRadioButtonOverride(bool (*fn)(const char* label, bool active));
+    IMGUI_API bool          (*GetRadioButtonOverride())(const char* label, bool active);
     IMGUI_API bool          RadioButton(const char* label, int* v, int v_button);           // shortcut to handle the above pattern when value is an integer
     IMGUI_API void          ProgressBar(float fraction, const ImVec2& size_arg = ImVec2(-FLT_MIN, 0), const char* overlay = NULL);
     IMGUI_API void          Bullet();                                                       // draw a small circle + keep the cursor on the same line. advance cursor x position by GetTreeNodeToLabelSpacing(), same distance that TreeNode() uses

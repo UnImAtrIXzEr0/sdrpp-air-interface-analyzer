@@ -376,8 +376,8 @@ public:
         // decoded speech for the audio quality rating (DSP thread, see audio_quality_live.h)
         osmotetradecoder.setVoiceTap(&TetraDemodulatorModule::voiceTap, this);
         // all checkboxes of the program (also SDR++ sections and source modules) as on/off switches
-        ImGui::CheckboxOverride = &tw::CheckboxAsToggle;
-        ImGui::RadioButtonOverride = &tw::RadioAsKey;
+        ImGui::SetCheckboxOverride(&tw::CheckboxAsToggle);
+        ImGui::SetRadioButtonOverride(&tw::RadioAsKey);
         
         // Audio must never stall the demodulator (see dsp/audio_decoupler.h)
         audioDecoupler.init(&osmotetradecoder.out, 4000);
@@ -415,8 +415,8 @@ public:
     }
 
     ~TetraDemodulatorModule() {
-        if (ImGui::CheckboxOverride == &tw::CheckboxAsToggle) { ImGui::CheckboxOverride = nullptr; }
-        if (ImGui::RadioButtonOverride == &tw::RadioAsKey) { ImGui::RadioButtonOverride = nullptr; }
+        if (ImGui::GetCheckboxOverride() == &tw::CheckboxAsToggle) { ImGui::SetCheckboxOverride(nullptr); }
+        if (ImGui::GetRadioButtonOverride() == &tw::RadioAsKey) { ImGui::SetRadioButtonOverride(nullptr); }
         removePanels();
         gui::waterfall.onFFTRedraw.unbindHandler(&fftRedrawHandler);
         meas.stop();
@@ -2463,29 +2463,31 @@ private:
     void drawPingSettings(float w) {
         ImGui::Spacing(); instHeader(ui_text::T("SDS ping (the radio transmits)"), ImGui::GetContentRegionAvail().x);
         bool changed = false, save = false;
+        FormScope form(16.0f);
         if (toggle(ui_text::L("SDS ping on", "_tetra_ping_on_" + name).c_str(), &pingCfg.on)) { changed = true; }
-        ImGui::SameLine();
-        tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
+        dlgNote(ui_text::T("off after every start of the program"));
         char tb[24];
         snprintf(tb, sizeof(tb), "%s", pingCfg.target.c_str());
+        tw::RowLabel(ui_text::T("Target ISSI"));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
-        if (ImGui::InputTextWithHint(ui_text::L("Target ISSI", "_tetra_ping_tgt_" + name).c_str(), ui_text::T("own ISSI (echo)"), tb, sizeof(tb),
+        if (ImGui::InputTextWithHint(("##_tetra_ping_tgt_" + name).c_str(), ui_text::T("own ISSI (echo)"), tb, sizeof(tb),
                                      ImGuiInputTextFlags_CharsDecimal)) {
             pingCfg.target = tb;
             changed = save = true;
         }
+        tw::RowLabel(ui_text::T("Interval (s)"));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
-        if (ImGui::InputInt(ui_text::L("Interval (s)", "_tetra_ping_int_" + name).c_str(), &pingCfg.intervalS, 5, 30)) {
+        if (ImGui::InputInt(("##_tetra_ping_int_" + name).c_str(), &pingCfg.intervalS, 5, 30)) {
             pingCfg.intervalS = std::clamp(pingCfg.intervalS, 5, 3600);
             changed = save = true;
         }
+        tw::RowLabel(ui_text::T("Status value"));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
-        if (ImGui::InputInt(ui_text::L("Status value", "_tetra_ping_val_" + name).c_str(), &pingCfg.value, 1, 100)) {
+        if (ImGui::InputInt(("##_tetra_ping_val_" + name).c_str(), &pingCfg.value, 1, 100)) {
             pingCfg.value = std::clamp(pingCfg.value, 32768, 65535);
             changed = save = true;
         }
-        ImGui::SameLine();
-        tw::TextDisabled("%s", ui_text::T("32768 ... 65535 (free for network and user)"));
+        dlgNote(ui_text::T("32768 ... 65535 (free for network and user)"));
         if (changed) { pei.setPing(pingCfg); }
         if (save) {
             config.acquire();
@@ -2519,23 +2521,26 @@ private:
     void drawMsgSettings(float w) {
         ImGui::Spacing(); instHeader(ui_text::T("Messenger (text SDS; the radio transmits only when you send)"), ImGui::GetContentRegionAvail().x);
         bool changed = false;
+        FormScope form(16.0f);
         if (toggle(ui_text::L("Messenger on", "_tetra_msg_on_" + name).c_str(), &msgCfg.on)) { changed = true; }
-        ImGui::SameLine();
-        tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
+        dlgNote(ui_text::T("off after every start of the program"));
+        ImGui::PushTextWrapPos(0.0f);
         tw::TextDisabled("%s", ui_text::T("While on, the radio passes received SDS to the program as well (+CTSP); the old setting is restored when it is switched off."));
+        ImGui::PopTextWrapPos();
+        tw::RowLabel(ui_text::T("Home mode display PID"));
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
-        if (ImGui::InputInt(ui_text::L("Home mode display PID", "_tetra_msg_hmd_" + name).c_str(), &msgCfg.hmdPid, 1, 10)) {
+        if (ImGui::InputInt(("##_tetra_msg_hmd_" + name).c_str(), &msgCfg.hmdPid, 1, 10)) {
             msgCfg.hmdPid = std::clamp(msgCfg.hmdPid, 128, 254);
             changed = true;
             config.acquire();
             config.conf[name]["msgHmdPid"] = msgCfg.hmdPid;
             config.release(true);
         }
-        ImGui::SameLine();
-        tw::TextDisabled("%s", ui_text::T("as in the codeplug (Display Parameters), usually 220"));
+        dlgNote(ui_text::T("as in the codeplug (Display Parameters), usually 220"));
         if (toggle(ui_text::L("Save messages in the drive file", "_tetra_msg_log_" + name).c_str(), &msgLog)) {}
-        ImGui::SameLine();
+        ImGui::PushTextWrapPos(0.0f);
         tw::TextDisabled("%s", ui_text::T("off after every start; otherwise messages are never written to logs or exports"));
+        ImGui::PopTextWrapPos();
         if (ImGui::Button(ui_text::L("Open messages", "_tetra_msg_open_" + name).c_str())) { msgOpen = true; }
         ImGui::SameLine();
         if (ImGui::Button(ui_text::L("Clear history", "_tetra_msg_clear_" + name).c_str())) { pei.clearMessages(); }
@@ -6519,6 +6524,12 @@ private:
     }
     // on/off switch of the dialogs (instead of a checkbox)
     static bool toggle(const char* label, bool* v) { return tw::Toggle(label, v); }
+    // label column for the rows of one block (in em); restored at the end of the scope
+    struct FormScope {
+        float prev;
+        explicit FormScope(float em) : prev(tw::formLabelW()) { tw::formLabelW() = ImGui::GetFontSize() * em; }
+        ~FormScope() { tw::formLabelW() = prev; }
+    };
     // note at the right end of a dialog row (norm, file name)
     void dlgNote(const char* txt) {
         float tw_ = ImGui::CalcTextSize(txt).x;

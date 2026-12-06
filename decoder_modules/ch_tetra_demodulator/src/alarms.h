@@ -116,6 +116,9 @@ public:
     // settings GUI; returns true when changed
     static bool draw(const std::string& id, float width, TetraAlarmSettings& st, bool calibrated) {
         bool ch = false;
+        // rows "label | on/off | limit" like the measurement table
+        float prevCol = tw::formLabelW();
+        tw::formLabelW() = ImGui::GetFontSize() * 15.0f;
         ch |= tw::Toggle(("Monitor limits##_al_en_" + id).c_str(), &st.enabled);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Alarms and their end are written to the event log (and the CSV events\n"
@@ -126,7 +129,7 @@ public:
         auto row = [&](const char* label, bool* on, float* v, float step, const char* fmt) {
             ch |= tw::Toggle((std::string(label) + "##_al_" + label + id).c_str(), on);
             if (v) {
-                tw::SameLineFor(w);
+                ImGui::SameLine();
                 ImGui::SetNextItemWidth(w);
                 ch |= ImGui::InputFloat((std::string("##_alv_") + label + id).c_str(), v, step, step * 5, fmt);
             }
@@ -138,13 +141,15 @@ public:
         row(calibrated ? "UL noise above (dBm)" : "UL noise above (dBFS)", &st.ulOn, &st.ulAbove, 1.0f, "%.0f");
         if (st.ulOn) { tw::TextDisabled("UL noise needs the burst analysis on the uplink."); }
         row("Samples lost (overflow / slip)", &st.lossOn, nullptr, 0, nullptr);
+        tw::RowLabel("Hold time (s)");
         ImGui::SetNextItemWidth(w);
-        if (ImGui::InputInt(("Hold time (s)##_al_hold_" + id).c_str(), &st.holdS, 1, 5)) { st.holdS = std::clamp(st.holdS, 1, 600); ch = true; }
+        if (ImGui::InputInt(("##_al_hold_" + id).c_str(), &st.holdS, 1, 5)) { st.holdS = std::clamp(st.holdS, 1, 600); ch = true; }
         ch |= tw::Toggle(("Start CSV log on alarm##_al_log_" + id).c_str(), &st.autoLog);
 #ifdef _WIN32
         ch |= tw::Toggle(("Sound##_al_beep_" + id).c_str(), &st.beep);
 #endif
         if (!st.enabled) { style::endDisabled(); }
+        tw::formLabelW() = prevCol;
         return ch;
     }
 

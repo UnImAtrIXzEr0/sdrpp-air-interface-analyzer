@@ -1074,7 +1074,9 @@ bool ImGui::ImageButton(ImTextureID user_texture_id, const ImVec2& size, const I
     return ImageButtonEx(id, user_texture_id, size, uv0, uv1, padding, bg_col, tint_col);
 }
 
-bool (*ImGui::CheckboxOverride)(const char* label, bool* v) = NULL;
+static bool (*CheckboxOverride)(const char* label, bool* v) = NULL;
+void ImGui::SetCheckboxOverride(bool (*fn)(const char* label, bool* v)) { CheckboxOverride = fn; }
+bool (*ImGui::GetCheckboxOverride())(const char* label, bool* v) { return CheckboxOverride; }
 
 bool ImGui::Checkbox(const char* label, bool* v)
 {
@@ -1191,7 +1193,9 @@ bool ImGui::CheckboxFlags(const char* label, ImU64* flags, ImU64 flags_value)
     return CheckboxFlagsT(label, flags, flags_value);
 }
 
-bool (*ImGui::RadioButtonOverride)(const char* label, bool active) = NULL;
+static bool (*RadioButtonOverride)(const char* label, bool active) = NULL;
+void ImGui::SetRadioButtonOverride(bool (*fn)(const char* label, bool active)) { RadioButtonOverride = fn; }
+bool (*ImGui::GetRadioButtonOverride())(const char* label, bool active) { return RadioButtonOverride; }
 
 bool ImGui::RadioButton(const char* label, bool active)
 {
