@@ -1,7 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 project(sdrpp)
 
-
 if(CMAKE_INSTALL_PREFIX MATCHES "^/usr")       # default prefix
     if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
         set(CMAKE_INSTALL_PREFIX "/usr/local")
@@ -25,71 +24,28 @@ option(OPT_TETRA_TEST_BUILD "Test build: separate default config folder (defines
 
 # Sources
 option(OPT_BUILD_AIRSPY_SOURCE "Build Airspy Source Module (Dependencies: libairspy)" ON)
-option(OPT_BUILD_AIRSPYHF_SOURCE "Build Airspy HF+ Source Module (Dependencies: libairspyhf)" ON)
-option(OPT_BUILD_AUDIO_SOURCE "Build Audio Source Module (Dependencies: rtaudio)" ON)
-option(OPT_BUILD_BADGESDR_SOURCE "Build BadgeSDR Source Module (Dependencies: libusb)" OFF)
 option(OPT_BUILD_BLADERF_SOURCE "Build BladeRF Source Module (Dependencies: libbladeRF)" OFF)
 option(OPT_BUILD_FILE_SOURCE "Wav file source" ON)
-option(OPT_BUILD_FOBOSSDR_SOURCE "Build FobosSDR Source Module (Dependencies: libfobos)" OFF)
 option(OPT_BUILD_HACKRF_SOURCE "Build HackRF Source Module (Dependencies: libhackrf)" ON)
-option(OPT_BUILD_HAROGIC_SOURCE "Build Harogic Source Module (Dependencies: htra_api)" OFF)
-option(OPT_BUILD_HERMES_SOURCE "Build Hermes Source Module (no dependencies required)" ON)
-option(OPT_BUILD_HYDRASDR_SOURCE "Build HydraSDR Source Module (Dependencies: libhydrasdr)" OFF)
-option(OPT_BUILD_KCSDR_SOURCE "Build KCSDR Source Module (Dependencies: libkcsdr)" OFF)
-option(OPT_BUILD_DRAGONLABS_SOURCE "Build DragonLabs Source Module (Dependencies: libdlcr)" OFF)
 option(OPT_BUILD_LIMESDR_SOURCE "Build LimeSDR Source Module (Dependencies: liblimesuite)" OFF)
-option(OPT_BUILD_NETWORK_SOURCE "Build Network Source Module (no dependencies required)" ON)
-option(OPT_BUILD_PERSEUS_SOURCE "Build Perseus Source Module (Dependencies: libperseus-sdr)" OFF)
 option(OPT_BUILD_PLUTOSDR_SOURCE "Build PlutoSDR Source Module (Dependencies: libiio, libad9361)" ON)
-option(OPT_BUILD_RFNM_SOURCE "Build RFNM Source Module (Dependencies: librfnm)" OFF)
-option(OPT_BUILD_RFSPACE_SOURCE "Build RFspace Source Module (no dependencies required)" ON)
 option(OPT_BUILD_RTL_SDR_SOURCE "Build RTL-SDR Source Module (Dependencies: librtlsdr)" ON)
-option(OPT_BUILD_RTL_TCP_SOURCE "Build RTL-TCP Source Module (no dependencies required)" ON)
-option(OPT_BUILD_SDRPP_SERVER_SOURCE "Build SDR++ Server Source Module (no dependencies required)" ON)
 option(OPT_BUILD_SDRPLAY_SOURCE "Build SDRplay Source Module (Dependencies: libsdrplay)" OFF)
-option(OPT_BUILD_SOAPY_SOURCE "Build SoapySDR Source Module (Dependencies: soapysdr)" OFF)
-option(OPT_BUILD_SPECTRAN_SOURCE "Build Spectran Source Module (Dependencies: Aaronia RTSA Suite)" OFF)
 option(OPT_BUILD_SPECTRAN_HTTP_SOURCE "Build Spectran HTTP Source Module (no dependencies required)" ON)
-option(OPT_BUILD_SPYSERVER_SOURCE "Build SpyServer Source Module (no dependencies required)" ON)
-option(OPT_BUILD_HL2_SOURCE "Build Hermes Lite 2 Source Module" ON)
 option(OPT_BUILD_USRP_SOURCE "Build USRP Source Module (libuhd)" OFF)
-option(OPT_BUILD_KIWISDR_SOURCE "Build KiwiSDR (web) Source Module" ON)
 
 # Sinks
-option(OPT_BUILD_ANDROID_AUDIO_SINK "Build Android Audio Sink Module (Dependencies: AAudio, only for android)" OFF)
 option(OPT_BUILD_AUDIO_SINK "Build Audio Sink Module (Dependencies: rtaudio)" ON)
-option(OPT_BUILD_NETWORK_SINK "Build Audio Sink Module (no dependencies required)" ON)
-option(OPT_BUILD_MPEG_ADTS_SINK "Build MPEG ADTS Sink Module (lame will be used)" ON)
-option(OPT_BUILD_NEW_PORTAUDIO_SINK "Build the new PortAudio Sink Module (Dependencies: portaudio)" ON)
-option(OPT_BUILD_PORTAUDIO_SINK "Build PortAudio Sink Module (Dependencies: portaudio)" OFF)
 
 # Decoders
-option(OPT_BUILD_ATV_DECODER "Build ATV decoder (no dependencies required)" ON)
 option(OPT_BUILD_DAB_DECODER "Build the DAB/DAB+ decoder (no dependencies required)" OFF)
-option(OPT_BUILD_FALCON9_DECODER "Build the falcon9 live decoder (Dependencies: ffplay)" OFF)
-option(OPT_BUILD_KG_SSTV_DECODER "Build the M17 decoder module (no dependencies required)" OFF)
 option(OPT_BUILD_M17_DECODER "Build the M17 decoder module (Dependencies: codec2)" OFF)
 option(OPT_BUILD_CH_EXTRAVHF_DECODER "Build the extra VHF decoder module" ON)
 option(OPT_BUILD_CH_TETRA_DEMODULATOR "Build the tetra demodulator" ON)
-option(OPT_BUILD_FT8_DECODER "Build the FT8 decoder module" ON)
-option(OPT_BUILD_METEOR_DEMODULATOR "Build the meteor demodulator module (no dependencies required)" ON)
-option(OPT_BUILD_PAGER_DECODER "Build the pager decoder module (no dependencies required)" ON)
 option(OPT_BUILD_RADIO "Main audio modulation decoder (AM, FM, SSB, etc...)" ON)
-option(OPT_BUILD_RYFI_DECODER "RyFi data link decoder" OFF)
-option(OPT_BUILD_VOR_RECEIVER "VOR beacon receiver" OFF)
-option(OPT_BUILD_WEATHER_SAT_DECODER "Build the HRPT decoder module (no dependencies required)" OFF)
 
 # Misc
-option(OPT_BUILD_DISCORD_PRESENCE "Build the Discord Rich Presence module" ON)
-option(OPT_BUILD_FREQUENCY_MANAGER "Build the Frequency Manager module" ON)
-option(OPT_BUILD_IQ_EXPORTER "Build the IQ Exporter module" ON)
 option(OPT_BUILD_RECORDER "Audio and baseband recorder" ON)
-option(OPT_BUILD_RIGCTL_CLIENT "Rigctl client to make SDR++ act as a panadapter" ON)
-option(OPT_BUILD_RIGCTL_SERVER "Rigctl backend for controlling SDR++ with software like gpredict" ON)
-option(OPT_BUILD_TCI_SERVER "TCI backend for controlling SDR++ with sunsdr and similar software" ON)
-option(OPT_BUILD_SCANNER "Frequency scanner" ON)
-option(OPT_BUILD_SCHEDULER "Build the scheduler" OFF)
-option(OPT_BUILD_NOISE_REDUCTION_LOGMMSE "Build LOGMMSE noise reduction" ON)
 
 # Other options
 option(USE_INTERNAL_LIBCORRECT "Use an internal version of libcorrect" ON)
@@ -161,18 +117,6 @@ if (OPT_BUILD_AIRSPY_SOURCE)
 add_subdirectory("source_modules/airspy_source")
 endif (OPT_BUILD_AIRSPY_SOURCE)
 
-if (OPT_BUILD_AIRSPYHF_SOURCE)
-add_subdirectory("source_modules/airspyhf_source")
-endif (OPT_BUILD_AIRSPYHF_SOURCE)
-
-if (OPT_BUILD_AUDIO_SOURCE)
-add_subdirectory("source_modules/audio_source")
-endif (OPT_BUILD_AUDIO_SOURCE)
-
-if (OPT_BUILD_BADGESDR_SOURCE)
-add_subdirectory("source_modules/badgesdr_source")
-endif (OPT_BUILD_BADGESDR_SOURCE)
-
 if (OPT_BUILD_BLADERF_SOURCE)
 add_subdirectory("source_modules/bladerf_source")
 endif (OPT_BUILD_BLADERF_SOURCE)
@@ -181,86 +125,26 @@ if (OPT_BUILD_FILE_SOURCE)
 add_subdirectory("source_modules/file_source")
 endif (OPT_BUILD_FILE_SOURCE)
 
-if (OPT_BUILD_FOBOSSDR_SOURCE)
-add_subdirectory("source_modules/fobossdr_source")
-endif (OPT_BUILD_FOBOSSDR_SOURCE)
-
 if (OPT_BUILD_HACKRF_SOURCE)
 add_subdirectory("source_modules/hackrf_source")
 endif (OPT_BUILD_HACKRF_SOURCE)
 
-if (OPT_BUILD_HAROGIC_SOURCE)
-add_subdirectory("source_modules/harogic_source")
-endif (OPT_BUILD_HAROGIC_SOURCE)
-
-if (OPT_BUILD_HERMES_SOURCE)
-add_subdirectory("source_modules/hermes_source")
-endif (OPT_BUILD_HERMES_SOURCE)
-
-if (OPT_BUILD_HYDRASDR_SOURCE)
-add_subdirectory("source_modules/hydrasdr_source")
-endif (OPT_BUILD_HYDRASDR_SOURCE)
-
-if (OPT_BUILD_DRAGONLABS_SOURCE)
-add_subdirectory("source_modules/dragonlabs_source")
-endif (OPT_BUILD_DRAGONLABS_SOURCE)
-
-if (OPT_BUILD_KCSDR_SOURCE)
-add_subdirectory("source_modules/kcsdr_source")
-endif (OPT_BUILD_KCSDR_SOURCE)
-
 if (OPT_BUILD_LIMESDR_SOURCE)
 add_subdirectory("source_modules/limesdr_source")
 endif (OPT_BUILD_LIMESDR_SOURCE)
-
-if (OPT_BUILD_NETWORK_SOURCE)
-add_subdirectory("source_modules/network_source")
-endif (OPT_BUILD_NETWORK_SOURCE)
-
-if (OPT_BUILD_PERSEUS_SOURCE)
-add_subdirectory("source_modules/perseus_source")
-endif (OPT_BUILD_PERSEUS_SOURCE)
 
 if (OPT_BUILD_PLUTOSDR_SOURCE)
     message("Will build OPT_BUILD_PLUTOSDR_SOURCE")
 add_subdirectory("source_modules/plutosdr_source")
 endif (OPT_BUILD_PLUTOSDR_SOURCE)
 
-if (OPT_BUILD_RFNM_SOURCE)
-add_subdirectory("source_modules/rfnm_source")
-endif (OPT_BUILD_RFNM_SOURCE)
-
-if (OPT_BUILD_RFSPACE_SOURCE)
-add_subdirectory("source_modules/rfspace_source")
-endif (OPT_BUILD_RFSPACE_SOURCE)
-
 if (OPT_BUILD_RTL_SDR_SOURCE)
 add_subdirectory("source_modules/rtl_sdr_source")
 endif (OPT_BUILD_RTL_SDR_SOURCE)
 
-if (OPT_BUILD_RTL_TCP_SOURCE)
-add_subdirectory("source_modules/rtl_tcp_source")
-endif (OPT_BUILD_RTL_TCP_SOURCE)
-
-if (OPT_BUILD_SDDC_SOURCE)
-add_subdirectory("source_modules/sddc_source")
-endif (OPT_BUILD_SDDC_SOURCE)
-
-if (OPT_BUILD_SDRPP_SERVER_SOURCE)
-add_subdirectory("source_modules/sdrpp_server_source")
-endif (OPT_BUILD_SDRPP_SERVER_SOURCE)
-
 if (OPT_BUILD_SDRPLAY_SOURCE)
 add_subdirectory("source_modules/sdrplay_source")
 endif (OPT_BUILD_SDRPLAY_SOURCE)
-
-if (OPT_BUILD_SOAPY_SOURCE)
-add_subdirectory("source_modules/soapy_source")
-endif (OPT_BUILD_SOAPY_SOURCE)
-
-if (OPT_BUILD_SPECTRAN_SOURCE)
-add_subdirectory("source_modules/spectran_source")
-endif (OPT_BUILD_SPECTRAN_SOURCE)
 
 if (OPT_BUILD_SPECTRAN_HTTP_SOURCE)
     if (MSVC)
@@ -269,27 +153,11 @@ if (OPT_BUILD_SPECTRAN_HTTP_SOURCE)
     endif()
 endif (OPT_BUILD_SPECTRAN_HTTP_SOURCE)
 
-if (OPT_BUILD_SPYSERVER_SOURCE)
-add_subdirectory("source_modules/spyserver_source")
-endif (OPT_BUILD_SPYSERVER_SOURCE)
-
-if (OPT_BUILD_HL2_SOURCE)
-add_subdirectory("source_modules/hl2_source")
-endif (OPT_BUILD_HL2_SOURCE)
-
 if (OPT_BUILD_USRP_SOURCE)
 add_subdirectory("source_modules/usrp_source")
 endif (OPT_BUILD_USRP_SOURCE)
 
-if (OPT_BUILD_KIWISDR_SOURCE)
-add_subdirectory("source_modules/kiwisdr_source")
-endif (OPT_BUILD_KIWISDR_SOURCE)
-
-
 # Sink modules
-if (OPT_BUILD_ANDROID_AUDIO_SINK)
-add_subdirectory("sink_modules/android_audio_sink")
-endif (OPT_BUILD_ANDROID_AUDIO_SINK)
 
 if (OPT_BUILD_AUDIO_SINK)
 add_subdirectory("sink_modules/audio_sink")
@@ -299,49 +167,14 @@ if(${CMAKE_SYSTEM_NAME} MATCHES "Linux")
     add_subdirectory("sink_modules/linux_pulseaudio_sink")
 endif ()
 
-if(APPLE)
-    add_subdirectory("sink_modules/macos_coreaudio_sink")
-endif()
-
-
-if (OPT_BUILD_PORTAUDIO_SINK)
-add_subdirectory("sink_modules/portaudio_sink")
-endif (OPT_BUILD_PORTAUDIO_SINK)
-
-if (OPT_BUILD_NETWORK_SINK)
-add_subdirectory("sink_modules/network_sink")
-endif (OPT_BUILD_NETWORK_SINK)
-
-if (OPT_BUILD_MPEG_ADTS_SINK)
-add_subdirectory("sink_modules/mpeg_adts_sink")
-endif (OPT_BUILD_MPEG_ADTS_SINK)
-
-if (NOT ANDROID)
-    if (OPT_BUILD_NEW_PORTAUDIO_SINK)
-    add_subdirectory("sink_modules/new_portaudio_sink")
-    endif (OPT_BUILD_NEW_PORTAUDIO_SINK)
-endif ()
-
 # Null audio sink (always built, no deps)
 add_subdirectory("sink_modules/null_audio_sink")
 
-
 # Decoders
-if (OPT_BUILD_ATV_DECODER)
-add_subdirectory("decoder_modules/atv_decoder")
-endif (OPT_BUILD_ATV_DECODER)
 
 if (OPT_BUILD_DAB_DECODER)
 add_subdirectory("decoder_modules/dab_decoder")
 endif (OPT_BUILD_DAB_DECODER)
-
-if (OPT_BUILD_FALCON9_DECODER)
-add_subdirectory("decoder_modules/falcon9_decoder")
-endif (OPT_BUILD_FALCON9_DECODER)
-
-if (OPT_BUILD_KG_SSTV_DECODER)
-add_subdirectory("decoder_modules/kg_sstv_decoder")
-endif (OPT_BUILD_KG_SSTV_DECODER)
 
 if (OPT_BUILD_M17_DECODER)
 add_subdirectory("decoder_modules/m17_decoder")
@@ -355,86 +188,15 @@ if (OPT_BUILD_CH_TETRA_DEMODULATOR)
 add_subdirectory("decoder_modules/ch_tetra_demodulator")
 endif (OPT_BUILD_CH_TETRA_DEMODULATOR)
 
-if (OPT_BUILD_FT8_DECODER)
-    add_subdirectory("decoder_modules/ft8_decoder")
-endif (OPT_BUILD_FT8_DECODER)
-
-if (OPT_BUILD_METEOR_DEMODULATOR)
-add_subdirectory("decoder_modules/meteor_demodulator")
-endif (OPT_BUILD_METEOR_DEMODULATOR)
-
-if (OPT_BUILD_PAGER_DECODER)
-add_subdirectory("decoder_modules/pager_decoder")
-endif (OPT_BUILD_PAGER_DECODER)
-
 if (OPT_BUILD_RADIO)
 add_subdirectory("decoder_modules/radio")
 endif (OPT_BUILD_RADIO)
 
-if (OPT_BUILD_RYFI_DECODER)
-add_subdirectory("decoder_modules/ryfi_decoder")
-endif (OPT_BUILD_RYFI_DECODER)
-
-if (OPT_BUILD_VOR_RECEIVER)
-add_subdirectory("decoder_modules/vor_receiver")
-endif (OPT_BUILD_VOR_RECEIVER)
-
-if (OPT_BUILD_WEATHER_SAT_DECODER)
-add_subdirectory("decoder_modules/weather_sat_decoder")
-endif (OPT_BUILD_WEATHER_SAT_DECODER)
-
-
 # Misc
-if (OPT_BUILD_DISCORD_PRESENCE)
-add_subdirectory("misc_modules/discord_integration")
-endif (OPT_BUILD_DISCORD_PRESENCE)
-
-if (OPT_BUILD_FREQUENCY_MANAGER)
-add_subdirectory("misc_modules/frequency_manager")
-endif (OPT_BUILD_FREQUENCY_MANAGER)
-
-if (OPT_BUILD_IQ_EXPORTER)
-add_subdirectory("misc_modules/iq_exporter")
-endif (OPT_BUILD_IQ_EXPORTER)
 
 if (OPT_BUILD_RECORDER)
 add_subdirectory("misc_modules/recorder")
 endif (OPT_BUILD_RECORDER)
-
-if (OPT_BUILD_RIGCTL_CLIENT)
-add_subdirectory("misc_modules/rigctl_client")
-endif (OPT_BUILD_RIGCTL_CLIENT)
-
-if (OPT_BUILD_RIGCTL_SERVER)
-add_subdirectory("misc_modules/rigctl_server")
-endif (OPT_BUILD_RIGCTL_SERVER)
-
-if (OPT_BUILD_TCI_SERVER)
-    if (MSVC)
-        message(WARNING "TCI Server is not supported on Windows, skipping")
-    elseif(ANDROID)
-        message(WARNING "TCI Server is not supported on android, skipping")
-#    elseif (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
-#        message(WARNING "TCI Server is not supported on macos, skipping")
-    else()
-        add_subdirectory("misc_modules/tci_server")
-    endif()
-endif (OPT_BUILD_TCI_SERVER)
-
-add_subdirectory("misc_modules/websdr_view")
-add_subdirectory("misc_modules/reports_monitor")
-
-if (OPT_BUILD_SCANNER)
-add_subdirectory("misc_modules/scanner")
-endif (OPT_BUILD_SCANNER)
-
-if (OPT_BUILD_SCHEDULER)
-add_subdirectory("misc_modules/scheduler")
-endif (OPT_BUILD_SCHEDULER)
-
-if (OPT_BUILD_NOISE_REDUCTION_LOGMMSE)
-add_subdirectory("misc_modules/noise_reduction_logmmse")
-endif (OPT_BUILD_NOISE_REDUCTION_LOGMMSE)
 
 set(SDRPP_SOURCES "src/main.cpp")
 
@@ -461,8 +223,6 @@ if(NOT APPLE AND NOT WIN32 AND NOT ANDROID)
     list(APPEND SDRPP_LIBS orc-0.4)
 endif()
 
-
-
 target_link_libraries(sdrpp PRIVATE ${SDRPP_LIBS})
 
 # Compiler arguments
@@ -488,7 +248,6 @@ if (MSVC)
         add_custom_target(do_always_msvc ALL ${REDIST_DLLS_STR})
     endif ()
 endif ()
-
 
 if (${CMAKE_SYSTEM_NAME} MATCHES "OpenBSD")
     add_custom_target(do_always ALL cp \"$<TARGET_FILE_DIR:sdrpp_core>/libsdrpp_core.so\" \"$<TARGET_FILE_DIR:sdrpp>\")

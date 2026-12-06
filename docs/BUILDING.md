@@ -43,11 +43,10 @@ This project does not maintain these packages; their pages are the reference:
 | PlutoSDR / AD9363 boards | [libiio](https://github.com/analogdevicesinc/libiio) and [libad9361-iio](https://github.com/analogdevicesinc/libad9361-iio) · [Pluto drivers for Windows](https://wiki.analog.com/university/tools/pluto/drivers/windows) |
 | USRP (B2xx and others) | [UHD installation guide](https://files.ettus.com/manual/page_install.html) – afterwards load the FPGA images with `uhd_images_downloader` |
 | HackRF | [HackRF documentation](https://hackrf.readthedocs.io/) |
-| Airspy / Airspy HF+ | [airspyone_host](https://github.com/airspy/airspyone_host), [airspyhf](https://github.com/airspy/airspyhf) |
+| Airspy | [airspyone_host](https://github.com/airspy/airspyone_host) |
 | BladeRF | [bladeRF wiki](https://github.com/Nuand/bladeRF/wiki) |
 | LimeSDR | [LimeSuite](https://github.com/myriadrf/LimeSuite) |
 | SDRplay | [SDRplay API](https://www.sdrplay.com/api/) (the API service must be running) |
-| anything with a SoapySDR driver | [SoapySDR wiki](https://github.com/pothosware/SoapySDR/wiki) – build with `-DOPT_BUILD_SOAPY_SOURCE=ON` |
 | Windows driver bundle used by the CI | [PothosSDR](https://downloads.myriadrf.org/builds/PothosSDR/) (2020.01.26, installed to `C:\Program Files\PothosSDR`) |
 
 On Linux the user needs access to the USB device: the driver packages bring
@@ -67,9 +66,9 @@ SDR libraries you do not need.
 ```sh
 sudo apt update
 sudo apt install build-essential cmake ninja-build git unzip file xxd autoconf libtool \
-    libfftw3-dev libglfw3-dev libvolk-dev libzstd-dev librtaudio-dev libpulse-dev portaudio19-dev \
+    libfftw3-dev libglfw3-dev libvolk-dev libzstd-dev librtaudio-dev libpulse-dev \
     libspdlog-dev liborc-0.4-dev libcodec2-dev \
-    librtlsdr-dev libhackrf-dev libairspy-dev libairspyhf-dev libiio-dev libad9361-dev \
+    librtlsdr-dev libhackrf-dev libairspy-dev libiio-dev libad9361-dev \
     libbladerf-dev liblimesuite-dev libuhd-dev libboost-dev libboost-thread-dev
 ```
 
@@ -77,7 +76,7 @@ sudo apt install build-essential cmake ninja-build git unzip file xxd autoconf l
 
 ```sh
 sudo dnf install gcc-c++ cmake ninja-build git unzip xxd autoconf libtool \
-    fftw-devel glfw-devel volk-devel libzstd-devel rtaudio-devel pulseaudio-libs-devel portaudio-devel \
+    fftw-devel glfw-devel volk-devel libzstd-devel rtaudio-devel pulseaudio-libs-devel \
     spdlog-devel orc-devel codec2-devel \
     rtl-sdr-devel hackrf-devel airspyone_host-devel libiio-devel libad9361-devel uhd-devel boost-devel
 ```
@@ -85,7 +84,7 @@ sudo dnf install gcc-c++ cmake ninja-build git unzip xxd autoconf libtool \
 ### 2.3 Arch Linux / Manjaro (not tested in CI)
 
 ```sh
-sudo pacman -S --needed base-devel cmake ninja git unzip xxd fftw glfw volk zstd rtaudio libpulse portaudio \
+sudo pacman -S --needed base-devel cmake ninja git unzip xxd fftw glfw volk zstd rtaudio libpulse \
     spdlog orc codec2 rtl-sdr hackrf airspy libiio libad9361 libuhd boost
 ```
 
@@ -98,7 +97,7 @@ packages of the libraries named above.
 git clone https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer.git
 cd sdrpp-air-interface-analyzer
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-    -DOPT_BUILD_CH_TETRA_DEMODULATOR=ON -DOPT_BUILD_NEW_PORTAUDIO_SINK=ON \
+    -DOPT_BUILD_CH_TETRA_DEMODULATOR=ON \
     -DOPT_BUILD_USRP_SOURCE=ON -DOPT_BUILD_BLADERF_SOURCE=ON -DOPT_BUILD_LIMESDR_SOURCE=ON
 cmake --build build -j$(nproc)
 sudo cmake --install build
@@ -131,12 +130,11 @@ job `build_windows`, is the exact, working recipe. In short:
    libraries), libusb 1.0.23 and a current `librtlsdr` as in the workflow.
 4. **rtaudio** (built with CMake, commit as in the workflow).
 5. Optional: SDRplay API, **codec2** (MSYS2 / MinGW, only for the M17
-   decoder), **UHD** (for the USRP; `.github/actions/build-uhd`), libperseus,
-   librfnm, libfobos, HydraSDR – or switch these modules off.
+   decoder), **UHD** (for the USRP; `.github/actions/build-uhd`) – or switch these modules off.
 6. Configure and build:
    ```bat
    cmake -B build -DCOPY_MSVC_REDISTRIBUTABLES=ON -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake ^
-         -DOPT_BUILD_CH_TETRA_DEMODULATOR=ON -DOPT_BUILD_NEW_PORTAUDIO_SINK=ON -DOPT_BUILD_MPEG_ADTS_SINK=OFF
+         -DOPT_BUILD_CH_TETRA_DEMODULATOR=ON
    cmake --build build --config RelWithDebInfo
    ```
 7. Package: `make_windows_package.ps1 .\build .\root` (expects the modules of
@@ -149,7 +147,7 @@ Unless you want to change the program, the ready-made zip is the easier way.
 ## 4. macOS (not tested)
 
 SDR++ builds on macOS with Homebrew (`brew install cmake fftw glfw volk zstd
-rtaudio portaudio spdlog librtlsdr hackrf airspy libiio libad9361 uhd`) and
+rtaudio spdlog librtlsdr hackrf airspy libiio libad9361 uhd`) and
 `make_macos_bundle.sh`. This edition has **never been built on macOS**;
 expect to adapt things. Reports and fixes are welcome (Discussions / pull
 requests).

@@ -1,4 +1,6 @@
 #pragma once
+// Bookmark types shared with modules that offer transient waterfall bookmarks
+// (formerly misc_modules/frequency_manager/src/frequency_manager.h).
 
 #include <string>
 #include "config.h"
@@ -26,6 +28,3 @@ struct TransientBookmarkManager {
     virtual void refreshWaterfallBookmarks(bool lockConfig = true) = 0;
     virtual const char *getModesList() = 0;
 };
-
-void applyBookmark(FrequencyBookmark bm, std::string vfoName);
-ConfigManager &getFrequencyManagerConfig();
