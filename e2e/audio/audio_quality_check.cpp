@@ -134,7 +134,7 @@ static int selftest() {
             for (int k = 0; k < (int)(sec / 0.06); k++) {
                 if (feed) { lv.onSlot(slot, 480, bfi, ts); }
                 t += 0.06;
-                lv.update(t, true, ts, g, tk, clear, "");
+                lv.update(t, true, ts, g, false, tk, clear, "");
             }
         };
         run(3.0, 2, 2, 0, true, true);            // talker not yet signalled
@@ -161,8 +161,8 @@ static int selftest() {
         std::string path = std::string(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp") + "/aq_selftest_audio_quality.csv";
         remove(path.c_str());
         for (int n = 0; n < 2; n++) {
-            for (int k = 0; k < 50; k++) { lv.onSlot(slot, 480, bfi, 1); t += 0.06; lv.update(t, true, 1, 7, 1234567, true, path); }
-            for (int k = 0; k < 50; k++) { t += 0.06; lv.update(t, true, 1, 7, 1234567, true, path); }
+            for (int k = 0; k < 50; k++) { lv.onSlot(slot, 480, bfi, 1); t += 0.06; lv.update(t, true, 1, 7, false, 1234567, true, path); }
+            for (int k = 0; k < 50; k++) { t += 0.06; lv.update(t, true, 1, 7, false, 1234567, true, path); }
         }
         int lines = 0;
         if (FILE* f = fopen(path.c_str(), "rb")) { int c; while ((c = fgetc(f)) != EOF) { if (c == '\n') { lines++; } } fclose(f); }

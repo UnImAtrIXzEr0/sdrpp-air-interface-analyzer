@@ -173,7 +173,8 @@ namespace audio_quality {
 
     struct TalkerStats {
         uint32_t issi = 0;
-        uint32_t lastGroup = 0;
+        uint32_t lastGroup = 0;     // where the talker spoke last (information only)
+        bool lastIndividual = false;
         int ptt = 0;               // transmissions (also without speech)
         double speechS = 0;        // speech of all transmissions with a level
         double energy = 0;         // sum of speech time x linear level (for the mean level)
@@ -219,9 +220,12 @@ namespace audio_quality {
         }
         bool enabled() const { return enabledFlag; }
 
-        // playValid/ts/group/talker: what "Playing" shows; clear: the call is known to be
-        // unencrypted; csvPath: file for one line per transmission (empty: none)
-        void update(double now, bool playValid, int ts, uint32_t group, uint32_t talker, bool clear, const std::string& csvPath) {
+        // playValid/ts/group/talker: what "Playing" shows (group: called group, or the called ISSI
+        // of an individual call; talker: the signalled transmitting party, 0 = not signalled);
+        // clear: the call is known to be unencrypted; csvPath: file for one line per
+        // transmission (empty: none). A transmission belongs to a talker only by the signalled
+        // ISSI; the group is kept for information.
+        void update(double now, bool playValid, int ts, uint32_t group, bool individual, uint32_t talker, bool clear, const std::string& csvPath) {
             std::deque<Slot> in;
             {
                 std::lock_guard<std::mutex> lk(qMtx);
@@ -237,7 +241,7 @@ namespace audio_quality {
             else if (!playValid) { notRatedEnc = false; }
             for (const Slot& s : in) {
                 if (!enabledFlag || !playValid || !clear || s.tn != ts) { continue; }
-                if (!active) { begin(ts, group, talker); }
+                if (!active) { begin(ts, group, talker); curIndividual = individual; }
                 cur.feedSlot(s.pcm, s.bfi);
                 lastSlotT = now;
                 dirty = true;
@@ -245,7 +249,7 @@ namespace audio_quality {
             if (active) {
                 if (talker && !curTalker) { curTalker = talker; stats[talker].live = true; }
                 // keep the group, not the talker's own ISSI
-                if (group && group != curTalker && group != curGroup) { curGroup = group; }
+                if (group && group != curTalker && group != curGroup) { curGroup = group; curIndividual = individual; }
             }
             if (active && dirty && now - lastCalc >= RESULT_EVERY_S) {
                 curResult = cur.result();
@@ -268,6 +272,7 @@ namespace audio_quality {
         bool isActive() const { return active; }
         int curTimeslot() const { return curTs; }
         uint32_t curGroupSsi() const { return curGroup; }
+        bool curIsIndividual() const { return curIndividual; }
         uint32_t curTalkerIssi() const { return curTalker; }
         double curStart() const { return curT0; }
         const TxResult& current() const { return curResult; }
@@ -341,6 +346,7 @@ namespace audio_quality {
             s.issi = k;
             s.live = false;
             s.lastGroup = curGroup;
+            s.lastIndividual = curIndividual;
             s.ptt++;
             s.last = time(nullptr);
             s.lastResult = r;
@@ -376,7 +382,7 @@ namespace audio_quality {
         std::deque<Slot> q;
         bool enabledFlag = true;
         TxAnalyzer cur;
-        bool active = false, dirty = false, notRatedEnc = false;
+        bool active = false, dirty = false, notRatedEnc = false, curIndividual = false;
         int curTs = 0;
         uint32_t curGroup = 0, curTalker = 0;
         double curT0 = 0, lastCalc = -1e9, lastSlotT = 0;

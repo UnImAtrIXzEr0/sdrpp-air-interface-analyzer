@@ -128,6 +128,38 @@ public:
         }
         return o;
     }
+    // "Playing": the call on timeslot ts (1..4) - called group or ISSI and the talker, taken
+    // from the call itself (D-SETUP: called address and communication type; D-SETUP and
+    // D-TX-GRANTED: transmitting party, TS 100 392-2 14.7.1). The newest channel allocation
+    // (slotOwner) only fills in when the call setup was missed, and only if its address is a
+    // known group: an allocation addressed to an individual ISSI (e.g. the granted talker)
+    // is never shown as the group. talker 0 = not signalled.
+    struct SlotCall { uint32_t called = 0; bool individual = false; uint32_t talker = 0; };
+    SlotCall callOnSlot(int ts) {
+        SlotOwner o = slotOwner(ts);
+        std::lock_guard<std::mutex> lck(mtx);
+        SlotCall r;
+        if (ts >= 1 && ts <= 4 && slotCall[ts - 1] >= 0) {
+            int cid = slotCall[ts - 1];
+            auto c = callRec.find(cid);
+            if (c != callRec.end() && nowT() - c->second.seen <= CALL_IDLE_S) {
+                if (c->second.called) { r.called = c->second.called; r.individual = c->second.ctype == 0; }
+                auto t = talkerOfCall.find(cid);
+                if (t != talkerOfCall.end()) { r.talker = t->second; }
+            }
+        }
+        if (!r.called && o.ssi) {
+            auto e = table.find(o.ssi);
+            if (e != table.end() && e->second.kind == TetraSubscriber::KIND_GROUP) { r.called = o.ssi; }
+        }
+        if (!r.talker && r.called && !r.individual) {
+            auto g = table.find(r.called);
+            if (g != table.end()) { r.talker = g->second.talker; }
+        }
+        // the talker is never the called group itself
+        if (r.talker == r.called && !r.individual) { r.talker = 0; }
+        return r;
+    }
     // "Mute encrypted": encryption state of the call on timeslot ts (1..4).
     // Kept per timeslot for the current call, linked by the call identifier:
     // set by D-SETUP / D-CONNECT (basic service information, TS 100 392-2
@@ -424,6 +456,12 @@ private:
         CallRec& c = it->second;
         c.seen = now;
         if (addrValid) { c.addr = ev.addr_ssi; }
+        // the called address only from D-SETUP (D-CONNECT goes to the calling party, D-TX-GRANTED
+        // may go to the granted talker); D-CONNECT only while no D-SETUP was seen
+        if (addrValid && ev.comm_type >= 0 && (ev.type == TETRA_L3_CALL_SETUP || (ev.type == TETRA_L3_CALL_CONNECT && !c.called))) {
+            c.called = ev.addr_ssi;
+            c.ctype = ev.comm_type;
+        }
         // D-TX-GRANTED carries no basic service information: it keeps the state
         if (ev.type != TETRA_L3_TX_GRANTED && ev.encrypted_call >= 0) { c.enc = ev.encrypted_call ? 1 : 0; }
         if (allocTs) { c.ts = allocTs; }
@@ -477,7 +515,10 @@ private:
     std::vector<TetraTrafficEntry> newTraffic;
     std::unordered_map<int, uint32_t> calls;        // call id -> call address
     std::unordered_map<int, uint32_t> talkerOfCall; // call id -> current talker
-    struct CallRec { int ts = 0; int enc = -1; uint32_t addr = 0; time_t seen = 0; };   // enc: -1 unknown, 0 clear, 1 encrypted
+    // enc: -1 unknown, 0 clear, 1 encrypted; called / ctype: called address and communication type of
+    // D-SETUP (0 individual, 1..3 group), 0 / -1 while unknown (addr follows every PDU of the call and can
+    // be the ISSI of the granted talker)
+    struct CallRec { int ts = 0; int enc = -1; uint32_t addr = 0; time_t seen = 0; uint32_t called = 0; int ctype = -1; };
     std::unordered_map<int, CallRec> callRec;       // running calls (call id -> state)
     int slotCall[4] = { -1, -1, -1, -1 };           // call id on TS1..TS4, -1 = none known
     uint32_t lastPduSsi = 0;                        // address of the last MAC-RESOURCE

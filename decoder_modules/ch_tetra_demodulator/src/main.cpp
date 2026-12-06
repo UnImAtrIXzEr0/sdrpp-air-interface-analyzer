@@ -3369,7 +3369,6 @@ private:
         int mask = 0;
         int encMuted = 0;   // speech muted now: 1 encrypted call, 2 encryption unknown
         auto slotTraffic = [&](int ts) { return osmotetradecoder.getTimeslotContent(ts - 1) == 4; };
-        auto owner = [&](int ts) { return subscribers.slotOwner(ts); };
         // fail-safe: a timeslot is only played when its call is known to be clear
         // "Play anyway" for a call whose encryption is unknown (setup not received):
         // only for that timeslot, only while the state stays unknown, and only until
@@ -3419,20 +3418,24 @@ private:
         uint32_t ok = osmotetradecoder.getVoiceBurstsOk(), bad = osmotetradecoder.getVoiceBurstsBad();
         if (ok + bad != playSeenOk + playSeenBad) {
             int vt = osmotetradecoder.getVoiceTn();
-            auto o = owner(vt);
-            bool same = play.valid && play.ts == vt && play.group == o.ssi
+            // call and talker from the call on the timeslot (see TetraSubscriberTable::callOnSlot);
+            // an address still unknown (0) does not start a new transmission
+            TetraSubscriberTable::SlotCall o = subscribers.callOnSlot(vt);
+            bool same = play.valid && play.ts == vt && (o.called == 0 || play.group == 0 || play.group == o.called)
                         && (o.talker == 0 || play.talker == 0 || play.talker == o.talker);
             if (!same) {
                 if (play.valid) { playLast = play; }
-                if (o.ssi != playCallGroup || t - playLastVoiceAny > 10.0) { playCallStart = t; playCallGroup = o.ssi; }
+                if (o.called != playCallGroup || t - playLastVoiceAny > 10.0) { playCallStart = t; playCallGroup = o.called; }
                 play = PlayInfo();
                 play.valid = true;
                 play.ts = vt;
-                play.group = o.ssi;
+                play.group = o.called;
+                play.individual = o.individual;
                 play.start = t;
                 play.ok0 = playSeenOk;
                 play.bad0 = playSeenBad;
             }
+            if (!play.group && o.called) { play.group = o.called; play.individual = o.individual; }
             if (!play.talker && o.talker) { play.talker = o.talker; }
             play.lastVoice = t;
             play.ok = ok;
@@ -3516,9 +3519,15 @@ private:
         uint32_t nOk = 0, nBad = 0;
         if (p.valid) {
             std::string gc, gi;
-            describeSsi(p.group, TetraSubscriber::KIND_GROUP, gc, gi);
             char b[200];
-            if (p.group) { snprintf(b, sizeof(b), "TS%d  %u%s", p.ts, p.group, gi.empty() ? "" : ("  " + gi).c_str()); }
+            if (p.group && p.individual) {
+                // individual call: the called station, ISSI and call sign
+                snprintf(b, sizeof(b), "TS%d  %s %s", p.ts, ui_text::T("individual call to"), issiText(p.group).c_str());
+            }
+            else if (p.group) {
+                describeSsi(p.group, TetraSubscriber::KIND_GROUP, gc, gi);
+                snprintf(b, sizeof(b), "TS%d  %u%s", p.ts, p.group, gi.empty() ? "" : ("  " + gi).c_str());
+            }
             else { snprintf(b, sizeof(b), "TS%d", p.ts); }
             what = b;
             if (p.talker) {
@@ -4359,7 +4368,11 @@ private:
         else if (instMode == IM_MEASURE) {
             double t = playNow();
             if (play.valid && t - play.lastVoice <= PLAY_HANG_S) {
-                snprintf(b, sizeof(b), "TS%d  %s %u  %u", play.ts, ui_text::T("Group"), play.group, play.talker);
+                // talker always as "ISSI call sign" or "ISSI", never a bare 0 (unambiguous)
+                std::string tk = play.talker ? issiText(play.talker) : std::string(ui_text::T("talker not signalled"));
+                if (play.group && play.individual) { snprintf(b, sizeof(b), "TS%d  %s -> %s", play.ts, tk.c_str(), issiText(play.group).c_str()); }
+                else if (play.group) { snprintf(b, sizeof(b), "TS%d  %s %u  %s", play.ts, ui_text::T("Group"), play.group, tk.c_str()); }
+                else { snprintf(b, sizeof(b), "TS%d  %s", play.ts, tk.c_str()); }
                 items.push_back({ "Playing", b, tc::val(), 0, nullptr });
             }
             else { items.push_back({ "Playing", ui_text::T("nothing"), tc::grey(), 0, nullptr }); }
@@ -7716,13 +7729,17 @@ private:
             std::string lp = meas.getLogPath();
             if (lp.size() > 4) { csv = lp.substr(0, lp.size() - 4) + "_audio_quality.csv"; }
         }
-        aqLive.update(t, play.valid, play.ts, play.group, play.talker, clear, csv);
+        aqLive.update(t, play.valid, play.ts, play.group, play.individual, play.talker, clear, csv);
     }
-    std::string aqTalkerName(uint32_t issi) {
-        if (!issi) { return ui_text::T("not signalled"); }
+    // a station as "ISSI call sign" or "ISSI" (call sign from the name lists)
+    std::string issiText(uint32_t issi) {
         std::string call, info;
         describeSsi(issi, TetraSubscriber::KIND_INDIVIDUAL, call, info);
         return call.empty() ? std::to_string(issi) : std::to_string(issi) + " " + call;
+    }
+    std::string aqTalkerName(uint32_t issi) {
+        if (!issi) { return ui_text::T("not signalled"); }
+        return issiText(issi);
     }
     static const char* aqBasisText(int b) {
         switch (b) {
@@ -7781,7 +7798,9 @@ private:
             std::string right;
             char b[200];
             if (live) {
-                snprintf(b, sizeof(b), "TS%d  %s %u  %s", aqLive.curTimeslot(), ui_text::T("Group"), aqLive.curGroupSsi(), aqTalkerName(talker).c_str());
+                if (aqLive.curIsIndividual() && aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "TS%d  %s -> %s", aqLive.curTimeslot(), aqTalkerName(talker).c_str(), issiText(aqLive.curGroupSsi()).c_str()); }
+                else if (aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "TS%d  %s %u  %s", aqLive.curTimeslot(), ui_text::T("Group"), aqLive.curGroupSsi(), aqTalkerName(talker).c_str()); }
+                else { snprintf(b, sizeof(b), "TS%d  %s", aqLive.curTimeslot(), aqTalkerName(talker).c_str()); }
                 right = b;
                 if (!dev.empty()) { right += " (" + dev + ")"; }
                 snprintf(b, sizeof(b), "  %s  BFI %.0f %%", playClock(r.durationS).c_str(), r.badFramePct);
@@ -7929,9 +7948,9 @@ private:
         instHeader(ui_text::T("Talkers since start"), w, ui_text::T("click: level per transmission, right-click: device type"));
         const auto& ts = aqLive.talkers();
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
-        else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 10, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
-            const char* hd[10] = { "ISSI", "Device", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
-            for (int i = 0; i < 10; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
+        else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+            const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
+            for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
             ImGui::TableHeadersRow();
             uint32_t sel = aqLive.selected ? aqLive.selected : talker;
             for (const auto& kv : ts) {
@@ -7957,6 +7976,15 @@ private:
                 ImGui::TableNextColumn();
                 std::string dv = aqLive.device(kv.first);
                 ImGui::TextColored(dv.empty() ? tc::grey() : tc::val(), "%s", dv.empty() ? ui_text::T("general") : dv.c_str());
+                // where the talker spoke (information only, the row belongs to the ISSI)
+                ImGui::TableNextColumn();
+                {
+                    uint32_t g = (live && kv.first == aqLive.curTalkerIssi()) ? aqLive.curGroupSsi() : s.lastGroup;
+                    bool ind = (live && kv.first == aqLive.curTalkerIssi()) ? aqLive.curIsIndividual() : s.lastIndividual;
+                    if (!g) { ImGui::TextDisabled("--"); }
+                    else if (ind) { ImGui::TextDisabled("%s %u", ui_text::T("ind."), g); }
+                    else { ImGui::TextDisabled("%u", g); }
+                }
                 ImGui::TableNextColumn(); ImGui::Text("%d", s.ptt);
                 ImGui::TableNextColumn(); ImGui::Text("%s", aqFmt(s.speechS, "%.1f s").c_str());
                 double L = s.levelDbm0();
@@ -9218,7 +9246,8 @@ private:
     struct PlayInfo {
         bool valid = false;
         int ts = 0;
-        uint32_t group = 0, talker = 0;
+        uint32_t group = 0, talker = 0;   // group: called group, or the called ISSI of an individual call (0 = unknown)
+        bool individual = false;
         double start = 0.0, lastVoice = 0.0;
         uint32_t ok0 = 0, bad0 = 0, ok = 0, bad = 0;   // speech burst counters at the start / now
     };

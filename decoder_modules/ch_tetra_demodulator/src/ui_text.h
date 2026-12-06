@@ -654,6 +654,10 @@ namespace ui_text {
             { "Area too large for this detail level.", "Gebiet zu groß für diese Detailstufe." },
             { "A saved map with this name exists already.", "Eine gespeicherte Karte mit diesem Namen gibt es schon." },
             // audio quality (view, settings, recommendations)
+            { "Last group", "Letzte Gruppe" },
+            { "ind.", "Einzel" },
+            { "talker not signalled", "Sprecher nicht signalisiert" },
+            { "individual call to", "Einzelruf an" },
             { "Audio quality", "Audioqualität" },
             { "Clear talkers", "Sprecher löschen" },
             { "Current transmission", "Laufender Durchgang" },
