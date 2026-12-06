@@ -400,6 +400,9 @@ struct tetra_mac_state {
 	 * Channel_Decoding, EN 300 395-2), counted for "Frames OK" (GUI reads them) */
 	uint32_t voice_bursts_ok;
 	uint32_t voice_bursts_bad;
+	/* BFI of the two 30 ms speech frames handed to put_voice_data (first and
+	 * second 240 samples), set just before the call; 1 = bad or stolen frame */
+	int16_t voice_bfi[2];
 	
 	struct fragslot* fragslots;
 };

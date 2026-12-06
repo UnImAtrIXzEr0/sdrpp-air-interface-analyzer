@@ -175,7 +175,7 @@ public:
         // inst: instrument view - run / overload check / ramp spectrum are softkeys there
         bool changed = false;
         ImVec4 val = tc::val(), good = tc::good(), bad = tc::bad(), warn = tc::warn();
-        if (!inst && ImGui::Checkbox(ui_text::L("Run burst analysis", "_ba_run_" + id).c_str(), &run)) { changed = true; }
+        if (!inst && tw::Toggle(ui_text::L("Run burst analysis", "_ba_run_" + id).c_str(), &run)) { changed = true; }
         if (!inst && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Power versus time of TETRA bursts (mobile stations on the uplink,\n"
                               "or a base station in discontinuous mode) through a 25 kHz filter.\n"
@@ -345,12 +345,12 @@ private:
             ImGui::SetNextItemWidth(90.0f * style::uiScale);
             if (ImGui::InputFloat(ui_text::L("Ramp max. sym", "_ba_mrs_" + id).c_str(), &st.maskRampSym, 0.5f, 2.0f, "%.1f")) { st.maskRampSym = std::clamp(st.maskRampSym, 0.5f, 40.0f); changed = true; }
             tw::TextDisabled("%s", ui_text::T("User mask (ripple, outside level, -20/-1 dBc ramp time)."));
-            if (ImGui::Checkbox(ui_text::L("Check against TS 100 392-2 6.4.5", "_ba_std_" + id).c_str(), &st.stdMask)) { changed = true; }
+            if (tw::Toggle(ui_text::L("Check against TS 100 392-2 6.4.5", "_ba_std_" + id).c_str(), &st.stdMask)) { changed = true; }
             std::string staNames = std::string(ui_text::T("Mobile station (uplink)")) + '\0' + ui_text::T("Base station, discontinuous") + '\0' + '\0';
             ImGui::SetNextItemWidth(200.0f * style::uiScale);
             if (ImGui::Combo(ui_text::L("Station", "_ba_sta_" + id).c_str(), &st.station, staNames.c_str())) { changed = true; }
-            if (ImGui::Checkbox(ui_text::L("MS power class 4 / 4L", "_ba_c4_" + id).c_str(), &st.msClass4)) { changed = true; }
-            if (ImGui::Checkbox(ui_text::L("Transmit power known", "_ba_pk_" + id).c_str(), &st.msPowerKnown)) { changed = true; }
+            if (tw::Toggle(ui_text::L("MS power class 4 / 4L", "_ba_c4_" + id).c_str(), &st.msClass4)) { changed = true; }
+            if (tw::Toggle(ui_text::L("Transmit power known", "_ba_pk_" + id).c_str(), &st.msPowerKnown)) { changed = true; }
             if (st.msPowerKnown) {
                 tw::SameLineFor(90.0f * style::uiScale + tw::textWidth("dBm") + ImGui::GetStyle().ItemInnerSpacing.x);
                 ImGui::SetNextItemWidth(90.0f * style::uiScale);

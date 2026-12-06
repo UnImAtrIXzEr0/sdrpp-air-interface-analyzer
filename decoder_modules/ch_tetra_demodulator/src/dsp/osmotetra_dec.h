@@ -4,6 +4,7 @@
 #include <dsp/processor.h>
 #include <cmath>
 #include <ctime>
+#include <functional>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -123,6 +124,10 @@ namespace dsp {
         // speech bursts decoded so far, without / with CRC error (BFI)
         uint32_t getVoiceBurstsOk() { return tms->voice_bursts_ok; }
         uint32_t getVoiceBurstsBad() { return tms->voice_bursts_bad; }
+        // every speech slot that went through the codec, in the decoder thread:
+        // timeslot, multiframe, frame, samples (8 kHz), quality (0 OK, 1 CRC error, 2 stolen)
+        using RecTap = std::function<void(int tn, int mn, int fn, const int16_t* data, int count, int quality)>;
+        void setRecTap(RecTap t) { recTap = t; }
         int getDlUsage() { return tms->t_display_st->dl_usage; }
         // timeslot occupancy counters (ts 0..3), see tetra_display_state
         uint32_t getDlUseCnt(int ts, int cat) { return tms->t_display_st->dl_use_cnt[ts & 3][cat & 3]; }
@@ -245,8 +250,23 @@ namespace dsp {
             return outCount;
         }
 
+        // Tap for the decoded speech (audio quality analysis): called in the DSP
+        // thread with the 16 bit PCM of one slot (2 x 240 samples, 8 kHz) and the
+        // BFI of both 30 ms frames. Set it before start(), or clear it before stop().
+        typedef void (*voice_tap_t)(void* ctx, const int16_t* pcm, int count, const int16_t* bfi);
+        void setVoiceTap(voice_tap_t cb, void* ctx) { voiceTapCtx = ctx; voiceTap = cb; }
+
         static void put_voice_data(void* ctx, int count, int16_t* data) {
             osmotetradec* _this = (osmotetradec*) ctx;
+            if (_this->voiceTap) { _this->voiceTap(_this->voiceTapCtx, data, count, _this->tms->voice_bfi); }
+            if (_this->recTap) {
+                // voice recording: the codec counts full speech slots only: no counter step = stolen slot
+                uint32_t ok = _this->tms->voice_bursts_ok, bad = _this->tms->voice_bursts_bad;
+                int q = bad != _this->tapBad ? 1 : (ok != _this->tapOk ? 0 : 2);
+                _this->tapOk = ok;
+                _this->tapBad = bad;
+                _this->recTap(_this->tms->voice_tn, t_phy_state.time.mn, t_phy_state.time.fn, data, count, q);
+            }
 
             volk_16i_s32f_convert_32f(_this->conv_data, data, 32768.0f, count);
             if(_this->out_tmp_buff.getWritable(false) >= count) {
@@ -260,6 +280,10 @@ private:
         struct tetra_rx_state *trs = NULL;
         struct tetra_mac_state *tms = NULL;
         float *conv_data = NULL;
+        voice_tap_t voiceTap = NULL;
+        void* voiceTapCtx = NULL;
+        RecTap recTap;
+        uint32_t tapOk = 0, tapBad = 0;
         buffer::RingBuffer<float> out_tmp_buff;
         static const int UNPACK_BUF_BITS = 8192;
         uint8_t unpacked_bits_buf[UNPACK_BUF_BITS];

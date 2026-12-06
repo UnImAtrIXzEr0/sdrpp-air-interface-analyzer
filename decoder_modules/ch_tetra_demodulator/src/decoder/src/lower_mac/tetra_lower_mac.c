@@ -221,6 +221,8 @@ static void decode_voice_slot(struct tetra_mac_state *tms, const uint8_t *type4,
 	if (stolen == 0) {
 		if (bfi2) { tms->voice_bursts_bad++; } else { tms->voice_bursts_ok++; }
 	}
+	tms->voice_bfi[0] = bfi1;
+	tms->voice_bfi[1] = bfi2;
 	tms->put_voice_data(tms->put_voice_data_ctx, 480, synth);
 }
 

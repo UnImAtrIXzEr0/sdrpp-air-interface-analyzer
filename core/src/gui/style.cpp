@@ -1,3 +1,5 @@
+#include <cstring>
+#include <algorithm>
 #include <gui/style.h>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -116,5 +118,53 @@ namespace ImGui {
 
     void FillWidth() {
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    }
+}
+
+namespace style {
+    void sectionBar(const char* text, const char* right) {
+        float w = ImGui::GetContentRegionAvail().x;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float h = ImGui::GetFrameHeight();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        ImVec2 pad = ImGui::GetStyle().FramePadding;
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg), 3.0f);
+        dl->AddText(ImVec2(p.x + pad.x, p.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text), text);
+        if (right) {
+            float rw = ImGui::CalcTextSize(right).x;
+            dl->AddText(ImVec2(p.x + w - rw - pad.x, p.y + pad.y), ImGui::GetColorU32(ImGuiCol_TextDisabled), right);
+        }
+        ImGui::Dummy(ImVec2(w, h));
+    }
+
+    int headerStrip(const char* title, const char* where, const char* keysZ) {
+        float w = ImGui::GetContentRegionAvail().x;
+        float h = ImGui::GetFrameHeight() + 6.0f * uiScale;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
+        float ty = p.y + (h - ImGui::GetTextLineHeight()) * 0.5f;
+        float x = p.x + ImGui::GetStyle().FramePadding.x;
+        dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_Text), title);
+        if (where && *where) {
+            x += ImGui::CalcTextSize(title).x + ImGui::GetFontSize();
+            dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_TextDisabled), where);
+        }
+        float pad = ImGui::GetStyle().FramePadding.x * 2.0f;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        float total = 0.0f;
+        int n = 0;
+        for (const char* k = keysZ; k && *k; k += strlen(k) + 1, n++) { total += ImGui::CalcTextSize(k).x + 2.0f * pad + (n ? sp : 0.0f); }
+        int r = -1;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - total - 2.0f * uiScale, p.y + 2.0f * uiScale));
+        int i = 0;
+        for (const char* k = keysZ; k && *k; k += strlen(k) + 1, i++) {
+            if (i) { ImGui::SameLine(); }
+            ImGui::PushID(i);
+            if (ImGui::Button(k, ImVec2(ImGui::CalcTextSize(k).x + 2.0f * pad, h - 4.0f * uiScale))) { r = i; }
+            ImGui::PopID();
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + ImGui::GetStyle().ItemSpacing.y));
+        return r;
     }
 }

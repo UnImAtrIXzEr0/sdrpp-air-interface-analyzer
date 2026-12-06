@@ -109,6 +109,14 @@ int main(int argc, char** argv) {
     for (int k = 0; k < 2; k++) {
         std::string csv = std::string(dir) + (k == 0 ? "/drive_new.csv" : "/drive_old.csv");
         writeDrive(csv.c_str(), k == 0);
+        if (k == 0) {
+            // audio recording of the drive: two transmissions, one without position (no point)
+            FILE* fa = fopen((std::string(dir) + "/drive_new_audio.csv").c_str(), "w");
+            fprintf(fa, "time;offset_s;duration_s;call;ts;ssi;is_group;talker;slots_ok;slots_crc_error;slots_stolen;crc_error_pct;level_dbfs;level_dbm;lat;lon\n");
+            fprintf(fa, "2026-07-01T12:00:05+02:00;0.00;4.20;1;2;26267;1;2620598;60;10;0;14.3;-55.0;-75.0;51.302000;9.451000\n");
+            fprintf(fa, "2026-07-01T12:00:20+02:00;4.70;1.80;1;2;26267;1;2632609;30;0;0;0.0;-60.0;-80.0;;\n");
+            fclose(fa);
+        }
         CoverageMapExporter e;
         e.fontPath = font;
         std::string r = e.run(csv, CoverageMapExporter::METRIC_MER, false);
