@@ -616,6 +616,8 @@ public:
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
+            else if (k == "gpsdlg") { gpsDlgOpen = true; }   // GPS receiver dialog (screenshots)
+            else if (k == "sitedlg") { siteDlgOpen = true; }   // cell site dialog (screenshots)
             else if (k == "ping") { pingCfg.on = (v == "1"); pei.setPing(pingCfg); }
             else if (k == "msg") { msgCfg.on = (v == "1"); pei.setMessenger(msgCfg); }   // messenger on/off (tests with a fake radio)
             else if (k == "msgwin") { msgOpen = (v == "1"); }
@@ -2608,8 +2610,7 @@ private:
         ImVec2 vs = ImGui::GetMainViewport()->Size;
         ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 860.0f * style::uiScale), (std::min)(vs.y * 0.85f, 560.0f * style::uiScale)), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-        std::string title = std::string(ui_text::T("Messages")) + "###_tetra_msgwin_" + name;
-        if (!ImGui::Begin(title.c_str(), &msgOpen, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); return; }
+        if (!winBegin(ui_text::T("Messages"), std::string("###_tetra_msgwin_") + name, &msgOpen)) { return; }
         uint64_t ver = pei.msgVersion();
         if (ver != msgSeenVer) { msgList = pei.messages(); msgSeenVer = ver; }
         PeiState p = pei.get();
@@ -2729,7 +2730,7 @@ private:
         if (msgPeer.empty()) {
             tw::TextDisabled("%s", ui_text::T("Choose a conversation or enter an ISSI / GSSI."));
             ImGui::EndGroup();
-            ImGui::End();
+            winEnd();
             return;
         }
         std::string key = (msgPeerGroup ? "G" : "I") + msgPeer;
@@ -2829,7 +2830,7 @@ private:
             else { msgSendErr = ui_text::T(err.c_str()); }
         }
         ImGui::EndGroup();
-        ImGui::End();
+        winEnd();
     }
 
     void saveMsgConfig() {
@@ -5947,10 +5948,7 @@ private:
         if (mapBuilderWasBusy && !mapBuilder.busy()) { refreshSavedMaps(); }
         mapBuilderWasBusy = mapBuilder.busy();
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.92f, 720.0f * style::uiScale), 0), ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        bool open = true;
-        if (!ImGui::BeginPopupModal((std::string(ui_text::T("Saved maps")) + "###_inst_maps_dlg_" + name).c_str(), &open)) { return; }
+        if (!dlgBeginH(ui_text::T("Saved maps"), std::string("###_inst_maps_dlg_") + name, ImVec2((std::min)(vs.x * 0.92f, 720.0f * style::uiScale), 0))) { return; }
         float lw = 150.0f * style::uiScale, fw = 150.0f * style::uiScale;
         bool busy = mapBuilder.busy();
         instHeader(ui_text::T("Create a map"), ImGui::GetContentRegionAvail().x);
@@ -6094,19 +6092,14 @@ private:
             }
             ImGui::EndTable();
         }
-        ImGui::Spacing();
-        if (ImGui::Button(ui_text::L("Close", "_mk_close_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
-        ImGui::EndPopup();
+        dlgEnd();
     }
 
     // ---- dialogs ----
     void drawGpsDialog() {
         if (gpsDlgOpen) { ImGui::OpenPopup(CONCAT("GPS receiver###_inst_gps_dlg_", name)); gpsDlgOpen = false; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 560.0f * style::uiScale), 0), ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        bool open = true;
-        if (ImGui::BeginPopupModal((std::string(ui_text::T("GPS receiver")) + "###_inst_gps_dlg_" + name).c_str(), &open)) {
+        if (dlgBeginH(ui_text::T("GPS receiver"), std::string("###_inst_gps_dlg_") + name, ImVec2((std::min)(vs.x * 0.9f, 560.0f * style::uiScale), 0))) {
             drawPositionSource(ImGui::GetContentRegionAvail().x);
             ImGui::Separator();
             drawGpsConnect(ImGui::GetContentRegionAvail().x);
@@ -6116,9 +6109,7 @@ private:
                 settingsOpen = true;
                 ImGui::CloseCurrentPopup();
             }
-            ImGui::SameLine();
-            if (ImGui::Button(ui_text::L("Close", "_gps_dlg_close_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
-            ImGui::EndPopup();
+            dlgEnd();
         }
     }
 
@@ -6130,10 +6121,7 @@ private:
             siteEdLon = propView.bsLon;
         }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 520.0f * style::uiScale), 0), ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.4f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        bool open = true;
-        if (ImGui::BeginPopupModal((std::string(ui_text::T("Cell site")) + "###_inst_site_dlg_" + name).c_str(), &open)) {
+        if (dlgBeginH(ui_text::T("Cell site"), std::string("###_inst_site_dlg_") + name, ImVec2((std::min)(vs.x * 0.9f, 520.0f * style::uiScale), 0))) {
             tw::TextDisabled("%s", ui_text::T("Position of the base station antenna, decimal degrees (north and east positive)."));
             float fw = 160.0f * style::uiScale;
             tw::Text("%s", ui_text::T("Latitude"));
@@ -6163,9 +6151,7 @@ private:
                 ImGui::CloseCurrentPopup();
             }
             if (!propView.bsValid) { style::endDisabled(); }
-            ImGui::SameLine();
-            if (ImGui::Button(ui_text::L("Close", "_site_close_" + name).c_str())) { ImGui::CloseCurrentPopup(); }
-            ImGui::EndPopup();
+            dlgEnd();
         }
     }
 
@@ -6405,8 +6391,7 @@ private:
         // fixed width, the height follows the content (never scrolls)
         ImGui::SetNextWindowSizeConstraints(ImVec2(420.0f * style::uiScale, 0.0f), ImVec2(420.0f * style::uiScale, vs.y));
         ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.3f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.0f));
-        std::string title = std::string(ui_text::T("RF / Gain")) + "###_inst_rf_" + name;
-        if (ImGui::Begin(title.c_str(), &rfOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (winBegin(ui_text::T("RF / Gain"), std::string("###_inst_rf_") + name, &rfOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
             float w = ImGui::GetContentRegionAvail().x;
             instHeader(ui_text::T("RF gain"), w);
             SourceGainInterface* g = findGainInterface();
@@ -6430,8 +6415,8 @@ private:
             ImGui::Spacing();
             instHeader(ui_text::T("AFC & level"), w);
             drawAfcGain(w, meas.get());
+            winEnd();
         }
-        ImGui::End();
     }
 
     // ---- dialogs in the style of the measuring surface ----
@@ -6509,6 +6494,27 @@ private:
     }
     void dlgEnd() {
         ImGui::EndPopup();
+        dlgPopStyle();
+    }
+    // modal dialog with header strip (no window title bar); false: not open
+    bool dlgBeginH(const char* title, const std::string& id, ImVec2 size) {
+        if (!dlgBegin(id.c_str(), size)) { return false; }
+        if (dlgHeader(title, nullptr, false) == 1) { ImGui::CloseCurrentPopup(); }
+        return true;
+    }
+    // free window (not modal) with header strip; false: not shown (nothing to end)
+    bool winBegin(const char* title, const std::string& id, bool* openFlag, ImGuiWindowFlags extra = 0) {
+        dlgPushStyle();
+        if (!ImGui::Begin(id.c_str(), openFlag, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | extra)) {
+            ImGui::End();
+            dlgPopStyle();
+            return false;
+        }
+        if (dlgHeader(title, nullptr, false) == 1) { *openFlag = false; }
+        return true;
+    }
+    void winEnd() {
+        ImGui::End();
         dlgPopStyle();
     }
     // on/off switch of the dialogs (instead of a checkbox)
