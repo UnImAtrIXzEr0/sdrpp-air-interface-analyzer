@@ -481,6 +481,38 @@ namespace ui_text {
             { "Packing I/Q recording: %.0f %%", "I/Q-Aufnahme wird gepackt: %.0f %%" },
             { "packing %.0f %%", "packe %.0f %%" },
             { "Report created:", "Bericht erstellt:" },
+            { "Audio recording saved:", "Audioaufnahme gespeichert:" },
+            { "Audio recording", "Audioaufnahme" },
+            { "Audio recording with the drive", "Audioaufnahme mit der Messfahrt" },
+            { "Record audio with the CSV log", "Audio mit dem CSV-Log aufzeichnen" },
+            { "with log", "mit Log" },
+            { "REC", "REC" },
+            { "%u calls", "%u Rufe" },
+            { "all calls", "alle Rufe" },
+            { "Only these groups (GSSI)", "Nur diese Gruppen (GSSI)" },
+            { "No valid GSSI - every call is recorded.", "Keine gültige GSSI - jeder Ruf wird aufgezeichnet." },
+            { "Recording: %u calls, %u transmissions, %.0f s", "Aufnahme: %u Rufe, %u Durchgänge, %.0f s" },
+            { "%llu speech slots lost (disk too slow)", "%llu Sprach-Zeitschlitze verloren (Datenträger zu langsam)" },
+            { "Waits for the CSV log.", "Wartet auf das CSV-Log." },
+            { "Recordings of other people's calls are for your own evaluation only.", "Mitschnitte fremder Gespräche nur zur eigenen Auswertung verwenden." },
+            { "Off by default. Starts and stops with the CSV log (drive). The decoded speech is\n"
+              "saved exactly as the ETSI codec outputs it (WAV, 8 kHz, 16 bit, mono), one file per\n"
+              "drive (<log>_audio.wav), pauses shortened to 0.5 s. <log>_audio.csv lists every\n"
+              "transmission with its time in the file, talker, position and the share of speech\n"
+              "slots with CRC error.\n"
+              "The codec decodes one call at a time: only that call can be recorded.",
+              "Standardmäßig aus. Startet und stoppt mit dem CSV-Log (Messfahrt). Die dekodierte Sprache\n"
+              "wird genau so gespeichert, wie der ETSI-Codec sie ausgibt (WAV, 8 kHz, 16 Bit, mono), eine\n"
+              "Datei je Fahrt (<log>_audio.wav), Pausen auf 0,5 s gekürzt. <log>_audio.csv listet jeden\n"
+              "Durchgang mit seiner Zeit in der Datei, Sprecher, Position und dem Anteil der\n"
+              "Sprach-Zeitschlitze mit CRC-Fehler.\n"
+              "Der Codec dekodiert immer nur einen Ruf: nur dieser kann aufgezeichnet werden." },
+            { "One or more GSSIs, e.g. 26267, 26200. Empty: every call that is decoded.\n"
+              "With groups, individual calls are not recorded, and while recording these groups\n"
+              "go through the codec first (also to the loudspeaker), before \"Listen to\".",
+              "Eine oder mehrere GSSIs, z. B. 26267, 26200. Leer: jeder Ruf, der dekodiert wird.\n"
+              "Mit Gruppen werden Einzelrufe nicht aufgezeichnet, und während der Aufnahme haben diese\n"
+              "Gruppen im Codec Vorrang (auch im Lautsprecher), vor „Listen to“." },
             { "Open folder", "Ordner öffnen" },
             { "Manual", "Handbuch" },
             { "Copy path", "Pfad kopieren" },

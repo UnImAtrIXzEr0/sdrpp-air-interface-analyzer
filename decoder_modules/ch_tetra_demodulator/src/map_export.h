@@ -88,6 +88,64 @@ public:
         double pingMs = NAN;    // its round-trip time to the echo, ms
     };
 
+    // One transmission of the audio recording with the drive (<log>_audio.csv)
+    struct VoiceRow {
+        std::string time;
+        time_t t = 0;
+        double offsetS = 0, durS = 0;   // position and length in <log>_audio.wav
+        int call = 0, ts = 0;
+        uint32_t ssi = 0, talker = 0;
+        bool group = false;
+        double crcPct = NAN;            // speech slots with CRC error, NaN none counted
+        double lat = 0, lon = 0;
+    };
+    // Reads the transmissions with position; a missing file is no error (no audio recording)
+    static std::vector<VoiceRow> readVoiceCsv(const std::string& path) {
+        std::vector<VoiceRow> v;
+        std::ifstream in(path);
+        if (!in) { return v; }
+        std::string line;
+        if (!std::getline(in, line)) { return v; }
+        std::vector<std::string> header = split(line);
+        auto col = [&](const char* n) {
+            for (size_t i = 0; i < header.size(); i++) { if (header[i] == n) { return (int)i; } }
+            return -1;
+        };
+        int cTime = col("time"), cOff = col("offset_s"), cDur = col("duration_s"), cCall = col("call"), cTs = col("ts");
+        int cSsi = col("ssi"), cGroup = col("is_group"), cTalker = col("talker"), cCrc = col("crc_error_pct");
+        int cLat = col("lat"), cLon = col("lon");
+        if (cLat < 0 || cLon < 0 || cOff < 0) { return v; }
+        while (std::getline(in, line)) {
+            auto f = split(line);
+            auto get = [&](int c) { return (c >= 0 && c < (int)f.size()) ? f[c] : std::string(); };
+            if (get(cLat).empty() || get(cLon).empty()) { continue; }
+            VoiceRow r;
+            r.lat = atof(get(cLat).c_str());
+            r.lon = atof(get(cLon).c_str());
+            if (r.lat == 0.0 && r.lon == 0.0) { continue; }
+            r.time = get(cTime);
+            r.t = parseIsoTime(r.time);
+            r.offsetS = atof(get(cOff).c_str());
+            r.durS = atof(get(cDur).c_str());
+            r.call = atoi(get(cCall).c_str());
+            r.ts = atoi(get(cTs).c_str());
+            r.ssi = (uint32_t)strtoul(get(cSsi).c_str(), nullptr, 10);
+            r.group = get(cGroup) == "1";
+            r.talker = (uint32_t)strtoul(get(cTalker).c_str(), nullptr, 10);
+            std::string crc = get(cCrc);
+            if (!crc.empty()) { r.crcPct = atof(crc.c_str()); }
+            v.push_back(r);
+        }
+        return v;
+    }
+    static std::string clockText(double s) {
+        long v = (long)(s + 0.5);
+        char b[24];
+        if (v >= 3600) { snprintf(b, sizeof(b), "%ld:%02ld:%02ld", v / 3600, (v / 60) % 60, v % 60); }
+        else { snprintf(b, sizeof(b), "%ld:%02ld", v / 60, v % 60); }
+        return b;
+    }
+
     // Reads the samples with GPS fix of a measurement CSV; returns an error text or ""
     static std::string readCsv(const std::string& csvPath, bool onlyLockedCell, std::vector<Row>& rows, bool& useDbm) {
         std::ifstream in(csvPath);
@@ -181,6 +239,12 @@ public:
         statsHtml = statistics(rows, metric, sc[metric], cells) + pingStatistics(rows);
         pingRows.clear();
         for (auto& r : rows) { if (r.ping >= 0) { pingRows.push_back(r); } }   // all of them, also on long drives
+        {
+            std::string b = csvPath.size() > 4 ? csvPath.substr(0, csvPath.size() - 4) : csvPath;
+            voiceRows = readVoiceCsv(b + "_audio.csv");
+            size_t sl = b.find_last_of("/\\");
+            voiceWav = (sl == std::string::npos ? b : b.substr(sl + 1)) + "_audio.wav";
+        }
 
         // Downsample very long drives so Google Earth / browsers stay responsive
         const size_t MAX_PTS = 20000;
@@ -528,6 +592,8 @@ private:
     std::vector<std::string> cellKeys;   // serving cells of the current export (KML)
     std::string statsHtml;               // statistics of the current export (KML description, HTML)
     std::vector<Row> pingRows;           // seconds with a finished SDS ping (KML folder)
+    std::vector<VoiceRow> voiceRows;     // transmissions of the audio recording (KML folder)
+    std::string voiceWav;                // its WAV file (name only, next to the KML)
 
     // SDS pings of the radio: counts, success rate, round-trip times, list of the failed ones with place
     static std::string pingStatistics(const std::vector<Row>& rows) {
@@ -749,6 +815,8 @@ private:
              "</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n";
         o += "<Style id=\"pingbad\"><IconStyle><color>ffff00ff</color><scale>1.0</scale><Icon><href>" + std::string(icon) +
              "</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n";
+        o += "<Style id=\"voice\"><IconStyle><color>ff00a5ff</color><scale>0.9</scale><Icon><href>" + std::string(icon) +
+             "</href></Icon></IconStyle><LabelStyle><scale>0</scale></LabelStyle></Style>\n";
         o += "<Style id=\"route\"><LineStyle><color>c0ffffff</color><width>2</width></LineStyle></Style>\n";
 
         auto placemark = [&](const Row& r, const std::string& style) {
@@ -835,6 +903,36 @@ private:
             // SDS pings of the radio: cyan answered, magenta failed or without echo
             o += "<Folder><name>SDS ping</name><description>Cyan: answered, magenta: failed or no echo</description>\n";
             for (auto& r : pingRows) { placemark(r, r.ping == pei::PING_FAILED || r.ping == pei::PING_NO_ECHO ? "pingbad" : "pingok"); }
+            o += "</Folder>\n";
+        }
+        if (!voiceRows.empty()) {
+            // audio recording: one point per transmission at its start, with its place in the WAV file
+            o += "<Folder><name>Voice recordings</name><description>" + xmlEscape(voiceWav) +
+                 ": one point per transmission (start), time = position in the file</description>\n";
+            for (auto& v : voiceRows) {
+                std::string who = std::string(v.group ? "Group " : "Station ") + std::to_string(v.ssi);
+                o += "<Placemark><name>" + xmlEscape(clockText(v.offsetS)) + "</name>";
+                if (v.t != 0) { o += "<TimeStamp><when>" + isoUtcTime(v.t) + "</when></TimeStamp>"; }
+                o += "<styleUrl>#voice</styleUrl>";
+                // KML next to the WAV: the link opens it; in the KMZ the name only (the file is not inside)
+                std::string file = kmz ? xmlEscape(voiceWav) : "<a href=\"" + xmlEscape(voiceWav) + "\">" + xmlEscape(voiceWav) + "</a>";
+                o += "<description><![CDATA[" + file + " at " + clockText(v.offsetS) + "]]></description><ExtendedData>";
+                auto data = [&](const char* n, const std::string& val) {
+                    o += "<Data name=\"";
+                    o += n;
+                    o += "\"><value>" + xmlEscape(val) + "</value></Data>";
+                };
+                data("Time", v.time);
+                data("In the file", clockText(v.offsetS));
+                snprintf(b, sizeof(b), "%.1f s", v.durS);
+                data("Duration", b);
+                data("Call", std::to_string(v.call) + ", TS " + std::to_string(v.ts) + ", " + who);
+                if (v.talker) { data("Talker", std::to_string(v.talker)); }
+                if (std::isnan(v.crcPct)) { snprintf(b, sizeof(b), "-"); } else { snprintf(b, sizeof(b), "%.1f %%", v.crcPct); }
+                data("Speech slots with CRC error", b);
+                snprintf(b, sizeof(b), "</ExtendedData><Point><coordinates>%.6f,%.6f,0</coordinates></Point></Placemark>\n", v.lon, v.lat);
+                o += b;
+            }
             o += "</Folder>\n";
         }
         o += "<Folder><name>Route</name><Placemark><name>Route</name><styleUrl>#route</styleUrl><LineString><tessellate>1</tessellate><coordinates>\n";

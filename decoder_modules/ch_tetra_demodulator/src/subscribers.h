@@ -114,7 +114,7 @@ public:
     }
     // "Listen to": which address owns timeslot ts (1..4) - the newest downlink
     // channel allocation within 'maxAge' seconds; 0 if none
-    struct SlotOwner { uint32_t ssi = 0; bool e2ee = false; bool air = false; uint32_t talker = 0; };
+    struct SlotOwner { uint32_t ssi = 0; bool e2ee = false; bool air = false; uint32_t talker = 0; bool group = false; };
     SlotOwner slotOwner(int ts, long maxAge = 60) {
         std::lock_guard<std::mutex> lck(mtx);
         SlotOwner o;
@@ -123,7 +123,7 @@ public:
             const TetraSubscriber& x = kv.second;
             if (x.allocTs == ts && now - x.allocTime <= maxAge && x.allocTime > best) {
                 best = x.allocTime;
-                o.ssi = x.ssi; o.e2ee = x.e2ee; o.air = x.encrypted; o.talker = x.talker;
+                o.ssi = x.ssi; o.e2ee = x.e2ee; o.air = x.encrypted; o.talker = x.talker; o.group = x.kind == TetraSubscriber::KIND_GROUP;
             }
         }
         return o;

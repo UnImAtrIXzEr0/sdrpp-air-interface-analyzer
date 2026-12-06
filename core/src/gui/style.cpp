@@ -139,7 +139,7 @@ namespace style {
 
     int headerStrip(const char* title, const char* where, const char* keysZ) {
         float w = ImGui::GetContentRegionAvail().x;
-        float h = std::max(ImGui::GetFrameHeight() * 1.3f, 30.0f * uiScale);
+        float h = ImGui::GetFrameHeight() + 6.0f * uiScale;
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg));

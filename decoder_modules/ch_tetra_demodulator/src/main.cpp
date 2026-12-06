@@ -58,6 +58,7 @@
 #include <version.h>
 #include "measurements.h"
 #include "audio_quality_live.h"
+#include "voice_recorder.h"
 #include "subscribers.h"
 #include "radioid.h"
 #include "gps.h"
@@ -289,6 +290,12 @@ public:
             }
         }
         loadAqConfig();
+        if (config.conf[name].contains("voiceRec") && config.conf[name]["voiceRec"].is_object()) {
+            json& vr = config.conf[name]["voiceRec"];
+            if (vr.contains("on") && vr["on"].is_boolean()) { voiceRecOn = vr["on"]; }
+            if (vr.contains("groups") && vr["groups"].is_string()) { voiceRecGroups = vr["groups"]; }
+        }
+        setVoiceRecGroups(voiceRecGroups);
         if (config.conf[name].contains("prop") && config.conf[name]["prop"].is_object()) {
             json& pp = config.conf[name]["prop"];
             if (pp.contains("bsValid")) { propView.bsValid = pp["bsValid"]; }
@@ -378,6 +385,28 @@ public:
         // all checkboxes of the program (also SDR++ sections and source modules) as on/off switches
         ImGui::SetCheckboxOverride(&tw::CheckboxAsToggle);
         ImGui::SetRadioButtonOverride(&tw::RadioAsKey);
+        // audio recording with the drive (CSV log): speech slots straight from the codec
+        osmotetradecoder.setRecTap([this](int tn, int mn, int fn, const int16_t* d, int n, int q) {
+            voiceRec.push(tn, mn, fn, d, n, (VoiceRecorder::Quality)q);
+        });
+        voiceRec.setOwnerSource([this](int ts) {
+            // same call attribution as "Playing" and the audio rating: called address
+            // and call type from D-SETUP, talker = signalled transmitting party
+            TetraSubscriberTable::SlotCall c = subscribers.callOnSlot(ts);
+            VoiceRecorder::Owner r;
+            r.ssi = c.called; r.group = c.called && !c.individual; r.talker = c.talker;
+            return r;
+        });
+        voiceRec.setContextSource([this]() {
+            TetraMeasSnapshot m = meas.get();
+            VoiceRecorder::Context c;
+            c.fix = m.gps.valid; c.lat = m.gps.lat; c.lon = m.gps.lon;
+            c.levelValid = m.valid && m.sdrActive;
+            c.levelDbfs = m.levelDbfs;
+            c.calibrated = m.levelCalDb != 0.0f;
+            c.levelDbm = m.levelDbfs + m.levelCalDb;
+            return c;
+        });
         
         // Audio must never stall the demodulator (see dsp/audio_decoupler.h)
         audioDecoupler.init(&osmotetradecoder.out, 4000);
@@ -419,6 +448,7 @@ public:
         if (ImGui::GetRadioButtonOverride() == &tw::RadioAsKey) { ImGui::SetRadioButtonOverride(nullptr); }
         removePanels();
         gui::waterfall.onFFTRedraw.unbindHandler(&fftRedrawHandler);
+        voiceRec.stop();
         meas.stop();
         txa.stop();
         carrierMon.stopAll();
@@ -479,6 +509,7 @@ public:
         if (SourceGainInterface* gi = findGainInterface()) { gi->gainLockedExt.store(false); }
 
         // Stop the measurement thread first: it reads the blocks and the VFO
+        voiceRec.stop();
         meas.stop();
         txa.stop();
         carrierMon.stopAll();
@@ -594,7 +625,7 @@ public:
         if (cmd == "inst") {
             // instrument UI: "ui 0|1", "mode 0..3", "view 0..7", "page 0|1 [0..3]|2" (main area: view,
             // cell details [sub page], events), "lang en|de", "settings <page>|-1",
-            // "rf 0|1", "iqrec 0|1", "burstpage 0..2", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
+            // "rf 0|1", "iqrec 0|1", "log 0|1", "voicerec 0|1", "voicegroups <GSSIs>", "burstpage 0..2", "drive <csv path>", "site <lat> <lon>", "tiles <key>|off|refresh|file://...",
             // "savemap <name> <lat> <lon> <km> <z>", "mapsdlg", "state" (tests, screenshots)
             std::string k = args.substr(0, args.find(' '));
             std::string v = args.find(' ') == std::string::npos ? "" : args.substr(args.find(' ') + 1);
@@ -614,6 +645,9 @@ public:
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
+            else if (k == "log") { logReq = (v == "1") ? 1 : 2; }   // CSV log softkey (GUI thread)
+            else if (k == "voicerec") { voiceRecReq = (v == "1") ? 1 : 2; }   // audio recording with the drive on/off (GUI thread)
+            else if (k == "voicegroups") { std::lock_guard<std::mutex> lk(voiceReqMtx); voiceGroupsReq = v; voiceGroupsReqSet = true; }
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
             else if (k == "gpsdlg") { gpsDlgOpen = true; }   // GPS receiver dialog (screenshots)
@@ -1804,6 +1838,7 @@ private:
     void frameWork() {
         frameCount++;
         iqRecLoop();
+        voiceRecLoop();
         fileNoticeLoop();
         refreshThemeValues();
         txaLoop();
@@ -3404,7 +3439,18 @@ private:
             }
             return false;
         };
-        if (listenMode == 1) {
+        // audio recording with a group filter: those groups go through the codec first
+        // (it decodes one call at a time - otherwise a call of another group could
+        // hide the wanted one from the recording)
+        int recTs = 0;
+        if (voiceRec.active()) {
+            for (uint32_t g : voiceRecFilter) {
+                int ts = subscribers.slotOf(g, false);
+                if (ts >= 1 && ts <= 4 && slotTraffic(ts) && allowed(ts)) { recTs = ts; break; }
+            }
+        }
+        if (recTs) { mask = 1 << (recTs - 1); }
+        else if (listenMode == 1) {
             if (allowed(listenTs)) { mask = 1 << (listenTs - 1); }
         }
         else if (listenMode == 2) {
@@ -4862,6 +4908,7 @@ private:
         if (carrierMon.count() > 0 && lp.size() > 4) { carrierMon.startLog(lp.substr(0, lp.size() - 4) + "_carriers.csv", levelCalEff); }
     }
     void instStopLog() {
+        voiceRecStop();
         meas.stopLog();
         carrierMon.stopLog();
     }
@@ -4982,6 +5029,10 @@ private:
             }
             else {
                 if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+                {
+                    std::string vt = voiceRecText();
+                    if (softkey("Audio recording", "voicerec", voiceRecOn ? 1 : 0, vt.empty() ? nullptr : vt.c_str())) { voiceRecOn = !voiceRecOn; saveVoiceRec(); }
+                }
                 TetraMeasurements::CellLock lock = meas.getCellLock();
                 bool decLocked = osmotetradecoder.getRxState() == 2 && osmotetradecoder.getMcc() != 0;
                 if (lock.active) {
@@ -6214,6 +6265,123 @@ private:
         }
     }
 
+    // ---- audio recording with the drive (CSV log), see voice_recorder.h ----
+    // "26267, 26200" -> GSSIs; anything that is not a number separates
+    static std::vector<uint32_t> parseGroups(const std::string& txt) {
+        std::vector<uint32_t> r;
+        uint64_t v = 0;
+        bool in = false;
+        for (size_t i = 0; i <= txt.size(); i++) {
+            char c = i < txt.size() ? txt[i] : ' ';
+            if (c >= '0' && c <= '9') { v = v * 10 + (uint64_t)(c - '0'); in = true; if (v > 0xffffff) { v = 0xffffff + 1; } }
+            else if (in) {
+                // SSI: 24 bit
+                if (v >= 1 && v <= 0xffffff && std::find(r.begin(), r.end(), (uint32_t)v) == r.end()) { r.push_back((uint32_t)v); }
+                v = 0;
+                in = false;
+            }
+        }
+        return r;
+    }
+    void saveVoiceRec() {
+        config.acquire();
+        json& vr = config.conf[name]["voiceRec"];
+        vr = json::object();
+        vr["on"] = voiceRecOn;
+        vr["groups"] = voiceRecGroups;
+        config.release(true);
+    }
+    void setVoiceRecGroups(const std::string& txt) {
+        voiceRecGroups = txt;
+        voiceRecFilter = parseGroups(txt);
+        voiceRec.setFilter(voiceRecFilter);
+    }
+    // every frame: runs while the switch is on and a CSV log is written; a new log starts new files
+    void voiceRecLoop() {
+        int lr = logReq.exchange(0);
+        if (lr == 1 && !meas.isLogging()) { instStartLog(); }
+        else if (lr == 2 && meas.isLogging()) { instStopLog(); }
+        int req = voiceRecReq.exchange(0);
+        if (req) { voiceRecOn = (req == 1); saveVoiceRec(); }
+        {
+            std::lock_guard<std::mutex> lk(voiceReqMtx);
+            if (voiceGroupsReqSet) { setVoiceRecGroups(voiceGroupsReq); saveVoiceRec(); voiceGroupsReqSet = false; }
+        }
+        std::string lp = meas.isLogging() ? meas.getLogPath() : "";
+        bool want = enabled && voiceRecOn && lp.size() > 4;
+        if (voiceRec.active() && (!want || lp != voiceRecLog)) { voiceRecStop(); }
+        if (want && !voiceRec.active() && lp != voiceRecFailedLog) {
+            std::string err;
+            if (voiceRec.start(lp.substr(0, lp.size() - 4), err)) {
+                voiceRecLog = lp;
+                voiceRecFailedLog.clear();
+                std::string g;
+                for (uint32_t v : voiceRecFilter) { g += (g.empty() ? " (groups " : ", ") + std::to_string(v); }
+                meas.addEvent("Audio recording started" + (g.empty() ? std::string(" (all calls)") : g + ")"));
+            }
+            else {
+                voiceRecFailedLog = lp;   // no retry every frame for the same log
+                meas.addEvent("Audio recording: " + err);
+            }
+        }
+        if (!lp.size()) { voiceRecFailedLog.clear(); }
+    }
+    // stops the recording (before the CSV log closes, so that the event is still in its file)
+    void voiceRecStop() {
+        if (!voiceRec.active()) { return; }
+        voiceRec.stop();
+        VoiceRecorder::Status st = voiceRec.status();
+        char b[160];
+        snprintf(b, sizeof(b), "Audio recording stopped: %u calls, %u transmissions, %.0f s", st.calls, st.ptts, st.seconds);
+        meas.addEvent(b);
+        if (st.calls) { setFileNotice("Audio recording saved:", st.file); }
+        voiceRecLog.clear();
+    }
+    // short state for the softkey: "3 calls", "REC", ""
+    std::string voiceRecText() {
+        if (!voiceRec.active()) { return voiceRecOn ? std::string(ui_text::T("with log")) : std::string(); }
+        VoiceRecorder::Status st = voiceRec.status();
+        if (st.inCall) { return ui_text::T("REC"); }
+        char b[32];
+        snprintf(b, sizeof(b), ui_text::T("%u calls"), st.calls);
+        return b;
+    }
+    void drawVoiceRecSettings() {
+        coreSection(nullptr, "Audio recording with the drive", true);
+        if (toggle(ui_text::L("Record audio with the CSV log", "_inst_voicerec_" + name).c_str(), &voiceRecOn)) { saveVoiceRec(); }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Off by default. Starts and stops with the CSV log (drive). The decoded speech is\n"
+                                               "saved exactly as the ETSI codec outputs it (WAV, 8 kHz, 16 bit, mono), one file per\n"
+                                               "drive (<log>_audio.wav), pauses shortened to 0.5 s. <log>_audio.csv lists every\n"
+                                               "transmission with its time in the file, talker, position and the share of speech\n"
+                                               "slots with CRC error.\n"
+                                               "The codec decodes one call at a time: only that call can be recorded."));
+        }
+        char buf[128];
+        snprintf(buf, sizeof(buf), "%s", voiceRecGroups.c_str());
+        ImGui::SetNextItemWidth(220.0f * style::uiScale);
+        if (ImGui::InputTextWithHint(ui_text::L("Only these groups (GSSI)", "_inst_voicegroups_" + name).c_str(), ui_text::T("all calls"), buf, sizeof(buf))) {
+            setVoiceRecGroups(buf);
+        }
+        if (ImGui::IsItemDeactivatedAfterEdit()) { saveVoiceRec(); }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("One or more GSSIs, e.g. 26267, 26200. Empty: every call that is decoded.\n"
+                                               "With groups, individual calls are not recorded, and while recording these groups\n"
+                                               "go through the codec first (also to the loudspeaker), before \"Listen to\"."));
+        }
+        if (!voiceRecGroups.empty() && voiceRecFilter.empty()) { tw::TextColored(tc::warn(), "%s", ui_text::T("No valid GSSI - every call is recorded.")); }
+        VoiceRecorder::Status st = voiceRec.status();
+        if (st.active) {
+            tw::Text(ui_text::T("Recording: %u calls, %u transmissions, %.0f s"), st.calls, st.ptts, st.seconds);
+            tw::TextDisabled("%s", std::filesystem::path(st.file).filename().string().c_str());
+            if (st.droppedSlots) { tw::TextColored(tc::warn(), ui_text::T("%llu speech slots lost (disk too slow)"), (unsigned long long)st.droppedSlots); }
+            folderButtons(std::filesystem::path(st.file).parent_path().string(), "voicerec");
+        }
+        else if (voiceRecOn) { tw::TextDisabled("%s", ui_text::T("Waits for the CSV log.")); }
+        if (!st.error.empty()) { tw::TextColored(tc::warn(), "%s", st.error.c_str()); }
+        tw::TextDisabled("%s", ui_text::T("Recordings of other people's calls are for your own evaluation only."));
+    }
+
     // ---- I/Q recording with the recorder module ----
     // instance of the recorder module ("" if there is none)
     static std::string recorderInstance() {
@@ -6459,7 +6627,7 @@ private:
     // header strip; returns 1 when "Close" was pressed, 2 for "Manual"
     int dlgHeader(const char* title, const char* where, bool manual) {
         float w = ImGui::GetContentRegionAvail().x;
-        float h = (std::max)(ImGui::GetFrameHeight() * 1.3f, 30.0f * style::uiScale);
+        float h = ImGui::GetFrameHeight() + 6.0f * style::uiScale;   // low: the pages must fit at 1366 x 700
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
@@ -6551,7 +6719,7 @@ private:
         if (settingsOpen) { ImGui::OpenPopup(CONCAT("###_inst_settings_", name)); settingsOpen = false; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
         // nearly the full window height: the pages fit without scrolling also on small screens
-        ImVec2 size((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.94f);
+        ImVec2 size((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.97f);
         if (!dlgBegin(CONCAT("###_inst_settings_", name), size)) { return; }
         // pages short enough for the dialog without scrolling (also at 1366 x 768)
         // in groups: the device, the measurement, the application (TETRA), rarely needed
@@ -6634,6 +6802,7 @@ private:
                 if (ImGui::Button(ui_text::L("Switch the recorder on", "_inst_recon_" + name).c_str())) { ensureRecorder(); }
                 if (!recorderErr.empty()) { tw::TextColored(tc::warn(), "%s", recorderErr.c_str()); }
             }
+            drawVoiceRecSettings();
             break;
         }
         case 4:
@@ -9341,6 +9510,16 @@ private:
     // I/Q recording softkey (recorder module): state of the last frame, request of "inst iqrec"
     RecorderStatus iqRec;
     std::atomic<bool> iqRecOn{ false }, iqRecAvail{ false };
+    // audio recording with the drive (GUI thread, except the requests of "inst")
+    VoiceRecorder voiceRec;
+    bool voiceRecOn = false;
+    std::string voiceRecGroups;
+    std::vector<uint32_t> voiceRecFilter;
+    std::string voiceRecLog, voiceRecFailedLog;
+    std::atomic<int> voiceRecReq{ 0 }, logReq{ 0 };
+    std::mutex voiceReqMtx;
+    std::string voiceGroupsReq;
+    bool voiceGroupsReqSet = false;
     std::atomic<int> iqRecReq{ 0 };
     std::string recorderErr;
     // message line notice "... saved: file  [Open folder]"
