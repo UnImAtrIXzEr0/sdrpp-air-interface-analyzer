@@ -65,9 +65,10 @@ static int selftest() {
             for (int k = 0; k < 33; k++) { tx.feed(z, false); }
         }
         TxResult r = tx.result();
-        // ITU-T sv56 (G.191) gives -27.22 dBov for this signal: the 200 ms hangover after each
-        // burst counts as active speech, so the level reads 1.07 dB below the nominal -26.15 dBov
-        check("bursts at nominal level: deviation [dB]", r.deviationDb, -1.07, 0.05);
+        // the zeros are digital silence and stay out of P.56, so the level is the nominal one
+        // (ITU-T sv56 on the whole signal including the zeros gives -27.22 dBov: its 200 ms
+        // hangover counts part of the silence as speech)
+        check("bursts at nominal level: deviation [dB]", r.deviationDb, 0.0, 0.05);
         check("bursts: hard onsets", r.hardOnsets, 11, 0);
         check("bursts: digital silence in pauses [%]", r.digitalSilencePct, 100.0, 0.1);
         check("bursts: bad frames [%]", r.badFramePct, 100.0 * 12 / (12 * 67), 0.01);
@@ -88,7 +89,7 @@ int main(int argc, char** argv) {
         printf("%s\n", argv[a]);
         printf("  duration %.2f s, speech %.2f s, bad frames %.1f %%\n", r.durationS, r.speechS, r.badFramePct);
         printf("  P.56 level %.2f dBov = %.2f dBm0, deviation %+.1f dB (%s)\n", r.levelDbov, r.levelDbm0, r.deviationDb,
-               r.levelNormative ? "normative" : (r.nearCodecFloor ? "near codec floor, reads too low" : "provisional, < 10 s speech"));
+               r.levelNormative ? "normative" : (r.nearCodecFloor ? "near digital silence limit, read with care" : "provisional, < 10 s speech"));
         printf("  peak %.1f dBov, crest %.1f dB, spread %.1f dB\n", r.peakDbov, r.crestDb, r.levelSpreadDb);
         printf("  noise %.1f dBov, SNR %.1f dB, digital silence %.0f %% of pauses\n", r.noiseDbov, r.snrDb, r.digitalSilencePct);
         printf("  onsets %d, hard onsets %d, first speech %.0f ms, onset overshoot %+.1f dB, pause rise %+.1f dB\n",

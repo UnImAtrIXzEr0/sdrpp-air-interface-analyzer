@@ -12,7 +12,8 @@
 // plosives, AGC cues) is diagnostic and not covered by a norm; the limits for
 // these values are empirical.
 //
-// Frames with BFI set (bad or stolen) are left out of every statistic.
+// Frames with BFI set (bad or stolen) are left out of every statistic; frames of
+// digital silence (below -75 dBov) are left out of the P.56 level.
 // No SDR++ dependencies, so it can be tested offline (e2e/audio).
 
 #include <cmath>
@@ -113,8 +114,8 @@ namespace audio_quality {
         double levelDbm0 = NAN;
         double deviationDb = NAN;   // level - (-20 dBm0)
         bool levelNormative = false;// enough speech for a normative statement
-        bool nearCodecFloor = false;// level within 20 dB of the codec's silence: P.56 counts
-                                    // decoded silence as speech, the level reads too low
+        bool nearCodecFloor = false;// level within 20 dB of the digital silence limit: quiet
+                                    // speech frames may be taken for silence, read with care
         double peakDbov = NAN;
         double crestDb = NAN;       // peak - active level
         double noiseDbov = NAN;     // median level of frames below the P.56 threshold (active level - 15.9 dB)
@@ -164,8 +165,13 @@ namespace audio_quality {
                 double av = std::fabs(x[i]);
                 if (av > peak) { peak = av; }
             }
-            p56.feed(x, FRAME);
             f.levelDb = 10.0 * std::log10(e / FRAME + 1e-20);
+            // Digital silence (a muted microphone path, a gate or noise suppression in the
+            // sending terminal) contains no speech and is left out of the P.56 measurement.
+            // With normal levels this changes the result by a few tenths of a dB; with very
+            // quiet terminals P.56 would otherwise count the silence as speech (its threshold
+            // lies 15.9 dB below the active level) and read several dB too low.
+            if (f.levelDb >= DIGITAL_SILENCE_DBOV) { p56.feed(x, FRAME); }
             // spectrum of the frame (Hann, zero padded to 256)
             std::complex<double> b[NFFT];
             for (int i = 0; i < NFFT; i++) {
