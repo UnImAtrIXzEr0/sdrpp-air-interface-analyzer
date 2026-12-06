@@ -127,22 +127,34 @@ namespace audio_quality {
         double onsetOvershootDb = NAN; // first 300 ms of speech relative to the active level (AGC attack)
         double pauseRiseDb = NAN;   // mean rise of the noise within pauses >= 600 ms, from 210 ms on (AGC release, "pumping")
         double levelSpreadDb = NAN; // 90th - 10th percentile of speech frame levels
-        double lowBandDb = NAN;     // energy below 300 Hz relative to 300-3000 Hz
-        double highBandDb = NAN;    // energy above 3000 Hz relative to 300-3000 Hz
         double plosivesPerMin = NAN;// low frequency bursts (popping) per minute of speech
-        static constexpr int NBANDS = 8;
-        double bandDb[NBANDS];      // octave-ish bands, see BAND_EDGES, relative to the total
+        // Long-term spectrum of the speech in one-third octave bands (THIRD_OCT_HZ) compared
+        // with the artificial voice of ITU-T P.50 (09/99) Table 1: deviation per band in dB,
+        // aligned so that the mean deviation of the bands 315-2500 Hz is 0
+        static constexpr int NBANDS = 16;
+        double bandDevDb[NBANDS];
+        // Terminals attenuate below about 300 Hz on purpose (sending filter), so a negative
+        // bass value is normal; only a positive one (bass heavy, close talking) is a finding.
+        double bassDevDb = NAN;     // mean deviation 125-250 Hz (positive: bass heavy)
+        double trebleDevDb = NAN;   // mean deviation 2000-3150 Hz (negative: dull, positive: sharp)
     };
 
-    // band edges in Hz for TxResult::bandDb
-    constexpr double BAND_EDGES[TxResult::NBANDS + 1] = { 100, 200, 400, 700, 1000, 1500, 2000, 3000, 4000 };
+    // centre frequencies of the one-third octave bands (ISO 266), 100 Hz to 3.15 kHz
+    // (the 4 kHz band reaches above the Nyquist frequency of 8 kHz sampling)
+    constexpr double THIRD_OCT_HZ[TxResult::NBANDS] = {
+        100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150 };
+    // ITU-T P.50 (09/99) Table 1, one-third octave sound pressure level of the artificial
+    // voice [dBPa] for the bands above (normalised to -4.7 dBPa wideband)
+    constexpr double P50_THIRD_OCT_DB[TxResult::NBANDS] = {
+        -23.1, -19.2, -16.4, -14.4, -13.4, -13.0, -13.3, -14.1, -15.4, -17.0, -18.9, -21.0, -23.0, -25.1, -26.9, -28.6 };
 
     // Collects one transmission. feed() takes 30 ms frames (240 samples at 8 kHz).
     class TxAnalyzer {
     public:
         static constexpr int FRAME = 240;
         static constexpr double FS = 8000.0;
-        static constexpr int NFFT = 256;
+        static constexpr int NFFT = 1024;   // spectrum over the last 4 frames (120 ms), 7.8 Hz per bin
+        static constexpr int NWIN = 4 * FRAME;
 
         TxAnalyzer() { reset(); }
 
@@ -150,6 +162,7 @@ namespace audio_quality {
             p56.reset(FS);
             frames.clear();
             peak = 0.0; nBad = 0; nGood = 0;
+            histLen = 0;
         }
 
         void feed(const int16_t* pcm, bool bfi) {
@@ -172,22 +185,28 @@ namespace audio_quality {
             // quiet terminals P.56 would otherwise count the silence as speech (its threshold
             // lies 15.9 dB below the active level) and read several dB too low.
             if (f.levelDb >= DIGITAL_SILENCE_DBOV) { p56.feed(x, FRAME); }
-            // spectrum of the frame (Hann, zero padded to 256)
-            std::complex<double> b[NFFT];
-            for (int i = 0; i < NFFT; i++) {
-                double w = (i < FRAME) ? 0.5 - 0.5 * std::cos(2.0 * PI * i / (FRAME - 1)) : 0.0;
-                b[i] = (i < FRAME) ? x[i] * w : 0.0;
+            // spectrum of the last 4 good frames (Hann, zero padded to 1024), only once 4 are
+            // there; the band energies are kept per frame
+            for (int i = 0; i < NWIN - FRAME; i++) { hist[i] = hist[i + FRAME]; }
+            for (int i = 0; i < FRAME; i++) { hist[NWIN - FRAME + i] = x[i]; }
+            if (histLen < 4) { histLen++; }
+            if (histLen == 4) {
+                std::vector<std::complex<double>> b(NFFT);
+                for (int i = 0; i < NWIN; i++) { b[i] = hist[i] * (0.5 - 0.5 * std::cos(2.0 * PI * i / (NWIN - 1))); }
+                fft(b.data());
+                f.hasBands = true;
+                double lo = 0, tot = 0;
+                for (int k = 1; k <= NFFT / 2; k++) {
+                    double fq = k * FS / NFFT, pw = std::norm(b[k]);
+                    tot += pw;
+                    if (fq < 200.0) { lo += pw; }
+                    for (int j = 0; j < TxResult::NBANDS; j++) {
+                        // band edges fc * 2^(+-1/6)
+                        if (fq >= THIRD_OCT_HZ[j] * 0.8909 && fq < THIRD_OCT_HZ[j] * 1.1225) { f.band[j] += (float)pw; }
+                    }
+                }
+                f.lowShare = tot > 0 ? lo / tot : 0.0;
             }
-            fft(b);
-            double lo = 0, tot = 0;
-            f.pow.resize(NFFT / 2 + 1);
-            for (int k = 0; k <= NFFT / 2; k++) {
-                double pw = std::norm(b[k]);
-                f.pow[k] = (float)pw;
-                tot += pw;
-                if (k * FS / NFFT < 200.0) { lo += pw; }
-            }
-            f.lowShare = tot > 0 ? lo / tot : 0.0;
             frames.push_back(std::move(f));
         }
 
@@ -206,7 +225,7 @@ namespace audio_quality {
 
         TxResult result() const {
             TxResult r;
-            for (double& v : r.bandDb) { v = NAN; }
+            for (double& v : r.bandDevDb) { v = NAN; }
             const double fd = FRAME / FS;
             r.durationS = frames.size() * fd;
             r.goodS = nGood * fd;
@@ -225,8 +244,8 @@ namespace audio_quality {
             // frame classes relative to the active level
             const double actThr = r.levelDbov - 15.9;   // P.56 margin
             std::vector<double> pauseLv, speechLv;
-            std::vector<double> sSpec(NFFT / 2 + 1, 0.0);
-            int plos = 0, nSpeech = 0;
+            double sBand[TxResult::NBANDS] = {};
+            int plos = 0, nSpeech = 0, nBandFrames = 0;
             bool prevPause = true, prevSilence = true, seenSpeech = false;
             double prevLevel = -200.0;
             int firstSpeech = -1, overshootN = 0;
@@ -252,10 +271,13 @@ namespace audio_quality {
                 bool pause = !speech;
                 if (speech) {
                     speechLv.push_back(f.levelDb);
-                    for (size_t k = 0; k < f.pow.size(); k++) { sSpec[k] += f.pow[k]; }
+                    if (f.hasBands) {
+                        for (int j = 0; j < TxResult::NBANDS; j++) { sBand[j] += f.band[j]; }
+                        nBandFrames++;
+                    }
                     nSpeech++;
                     // popping: sudden low frequency burst at speech level
-                    if (f.lowShare > 0.5 && f.levelDb >= r.levelDbov && f.levelDb - prevLevel >= 10.0) { plos++; }
+                    if (f.hasBands && f.lowShare > 0.5 && f.levelDb >= r.levelDbov && f.levelDb - prevLevel >= 10.0) { plos++; }
                     if (prevPause && seenSpeech) {
                         r.onsets++;
                         if (prevSilence && f.levelDb >= r.levelDbov - 6.0) { r.hardOnsets++; }
@@ -290,23 +312,24 @@ namespace audio_quality {
             if (speechLv.size() >= 10) {
                 r.levelSpreadDb = percentile(speechLv, 0.9) - percentile(speechLv, 0.1);
             }
+            if (nBandFrames >= 30) {   // at least about 1 s of speech
+                double dev[TxResult::NBANDS];
+                double ref = 0; int nRef = 0;
+                for (int j = 0; j < TxResult::NBANDS; j++) {
+                    dev[j] = 10.0 * std::log10(sBand[j] / nBandFrames + 1e-30) - P50_THIRD_OCT_DB[j];
+                    if (THIRD_OCT_HZ[j] >= 315 && THIRD_OCT_HZ[j] <= 2500) { ref += dev[j]; nRef++; }
+                }
+                ref /= nRef;
+                double bass = 0, treble = 0; int nb = 0, nt = 0;
+                for (int j = 0; j < TxResult::NBANDS; j++) {
+                    r.bandDevDb[j] = dev[j] - ref;
+                    if (THIRD_OCT_HZ[j] >= 125 && THIRD_OCT_HZ[j] <= 250) { bass += r.bandDevDb[j]; nb++; }
+                    if (THIRD_OCT_HZ[j] >= 2000) { treble += r.bandDevDb[j]; nt++; }
+                }
+                r.bassDevDb = bass / nb;
+                r.trebleDevDb = treble / nt;
+            }
             if (nSpeech > 0) {
-                double lo = 0, mid = 0, hi = 0, tot = 0;
-                double band[TxResult::NBANDS] = {};
-                for (int k = 0; k <= NFFT / 2; k++) {
-                    double fq = k * FS / NFFT, pw = sSpec[k];
-                    if (fq < 300.0) { lo += pw; } else if (fq <= 3000.0) { mid += pw; } else { hi += pw; }
-                    for (int b = 0; b < TxResult::NBANDS; b++) {
-                        if (fq >= BAND_EDGES[b] && fq < BAND_EDGES[b + 1]) { band[b] += pw; tot += pw; }
-                    }
-                }
-                if (mid > 0) {
-                    r.lowBandDb = 10.0 * std::log10(lo / mid + 1e-20);
-                    r.highBandDb = 10.0 * std::log10(hi / mid + 1e-20);
-                }
-                for (int b = 0; b < TxResult::NBANDS; b++) {
-                    r.bandDb[b] = tot > 0 ? 10.0 * std::log10(band[b] / tot + 1e-20) : NAN;
-                }
                 if (r.speechS > 0) { r.plosivesPerMin = plos * 60.0 / r.speechS; }
             }
             return r;
@@ -316,8 +339,9 @@ namespace audio_quality {
         struct Frame {
             bool bad = false;
             double levelDb = -200.0;
-            double lowShare = 0.0;
-            std::vector<float> pow;
+            double lowShare = 0.0;          // share of the energy below 200 Hz
+            bool hasBands = false;
+            float band[TxResult::NBANDS] = {};
         };
 
         static double percentile(std::vector<double> v, double q) {
@@ -354,6 +378,8 @@ namespace audio_quality {
         std::vector<Frame> frames;
         double peak = 0.0;
         long nBad = 0, nGood = 0;
+        float hist[NWIN] = {};
+        int histLen = 0;
     };
 
 }

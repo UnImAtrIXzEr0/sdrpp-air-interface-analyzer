@@ -7,6 +7,7 @@
 #include <cstring>
 #include <vector>
 #include <cmath>
+#include <algorithm>
 
 static bool readWav(const char* path, std::vector<int16_t>& out, int& fs) {
     FILE* f = fopen(path, "rb");
@@ -73,6 +74,35 @@ static int selftest() {
         check("bursts: digital silence in pauses [%]", r.digitalSilencePct, 100.0, 0.1);
         check("bursts: bad frames [%]", r.badFramePct, 100.0 * 12 / (12 * 67), 0.01);
     }
+    // noise shaped like the long-term spectrum of ITU-T P.50 (equation 4-1): the deviation from
+    // P.50 must be close to 0 in every band
+    {
+        const int N = 8 * 8000;
+        std::vector<double> sig(N, 0.0);
+        unsigned seed = 12345;
+        for (double fq = 80.0; fq < 3900.0; fq += 2.5) {
+            double lf = std::log10(fq);
+            double sdb = -376.44 + 465.439 * lf - 157.745 * lf * lf + 16.7124 * lf * lf * lf;
+            double amp = std::pow(10.0, sdb / 20.0) * std::sqrt(2.5);
+            seed = seed * 1103515245u + 12345u;
+            double ph = 2 * PI * ((seed >> 8) & 0xffff) / 65536.0;
+            for (int i = 0; i < N; i++) { sig[i] += amp * std::sin(2 * PI * fq * i / 8000.0 + ph); }
+        }
+        double e = 0; for (double v : sig) { e += v * v; }
+        double g = std::pow(10.0, -26.15 / 20.0) / std::sqrt(e / N) * 32768.0;
+        TxAnalyzer tx; int16_t f[TxAnalyzer::FRAME];
+        for (int k = 0; k + TxAnalyzer::FRAME <= N; k += TxAnalyzer::FRAME) {
+            for (int i = 0; i < TxAnalyzer::FRAME; i++) { f[i] = (int16_t)lrint(sig[k + i] * g); }
+            tx.feed(f, false);
+        }
+        TxResult r = tx.result();
+        double worst = 0;
+        for (int b = 0; b < TxResult::NBANDS; b++) { worst = std::max(worst, std::fabs(r.bandDevDb[b])); }
+        // Table 1 and equation 4-1 of P.50 themselves differ by up to 0.8 dB in single bands
+        check("P.50-shaped noise: largest band deviation [dB]", worst, 0.0, 1.5);
+        check("P.50-shaped noise: bass [dB]", r.bassDevDb, 0.0, 0.5);
+        check("P.50-shaped noise: treble [dB]", r.trebleDevDb, 0.0, 0.5);
+    }
     return fail;
 }
 
@@ -94,11 +124,9 @@ int main(int argc, char** argv) {
         printf("  noise %.1f dBov, SNR %.1f dB, digital silence %.0f %% of pauses\n", r.noiseDbov, r.snrDb, r.digitalSilencePct);
         printf("  onsets %d, hard onsets %d, first speech %.0f ms, onset overshoot %+.1f dB, pause rise %+.1f dB\n",
                r.onsets, r.hardOnsets, r.firstSpeechMs, r.onsetOvershootDb, r.pauseRiseDb);
-        printf("  <300 Hz %+.1f dB, >3 kHz %+.1f dB (rel. 300-3000 Hz), plosives %.1f /min\n", r.lowBandDb, r.highBandDb, r.plosivesPerMin);
-        printf("  bands");
-        for (int b = 0; b < audio_quality::TxResult::NBANDS; b++) {
-            printf("  %g-%g:%.1f", audio_quality::BAND_EDGES[b], audio_quality::BAND_EDGES[b + 1], r.bandDb[b]);
-        }
+        printf("  plosives %.1f /min, spectrum vs ITU-T P.50: bass %+.1f dB, treble %+.1f dB\n", r.plosivesPerMin, r.bassDevDb, r.trebleDevDb);
+        printf("  1/3 oct");
+        for (int b = 0; b < audio_quality::TxResult::NBANDS; b++) { printf(" %g:%+.0f", audio_quality::THIRD_OCT_HZ[b], r.bandDevDb[b]); }
         printf("\n");
     }
     return 0;
