@@ -5,6 +5,8 @@
 #include <cmath>
 #include <ctime>
 #include <functional>
+#include <mutex>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -186,11 +188,36 @@ namespace dsp {
         bool getPriorityCell() { return tms->t_display_st->priority_cell; }
         bool getDeregMandatory() { return tms->t_display_st->dereg_mandatory; }
         bool getRegMandatory() { return tms->t_display_st->reg_mandatory; }
+        // Direct mode (DMO) speech slot from the DMO receiver (another thread): queued and
+        // decoded here, so that the codec state is only used by this thread.
+        // stolen as in decode_voice_slot: 0 = 432 type-4 bits, 1 = 216 bits of block 2, 2 = none
+        void pushDmoVoice(const uint8_t* type4, int stolen) {
+            DmoSlot s;
+            s.stolen = stolen;
+            int n = stolen == 0 ? 432 : (stolen == 1 ? 216 : 0);
+            if (type4 && n) { memcpy(s.bits, type4, n); }
+            std::lock_guard<std::mutex> lck(dmoMtx);
+            if (dmoQueue.size() < 64) { dmoQueue.push_back(s); }
+        }
+
         inline int process(int count, const uint8_t* in, float* out)  {
             int outcnt = 0;
 
             if (trs == nullptr || tms == nullptr || count <= 0 || in == nullptr) {
                 return 0;
+            }
+
+            {
+                std::vector<DmoSlot> q;
+                {
+                    std::lock_guard<std::mutex> lck(dmoMtx);
+                    q.swap(dmoQueue);
+                }
+                for (auto& s : q) {
+                    tetra_dmo_voice_slot(tms, s.stolen == 2 ? nullptr : s.bits, s.stolen);
+                    dmoQuietSyms = 0;
+                }
+                if (q.empty() && dmoQuietSyms < (1 << 30)) { dmoQuietSyms += count; }
             }
 
             // Unpack dibits into bits in chunks. Previously a fixed 8192-bit
@@ -224,7 +251,8 @@ namespace dsp {
             bool decoding = (tms->t_display_st->timeslot_content[0] == 4) | 
                             (tms->t_display_st->timeslot_content[1] == 4) | 
                             (tms->t_display_st->timeslot_content[2] == 4) | 
-                            (tms->t_display_st->timeslot_content[3] == 4);
+                            (tms->t_display_st->timeslot_content[3] == 4) |
+                            (dmoQuietSyms < 3600);   // DMO speech within the last 0.2 s
                             
             if(remainingOut > 0 && !decoding) {
                 ::memset(&(out[outcnt]), 0, remainingOut * sizeof(float));
@@ -274,6 +302,10 @@ namespace dsp {
             }
         }
 private:
+        struct DmoSlot { uint8_t bits[432]; int stolen; };
+        std::mutex dmoMtx;
+        std::vector<DmoSlot> dmoQueue;
+        int dmoQuietSyms = 1 << 30;
         int inSymsCtr = 0;
         int outSymsCtr = 0;
         void *tetra_tall_ctx = NULL;

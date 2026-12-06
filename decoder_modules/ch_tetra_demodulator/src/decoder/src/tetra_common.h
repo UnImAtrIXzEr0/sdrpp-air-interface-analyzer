@@ -403,6 +403,9 @@ struct tetra_mac_state {
 	/* BFI of the two 30 ms speech frames handed to put_voice_data (first and
 	 * second 240 samples), set just before the call; 1 = bad or stolen frame */
 	int16_t voice_bfi[2];
+	/* AIA: set while a direct mode (DMO) speech slot goes through the codec
+	 * (tetra_dmo_voice_slot): no TMO timeslot, voice_tn = 0 */
+	int dmo_voice;
 	
 	struct fragslot* fragslots;
 };
@@ -410,6 +413,9 @@ struct tetra_mac_state {
 extern struct tetra_display_state t_display_state;
 
 void tetra_mac_state_init(struct tetra_mac_state *tms);
+/* AIA: speech of a direct mode (DMO) slot through the same codec path as a TMO
+ * traffic slot (type-4 bits, stolen as in decode_voice_slot) */
+void tetra_dmo_voice_slot(struct tetra_mac_state *tms, const uint8_t *type4, int stolen);
 
 #define TETRA_CRC_OK	0x1d0f
 

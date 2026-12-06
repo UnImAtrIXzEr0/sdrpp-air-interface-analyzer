@@ -924,6 +924,50 @@ def test_ul_vem():
     return True
 
 
+def test_dmo():
+    """TETRA direct mode receiver (dmo_rx.h, dmo_mac.h; EN 300 396-2/-3):
+    synthetic DM channel with DSB and DNB (call set-up, speech, stealing,
+    DM-TX CEASED, DM-RELEASE, fragmented DM-SDS, end-to-end encrypted call)
+    and a TMO burst - burst types, timing, carrier offset, CRCs, messages,
+    speech bits for the codec and SDS text."""
+    stats.test_start("test_dmo")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    d = os.path.join(root, "decoder_modules", "ch_tetra_demodulator", "src")
+    dec = os.path.join(d, "decoder", "src")
+    cxx = os.environ.get("CXX", "g++")
+    cc = os.environ.get("CC", "gcc")
+    if shutil.which(cxx) is None or shutil.which(cc) is None:
+        stats.test_pass("test_dmo", f"skipped (no compilers '{cc}' / '{cxx}')")
+        return True
+    tmpdir = tempfile.mkdtemp(prefix="tetra_dmo_")
+    objs = []
+    for name in ["tetra_scramb", "tetra_interleave", "tetra_conv_enc", "crc_simple", "tetra_rm3014", "viterbi", "viterbi_cch", "osmo_conv"]:
+        o = os.path.join(tmpdir, name + ".o")
+        r = subprocess.run([cc, "-c", "-O2", "-I" + dec, os.path.join(dec, "lower_mac", name + ".c"), "-o", o],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            stats.test_fail("test_dmo", "compile error (" + name + "): " + r.stderr[-400:])
+            return False
+        objs.append(o)
+    exe = os.path.join(tmpdir, "test_dmo")
+    r = subprocess.run([cxx, "-O2", "-std=c++17", "-I" + d, "-I" + dec,
+                        os.path.join(here, "gen", "test_dmo.cpp")] + objs + ["-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        stats.test_fail("test_dmo", "compile error: " + r.stderr[-400:])
+        return False
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    stats.info("\n".join(l for l in r.stdout.splitlines() if not l.startswith("ok:")))
+    if r.returncode != 0:
+        bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        stats.test_fail("test_dmo", "; ".join(bad[:10]) or "failed")
+        return False
+    stats.test_pass("test_dmo", "DM bursts, messages, speech bits and SDS text as sent; TMO burst rejected")
+    return True
+
+
 def test_map_export():
     """Map export for Google Earth (map_export.h): KMZ and KML with one
     folder per value, no-service points, route, time stamps in UTC and the
@@ -1352,7 +1396,8 @@ if __name__ == "__main__":
     r13 = test_burst_pages()
     r14 = test_vem_gaps()
     r15 = test_voice_recorder()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15]
+    r16 = test_dmo()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)
