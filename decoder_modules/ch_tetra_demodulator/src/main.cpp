@@ -4325,6 +4325,13 @@ private:
         rfOpen = false;
         instActive = false;
     }
+    // what the operating mode in use offers: TETRA DMO has no cell, so only the modes,
+    // views and keys that work without one (a later standard gets its own list here)
+    bool opDmo() { return decoder_mode == 0 && dmoShown(); }
+    bool modeOffered(int m) { return !opDmo() || m == IM_MONITOR || m == IM_MEASURE; }
+    bool viewOffered(int v) { return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO; }
+    int viewsOffered() { int n = 0; for (int v = 0; v < IV_COUNT; v++) { if (viewOffered(v)) { n++; } } return n; }
+
     void setInstMode(int m) {
         instMode = std::clamp(m, 0, IM_COUNT - 1);
         instPage = 0;
@@ -4628,16 +4635,20 @@ private:
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f * k);
         TetraMeasSnapshot m = meas.get();
         std::string notice = exportNotice();   // every frame: the 15 s start when the export ends
+        const bool dmoOp = opDmo();
         std::string msg;
         ImVec4 col = tc::grey();
         double tol = 3.0 * m.inputRateUncPpm + 50.0;
         if (alarmSt.enabled && alarms.any()) { msg = std::string(ui_text::T("ALARM")) + ": " + alarms.activeText(); col = tc::bad(); }
         else if (m.valid && m.peakDbfs > -3.0f) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
         else if (m.inputRate > 0.0 && m.inputRatePpm < -tol) { msg = ui_text::T("Samples lost (USB / CPU)"); col = tc::bad(); }
-        else if (decoder_mode == 0 && m.valid && m.rxState != 2) { msg = ui_text::T("No cell: the decoder is not locked"); col = tc::warn(); }
+        // direct mode: no cell expected, the limits of the cell measurements do not apply
+        else if (dmoOp && !dmoRx.recent(2.0)) { msg = ui_text::T("Direct mode: no DM bursts on this frequency"); col = tc::warn(); }
+        else if (!dmoOp && decoder_mode == 0 && m.valid && m.rxState != 2) { msg = ui_text::T("No cell: the decoder is not locked"); col = tc::warn(); }
         else if ((instMode == IM_MEASURE || instMode == IM_ALIGN) && vfo && std::fabs(vfo->getOffset()) < 15e3) {
             msg = ui_text::T("SDR centre on the channel - move it ~100 kHz away"); col = tc::warn();
         }
+        else if (dmoOp) { msg = !notice.empty() ? notice : std::string(ui_text::T("Ready")); col = !notice.empty() ? (exportOk ? tc::good() : tc::warn()) : tc::grey(); }
         else if ((instMode == IM_MEASURE || instMode == IM_ALIGN) && instWorst == ST_OK) { msg = ui_text::T("All measured values within the limits"); col = tc::good(); }
         else if (instMode == IM_MEASURE && instWorst == ST_BAD) { msg = instWorstText; col = tc::bad(); }
         else if (!notice.empty()) { msg = notice; col = exportOk ? tc::good() : tc::warn(); }
@@ -4690,7 +4701,7 @@ private:
         static const char* keys[] = { "Monitor", "Measure", "Drive test", "Alignment", "Spectrum", "Constellation",
                                       "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality", "Clear talkers",
                                       "Reset statistics", "Events", "Start CSV log", "Stop CSV log", "Create report", "Open log...",
-                                      "Lock cell", "Unlock cell", "Export map", "Map as image", "Load drive...", "Back to live", "Cell site...", "Set reference", "Play anyway", "Cell details",
+                                      "Lock cell", "Unlock cell", "Export map", "Map as image", "Load drive...", "Back to live", "Cell site...", "Set reference", "Play anyway", "Cell details", "DMO details",
                                       "RF / Gain", "Settings", "Limits: mobile station", "Limits: base station" };
         static const char* toggles[] = { "Mute encrypted", "Hide call control", "8 points (pi/4)", "Remove I/Q offset",
                                          "Analysis", "Channel raster", "Overload check", "Ramp spectrum", "Delta to reference", "Hold" };
@@ -4836,6 +4847,9 @@ private:
     // their own), so the column never scrolls. Heights of the parts without the
     // plots come from the previous frame.
     void drawMeasureSide(float w) {
+        // TETRA DMO: the measured values of the cell do not apply; the DM channel instead
+        // (the DMO measurements of EN 300 396-2 follow here)
+        if (opDmo()) { drawDmoCompact(w); return; }
         // the two lines with the standard below the table only when they fit
         drawMeasTable(w, measTableH <= 0.0f || measTableH + measNotesH <= ImGui::GetContentRegionAvail().y);
         float avail = ImGui::GetContentRegionAvail().y;
@@ -4977,9 +4991,9 @@ private:
             float sp = ImGui::GetStyle().ItemSpacing.y;
             float avail = ImGui::GetContentRegionAvail().y - softGroupsPrev * softGroupH();
             // key count with the full list of views (independent of the compact state)
-            int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? IV_COUNT - 1 : 0);
+            int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? viewsOffered() - 1 : 0);
             softCompact = instMode == IM_MEASURE && nFull * (hMin + sp) > avail;
-            int n = softCompact ? nFull - (IV_COUNT - 1) : nFull;
+            int n = softCompact ? nFull - (viewsOffered() - 1) : nFull;
             // compact and still short (Burst view at 700 px): keys a little lower
             // than the normal frame height rather than a scrolling column
             float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
@@ -4989,8 +5003,15 @@ private:
         softCount = 0;
         softGroups = 0;
         if (decoder_mode != 0 && instPage == 1) { instPage = 0; }   // no cell data without the built-in decoder
+        // a mode or view the operating mode does not offer: back to Monitor / Spectrum (not saved)
+        const bool dmoOp = opDmo();
+        if (!modeOffered(instMode)) { instMode = IM_MONITOR; instPage = 0; }
+        if (!viewOffered(instView)) { instView = IV_SPECTRUM; }
+        if (dmoOp && instPage == 2) { instPage = 0; }
+        const char* detKey = dmoOp ? "DMO details" : "Cell details";
         softGroup("MODE");
         for (int i = 0; i < IM_COUNT; i++) {
+            if (!modeOffered(i)) { continue; }
             bool act = instMode == i;
             if (softkey(instModeName(i), std::string("mode") + std::to_string(i), act ? 1 : 0, nullptr, false)) { setInstMode(i); }
         }
@@ -4998,10 +5019,11 @@ private:
         bool logging = meas.isLogging();
         switch (instMode) {
         case IM_MONITOR:
-            if (softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
-            if (listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
-            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
-            if (stationsOn && decoder_mode == 0) {
+            // DMO: encrypted calls are never played (DM-MAC), no call control of a cell
+            if (!dmoOp && softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
+            if (!dmoOp && listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
+            if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
+            if (!dmoOp && stationsOn && decoder_mode == 0) {
                 if (softkey("Hide call control", "hidecc", trafficHideControl ? 1 : 0)) { trafficHideControl = !trafficHideControl; }
             }
             break;
@@ -5012,6 +5034,7 @@ private:
                 ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
                 if (ImGui::BeginPopup(CONCAT("##_sk_viewsel_pop_", name))) {
                     for (int v = 0; v < IV_COUNT; v++) {
+                        if (!viewOffered(v)) { continue; }
                         if (ImGui::Selectable(ui_text::T(instViewName(v)), instView == v && instPage == 0)) { instView = v; instPage = 0; saveInstConfig(); }
                     }
                     ImGui::EndPopup();
@@ -5019,13 +5042,15 @@ private:
             }
             else {
                 for (int v = 0; v < IV_COUNT; v++) {
+                    if (!viewOffered(v)) { continue; }
                     if (softkey(instViewName(v), std::string("view") + std::to_string(v), (instView == v && instPage == 0) ? 1 : 0, nullptr, false)) { instView = v; instPage = 0; saveInstConfig(); }
                 }
             }
             softGroup("SOFTKEYS");
-            if (softkey("Reset statistics", "reset")) { meas.resetTotals(); }
-            if (softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
-            if (decoder_mode == 0 && softkey("Cell details", "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
+            // statistics, events, CSV log and report are those of the cell (TMO)
+            if (!dmoOp && softkey("Reset statistics", "reset")) { meas.resetTotals(); }
+            if (!dmoOp && softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
+            if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
             switch (instView) {
             case IV_CONST:
                 if (softkey("8 points (pi/4)", "c8", constellation8 ? 1 : 0)) { constellation8 = !constellation8; config.acquire(); config.conf[name]["constellation8"] = constellation8; config.release(true); }
@@ -5061,12 +5086,12 @@ private:
                 break;
             default: break;
             }
-            if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            if ((!dmoOp || logging) && softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
             {
                 std::string rt = iqRecText();
                 if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
             }
-            if (softkey("Create report", "report")) { instReport(); }
+            if (!dmoOp && softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
             // DRIVE: recording and cell lock (live only); a loaded drive offers the way back to live instead
@@ -5269,7 +5294,6 @@ private:
             ImGui::SetTooltip("%s", ui_text::T("DSB: synchronization bursts (DMAC-SYNC, CRC checked), DNB: normal bursts\n"
                                                "(speech, stolen and signalling slots), EN 300 396-2 9.4.3."));
         }
-        ImGui::SameLine();
         if (ImGui::SmallButton(ui_text::L("Clear", "_dmo_clear_" + name).c_str())) { dmoRx.clear(); }
         if (!sn.sds.empty()) {
             ImGui::Spacing();
@@ -5827,6 +5851,7 @@ private:
             drawEventsBody(this, true);
             return;
         }
+        if (opDmo()) { drawDmoDetails(w); return; }
         instHeader(ui_text::T("Cell details"), w);
         // sub pages instead of fold-out sections (a page never scrolls); a wide main
         // area shows the CRC table next to the cell data, a narrow one on a page of its own
@@ -8271,7 +8296,8 @@ private:
     }
     // GUI thread, every frame (after "Playing" was updated)
     void aqLoop(double t) {
-        bool clear = play.valid && subscribers.listenEncState(play.ts) == TetraSubscriberTable::LISTEN_CLEAR;
+        // DMO speech (no timeslot, 0) is only played unencrypted (DM-MAC), so it is clear
+        bool clear = play.valid && (play.ts == 0 || subscribers.listenEncState(play.ts) == TetraSubscriberTable::LISTEN_CLEAR);
         std::string csv;
         if (aqCsv && meas.isLogging()) {
             std::string lp = meas.getLogPath();
@@ -8346,9 +8372,9 @@ private:
             std::string right;
             char b[200];
             if (live) {
-                if (aqLive.curIsIndividual() && aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "TS%d  %s -> %s", aqLive.curTimeslot(), aqTalkerName(talker).c_str(), issiText(aqLive.curGroupSsi()).c_str()); }
-                else if (aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "TS%d  %s %u  %s", aqLive.curTimeslot(), ui_text::T("Group"), aqLive.curGroupSsi(), aqTalkerName(talker).c_str()); }
-                else { snprintf(b, sizeof(b), "TS%d  %s", aqLive.curTimeslot(), aqTalkerName(talker).c_str()); }
+                if (aqLive.curIsIndividual() && aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "%s  %s -> %s", tsText(aqLive.curTimeslot()).c_str(), aqTalkerName(talker).c_str(), issiText(aqLive.curGroupSsi()).c_str()); }
+                else if (aqLive.curGroupSsi()) { snprintf(b, sizeof(b), "%s  %s %u  %s", tsText(aqLive.curTimeslot()).c_str(), ui_text::T("Group"), aqLive.curGroupSsi(), aqTalkerName(talker).c_str()); }
+                else { snprintf(b, sizeof(b), "%s  %s", tsText(aqLive.curTimeslot()).c_str(), aqTalkerName(talker).c_str()); }
                 right = b;
                 if (!dev.empty()) { right += " (" + dev + ")"; }
                 snprintf(b, sizeof(b), "  %s  BFI %.0f %%", playClock(r.durationS).c_str(), r.badFramePct);

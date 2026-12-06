@@ -150,11 +150,15 @@ private:
                 while (snap.sds.size() > 50) { snap.sds.pop_front(); }
                 return;
             }
-            // repeated messages of the same transmission (DSB in every frame 18): once
-            if (e.kind == dmo::Event::MESSAGE && !snap.log.empty()) {
-                const dmo::Event& p = snap.log.back().ev;
-                if (p.kind == dmo::Event::MESSAGE && p.msgType == e.msgType && p.src == e.src && p.dst == e.dst) { return; }
+            // the DSBs repeat the messages of a transmission (DM-SETUP, DM-OCCUPIED, ...
+            // alternately): each message once per transmission, again after a call
+            // start, a call end or DM-TX CEASED
+            if (e.kind == dmo::Event::MESSAGE) {
+                uint64_t key = ((uint64_t)(e.msgType & 0x1f) << 48) | ((uint64_t)e.src << 24) | e.dst;
+                for (uint64_t k : seenMsg) { if (k == key) { return; } }
+                seenMsg.push_back(key);
             }
+            if (e.kind != dmo::Event::MESSAGE || e.msgType == dmo::MSG_TX_CEASED) { seenMsg.clear(); }
             snap.log.push_back(le);
             while (snap.log.size() > 100) { snap.log.pop_front(); }
         });
@@ -172,6 +176,7 @@ private:
             }
             if (clearReq.exchange(false)) {
                 std::lock_guard<std::mutex> lck(resMtx);
+                seenMsg.clear();
                 snap.log.clear();
                 snap.sds.clear();
             }
@@ -201,4 +206,5 @@ private:
     std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false };
     std::mutex resMtx;
     Snapshot snap;
+    std::vector<uint64_t> seenMsg;   // messages logged in this transmission (under resMtx)
 };
