@@ -6910,7 +6910,7 @@ private:
     bool dlgNavKey(const char* label, const std::string& id, bool on) {
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
         if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
-        bool r = ImGui::Button((std::string(label) + "###" + id).c_str(), ImVec2(-1.0f, ImGui::GetFrameHeight() * 1.15f));
+        bool r = ImGui::Button((std::string(label) + "###" + id).c_str(), ImVec2(-1.0f, ImGui::GetFrameHeight() * 1.3f));
         if (on) { ImGui::PopStyleColor(); }
         ImGui::PopStyleVar();
         return r;
@@ -6948,18 +6948,34 @@ private:
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
         ImGui::BeginChild(CONCAT("##_inst_set_nav_", name), ImVec2(navW, 0), true);
         ImGui::PopStyleColor();
+        // spacing of the list: as much air as the height allows (15 keys, 4 headings,
+        // 3 gaps between the groups), closer on small screens
+        const int nGroups = (int)(sizeof(groups) / sizeof(groups[0]));
+        float navFix = nPages * ImGui::GetFrameHeight() * 1.3f + nGroups * ImGui::GetTextLineHeight();
+        int navGaps = nPages + nGroups - 1 + 3 * (nGroups - 1);
+        float navSp = (std::clamp)((std::floor)((ImGui::GetContentRegionAvail().y - navFix) / navGaps), 1.0f * style::uiScale, 5.0f * style::uiScale);
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, navSp));
         for (int oi = 0; oi < nPages; oi++) {
             int i = order[oi];
             for (const auto& g : groups) {
                 if (g.first != i) { continue; }
-                if (oi > 0) { ImGui::Spacing(); }
+                if (oi > 0) { ImGui::Dummy(ImVec2(0.0f, 2.0f * navSp)); }
                 ImGui::TextDisabled("%s", ui_text::T(g.caps));
             }
             if (dlgNavKey(ui_text::T(pages[i]), std::string("_inst_setp_") + std::to_string(i) + name, settingsPage == i)) { settingsPage = i; }
         }
+        ImGui::PopStyleVar();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
+        // line spacing per page: generous where the page has room, closer where it
+        // would not fit (small screens); measured on the previous frame
+        const int spPage = (std::max)(0, (std::min)(settingsPage, 14));
+        const float spMax = 8.0f * style::uiScale, spMin = 1.0f * style::uiScale;
+        float spY = setSpacing[spPage] > 0.0f ? setSpacing[spPage] : spMax;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
+        const float spTop = ImGui::GetCursorPosY();
+        const float spAvail = ImGui::GetContentRegionAvail().y;
         float w = ImGui::GetContentRegionAvail().x;
         TetraMeasSnapshot m = meas.get();
         switch (settingsPage) {
@@ -6976,10 +6992,7 @@ private:
             break;
         }
         case 1:
-            // long section of SDR++: closer lines so that it fits also on small screens
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 1.0f * style::uiScale));
             coreSection("Display", "Spectrum & waterfall", true);
-            ImGui::PopStyleVar();
             break;
         case 2:
             // the SDR itself: source, its own settings, IQ correction, offset,
@@ -7081,6 +7094,17 @@ private:
         case 11: drawModulesPage(); break;
         default: break;
         }
+        {
+            // rows on this page (about one frame height each) -> spacing that fills the height
+            float used = ImGui::GetCursorPosY() - spTop;
+            float rowH = ImGui::GetFrameHeight();
+            float rows = used / (rowH + spY);
+            if (rows >= 1.0f && spAvail > 0.0f) {
+                float fit = (spAvail * 0.98f) / rows - rowH;
+                setSpacing[spPage] = (std::clamp)((std::floor)(fit), spMin, spMax);
+            }
+        }
+        ImGui::PopStyleVar();
         ImGui::EndChild();
         dlgEnd();
     }
@@ -9734,6 +9758,7 @@ private:
     std::string instWorstText;
     bool settingsOpen = false;
     int settingsPage = 0;
+    float setSpacing[15] = {};   // line spacing per settings page (0: not measured yet)
     // main area of Monitor / Measure: 0 the view, 1 cell details, 2 events (softkeys)
     int instPage = 0;
     int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
