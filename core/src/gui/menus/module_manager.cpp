@@ -33,36 +33,37 @@ namespace module_manager_menu {
     void draw(void* ctx) {
         bool modified = false;
 
-        // Calculate delete button size and cell size
-        ImVec2 cellpad = ImGui::GetStyle().CellPadding;
-        float lheight = ImGui::GetTextLineHeight();
-        float cellWidth = lheight - (2.0f * cellpad.y);
-        float hdiff = cellpad.x - cellpad.y;
-        ImVec2 btnSize = ImVec2(lheight, lheight - 1);
-        ImVec2 textOff = ImVec2(3.0f * style::uiScale, -5.0f * style::uiScale);
-
+        // AIA: table in the analyzer style: name, type, switch, delete key; the "Menu"
+        // column only while the menu bar is in use (not with the analyzer view)
+        const bool menuCol = !gui::mainWindow.menuDisabled;
+        const float delW = ImGui::CalcTextSize("x").x + 2.0f * ImGui::GetStyle().FramePadding.x + 4.0f * style::uiScale;
         bool hidChanged = false;
-        if (ImGui::BeginTable("Module Manager Table", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, 260.0f * style::uiScale))) {
-            ImGui::TableSetupColumn("Name");
-            ImGui::TableSetupColumn("Type");
-            ImGui::TableSetupColumn("Menu", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed);
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, cellWidth);
-            ImGui::TableSetupScrollFreeze(5, 1);
+        const int nCols = menuCol ? 5 : 4;
+        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6.0f * style::uiScale, 3.0f * style::uiScale));
+        if (ImGui::BeginTable("Module Manager Table", nCols, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_BordersOuter | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                              ImVec2(0, (std::min)(260.0f * style::uiScale, (core::moduleManager.instances.size() + 1.0f) * (ImGui::GetFrameHeight() + 6.0f * style::uiScale) + 4.0f * style::uiScale)))) {
+            ImGui::TableSetupColumn("Instance");
+            ImGui::TableSetupColumn("Module");
+            if (menuCol) { ImGui::TableSetupColumn("Menu", ImGuiTableColumnFlags_WidthFixed); }
+            ImGui::TableSetupColumn("Running", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, delW);
+            ImGui::TableSetupScrollFreeze(nCols, 1);
             ImGui::TableHeadersRow();
 
             for (auto& [name, inst] : core::moduleManager.instances) {
                 ImGui::TableNextRow();
-
-                ImGui::TableSetColumnIndex(0);
+                int c = 0;
+                ImGui::TableSetColumnIndex(c++);
+                ImGui::AlignTextToFramePadding();
                 ImGui::TextUnformatted(name.c_str());
 
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextUnformatted(inst.module.info->name);
+                ImGui::TableSetColumnIndex(c++);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", inst.module.info->name);
 
                 // shown in the menu bar on the left
-                ImGui::TableSetColumnIndex(2);
-                {
+                if (menuCol) {
+                    ImGui::TableSetColumnIndex(c++);
                     bool shown = !gui::menu.isHidden(name);
                     if (ImGui::Checkbox(("##module_mgr_menu_" + name).c_str(), &shown)) {
                         if (shown) { gui::menu.hidden.erase(name); }
@@ -73,28 +74,26 @@ namespace module_manager_menu {
                 }
 
                 // enabled (running)
-                ImGui::TableSetColumnIndex(3);
+                ImGui::TableSetColumnIndex(c++);
                 {
                     bool en = inst.instance->isEnabled();
                     if (ImGui::Checkbox(("##module_mgr_on_" + name).c_str(), &en)) {
                         en ? inst.instance->enable() : inst.instance->disable();
                         modified = true;
                     }
-                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Module enabled"); }
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Module running"); }
                 }
 
-                ImGui::TableSetColumnIndex(4);
-                ImVec2 cpos = ImGui::GetCursorPos();
-                ImGui::SetCursorPos(ImVec2(cpos.x - hdiff, cpos.y + 1));
-                if (ImGui::Button(("##module_mgr_" + name).c_str(), btnSize)) {
+                ImGui::TableSetColumnIndex(c++);
+                if (ImGui::Button(("x##module_mgr_" + name).c_str(), ImVec2(-1.0f, 0.0f))) {
                     toBeRemoved = name;
                     confirmOpened = true;
                 }
-                ImGui::SetCursorPos(ImVec2(cpos.x + textOff.x, cpos.y + textOff.y));
-                ImGui::TextUnformatted("_");
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Delete this instance"); }
             }
             ImGui::EndTable();
         }
+        ImGui::PopStyleVar();
 
         if (ImGui::GenericDialog("module_mgr_confirm_", confirmOpened, GENERIC_DIALOG_BUTTONS_YES_NO, []() {
                 ImGui::Text("Deleting \"%s\". Are you sure?", toBeRemoved.c_str());
@@ -107,25 +106,23 @@ namespace module_manager_menu {
             ImGui::TextUnformatted(errorMessage.c_str());
         });
 
-        // Add module row with slightly different settings
-        if (ImGui::BeginTable("Module Manager Add Table", 3)) {
-            ImGui::TableSetupColumn("Name");
-            ImGui::TableSetupColumn("Type");
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, cellWidth + cellpad.x);
-            
-            ImGui::TableNextRow();
-
-            ImGui::TableSetColumnIndex(0);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x + cellpad.x);
-            ImGui::InputText("##module_mod_name", modName, 1000);
-
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x + cellpad.x);
+        // new instance: name, module, "Add" (rarely needed)
+        {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("New instance");
+            ImGui::SameLine();
+            const char* addTxt = "Add";
+            float addW = ImGui::CalcTextSize(addTxt).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+            float sp = ImGui::GetStyle().ItemSpacing.x;
+            float rest = ImGui::GetContentRegionAvail().x - addW - 2.0f * sp;
+            ImGui::SetNextItemWidth(rest * 0.5f);
+            ImGui::InputTextWithHint("##module_mod_name", "Name", modName, 1000);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(rest * 0.5f);
             ImGui::Combo("##module_mgr_type", &modTypeId, modTypesTxt.c_str());
-
-            ImGui::TableSetColumnIndex(2);
+            ImGui::SameLine();
             if (strlen(modName) == 0) { style::beginDisabled(); }
-            if (ImGui::Button("+##module_mgr_add_btn", ImVec2(btnSize.x, 0))) {
+            if (ImGui::Button("Add##module_mgr_add_btn", ImVec2(addW, 0))) {
                 if (!core::moduleManager.createInstance(modName, modTypes[modTypeId])) {
                     core::moduleManager.postInit(modName);
                     modified = true;
@@ -136,7 +133,6 @@ namespace module_manager_menu {
                 }
             }
             if (strlen(modName) == 0) { style::endDisabled(); }
-            ImGui::EndTable();
         }
 
         // Built-in menus that can be hidden from the menu bar
@@ -159,25 +155,24 @@ namespace module_manager_menu {
                 }
             }
         }
-        ImGui::TextDisabled("%s", gui::mainWindow.menuDisabled ? "Menu: only used by the classic layout. On: module running."
-                                                                : "Menu: shown in the menu bar on the left. On: module running.");
+        if (!gui::mainWindow.menuDisabled) { ImGui::TextDisabled("Menu: shown in the menu bar on the left. Running: module switched on."); }
 
-        // Sources offered in the 'Source' list
-        if (ImGui::TreeNode("Sources in the source list##module_mgr_src")) {
+        // Sources offered in the 'Source' list: two columns of switches
+        ImGui::Spacing();
+        style::sectionBar("Sources in the source list", "Supported by this edition");
+        {
             auto names = sourcemenu::allSourceNames();
-            for (size_t i = 0; i < names.size(); i++) {
-                bool shown = !sourcemenu::isSourceHidden(names[i]);
-                if (i > 0) {
-                    float w = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(names[i].c_str()).x;
-                    float x = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x;
-                    if (x + w <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) { ImGui::SameLine(); }
+            if (ImGui::BeginTable("##module_mgr_src_tbl", 2)) {
+                for (size_t i = 0; i < names.size(); i++) {
+                    ImGui::TableNextColumn();
+                    bool shown = !sourcemenu::isSourceHidden(names[i]);
+                    if (ImGui::Checkbox((names[i] + "##module_mgr_src_" + names[i]).c_str(), &shown)) {
+                        sourcemenu::setSourceHidden(names[i], !shown);
+                    }
                 }
-                if (ImGui::Checkbox((names[i] + "##module_mgr_src_" + names[i]).c_str(), &shown)) {
-                    sourcemenu::setSourceHidden(names[i], !shown);
-                }
+                ImGui::EndTable();
             }
-            ImGui::TextDisabled("Supported by this edition: RTL-SDR, PlutoSDR, Airspy, USRP, HackRF,\nBladeRF, LimeSDR, SDRplay, Spectran (and File for recordings).");
-            ImGui::TreePop();
+            ImGui::TextDisabled("Off: the source is not offered in the list (the module stays installed).");
         }
         if (hidChanged) {
             core::configManager.acquire();

@@ -6470,6 +6470,10 @@ private:
             for (const char* n : shownElsewhere) { if (opt.name == n) { skip = true; } }
             if (skip) { continue; }
             ModuleManager::Instance* inst = gui::menu.entryInstance(opt.name);
+            // the analogue receiver (NFM, AM, SSB ...) has no use in the analyzer: not offered here
+            // (it stays in the module table above; the DMR decoder needs it later)
+            auto mi = core::moduleManager.instances.find(opt.name);
+            if (opt.name == "Radio" || (mi != core::moduleManager.instances.end() && std::string(mi->second.module.info->name) == "radio")) { continue; }
             if (!ImGui::CollapsingHeader((opt.name + "##_inst_mod_" + name).c_str())) { continue; }
             ImGui::PushID(opt.name.c_str());
             if (inst) {
@@ -6999,6 +7003,9 @@ private:
         const float spMax = 8.0f * style::uiScale, spMin = 1.0f * style::uiScale;
         float spY = setSpacing[spPage] > 0.0f ? setSpacing[spPage] : spMax;
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
+        // one label column for the core and module rows (lists and sliders flush)
+        const float prevLabelCol = ImGui::GetLeftLabelColumn();
+        ImGui::SetLeftLabelColumn(ImGui::GetFontSize() * 9.5f);
         const float spTop = ImGui::GetCursorPosY();
         const float spAvail = ImGui::GetContentRegionAvail().y;
         float w = ImGui::GetContentRegionAvail().x;
@@ -7129,6 +7136,7 @@ private:
                 setSpacing[spPage] = (std::clamp)((std::floor)(fit), spMin, spMax);
             }
         }
+        ImGui::SetLeftLabelColumn(prevLabelCol);
         ImGui::PopStyleVar();
         ImGui::EndChild();
         dlgEnd();

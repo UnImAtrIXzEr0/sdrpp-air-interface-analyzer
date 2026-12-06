@@ -108,11 +108,20 @@ namespace style {
 }
 
 namespace ImGui {
+    // AIA: optional label column; > 0: the field after a label starts at this
+    // distance from the start of the line, so that fields and lists are flush
+    static float leftLabelColumn = 0.0f;
+    void SetLeftLabelColumn(float w) { leftLabelColumn = w; }
+    float GetLeftLabelColumn() { return leftLabelColumn; }
+
     void LeftLabel(const char* text) {
         float vpos = ImGui::GetCursorPosY();
+        float x0 = ImGui::GetCursorPosX();
         ImGui::SetCursorPosY(vpos + GImGui->Style.FramePadding.y);
         ImGui::TextUnformatted(text);
-        ImGui::SameLine();
+        float tw = ImGui::CalcTextSize(text).x + GImGui->Style.ItemSpacing.x;
+        if (leftLabelColumn > 0.0f && tw <= leftLabelColumn) { ImGui::SameLine(x0 + leftLabelColumn); }
+        else { ImGui::SameLine(); }
         ImGui::SetCursorPosY(vpos);
     }
 

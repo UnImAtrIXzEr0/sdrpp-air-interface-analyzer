@@ -301,14 +301,12 @@ namespace displaymenu {
         if (ImGui::Checkbox("Waterfall##_sdrpp", &showWaterfall)) {
             setWaterfallShown(showWaterfall);
         }
-        ImGui::SameLine();
         if (ImGui::Checkbox("FFT##_sdrpp", &showFFT)) {
             core::configManager.acquire();
             core::configManager.conf["showFFT"] = showFFT;
             core::configManager.release(true);
         }
-        ImGui::SameLine();
-        if (ImGui::Checkbox("Shadow##_sdrpp", &showFFTShadows)) {
+        if (ImGui::Checkbox("FFT shadow##_sdrpp", &showFFTShadows)) {
             core::configManager.acquire();
             core::configManager.conf["showFFTShadows"] = showFFTShadows;
             core::configManager.release(true);

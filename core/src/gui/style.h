@@ -31,5 +31,7 @@ namespace style {
 
 namespace ImGui {
     void LeftLabel(const char* text);
+    void SetLeftLabelColumn(float w);   // AIA: 0 = label directly before the field
+    float GetLeftLabelColumn();
     void FillWidth();
 }
