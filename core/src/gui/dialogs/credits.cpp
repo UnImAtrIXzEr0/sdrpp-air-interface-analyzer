@@ -16,7 +16,10 @@ namespace credits {
 
     void show() {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 20.0f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+        // AIA: frame and background of the measuring surface
+        ImGui::PushStyleColor(ImGuiCol_Border, ImGui::GetStyleColorVec4(ImGuiCol_Border));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
         ImVec2 dispSize = ImGui::GetIO().DisplaySize;
         ImVec2 center = ImVec2(dispSize.x / 2.0f, dispSize.y / 2.0f);
         ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
@@ -45,7 +48,7 @@ namespace credits {
         ImGui::Spacing();
 
         // Origin of the code, with authors and licences
-        ImGui::TextUnformatted("Origin");
+        style::sectionBar("Origin", "authors and licences");
         if (ImGui::BeginTable("##credits_origin", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn("Part");
             ImGui::TableSetupColumn("Authors / copyright holders");
@@ -73,6 +76,7 @@ namespace credits {
         ImGui::Spacing();
 
         // Original SDR++ credits, unchanged
+        style::sectionBar("SDR++", "credits of the original software");
         ImGui::TextUnformatted("SDR++ is brought to you by Alexandre Rouma (ON5RYZ) with the help of\n\n");
 
         ImGui::Columns(4, "CreditColumns", true);
@@ -113,7 +117,7 @@ namespace credits {
         ImGui::TextDisabled(EDITION_NAME " v" EDITION_VERSION " built " __DATE__ " " __TIME__ ".");
 
         ImGui::EndPopup();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(2);
     }
 }

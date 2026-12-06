@@ -542,6 +542,15 @@ namespace tw {
     inline float toggleKeyWidth() {
         return (std::max)(textWidth(toggleOffText()), textWidth(toggleOnText())) + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFontSize();
     }
+    // for ImGui::CheckboxOverride: every checkbox of the program as a switch
+    inline bool CheckboxAsToggle(const char* label, bool* v) { return Toggle(label, v, nullptr, nullptr); }
+    // for ImGui::RadioButtonOverride: a choice as a key, filled when selected
+    inline bool RadioAsKey(const char* label, bool active) {
+        if (active) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+        bool r = ImGui::Button(label);
+        if (active) { ImGui::PopStyleColor(); }
+        return r;
+    }
     // width of a switch with its label after it (no label column)
     inline float toggleWidth(const char* label) {
         return 2.0f * toggleKeyWidth() + 1.0f + ImGui::GetStyle().ItemSpacing.x + textWidth(label);
@@ -549,6 +558,17 @@ namespace tw {
     inline bool Toggle(const char* label, bool* v, const char* offTxt = nullptr, const char* onTxt = nullptr) {
         if (!offTxt) { offTxt = toggleOffText(); }
         if (!onTxt) { onTxt = toggleOnText(); }
+        // without a visible label (table cells): one key that shows the state
+        if (visibleLabel(label).empty() && formLabelW() <= 0.0f) {
+            ImGui::PushID(label);
+            bool on = *v;
+            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+            bool r = ImGui::Button(on ? onTxt : offTxt, ImVec2(toggleKeyWidth(), 0));
+            if (on) { ImGui::PopStyleColor(); }
+            ImGui::PopID();
+            if (r) { *v = !*v; }
+            return r;
+        }
         std::string l = visibleLabel(label);
         bool col = formLabelW() > 0.0f;
         RowLabel(label);

@@ -532,18 +532,22 @@ int glSleepTime = 0;
 
 void MainWindow::ShowLogWindow() {
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize * 0.8, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Log Console", &gui::mainWindow.logWindow)) {
+    // AIA: in the style of the measuring surface - header strip with keys instead of the title bar
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+    bool shown = ImGui::Begin("Log Console", &gui::mainWindow.logWindow, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse);
+    ImGui::PopStyleColor();
+    if (!shown) {
         ImGui::End();
         return;
     }
-
-    // As a specific feature guaranteed by the library, after calling Begin() the last Item represent the title bar.
-    // So e.g. IsItemHovered() will return true when hovering the title bar.
-    // Here we create a context menu only available from the title bar.
-    if (ImGui::BeginPopupContextItem()) {
-        if (ImGui::MenuItem("Close Console"))
-            gui::mainWindow.logWindow = false;
-        ImGui::EndPopup();
+    int key = style::headerStrip("Log console", nullptr, "Clear\0Close\0\0");
+    if (key == 0) {
+        flog::outMtx.lock();
+        flog::logRecords.clear();
+        flog::outMtx.unlock();
+    }
+    if (key == 1 || (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        gui::mainWindow.logWindow = false;
     }
 
 

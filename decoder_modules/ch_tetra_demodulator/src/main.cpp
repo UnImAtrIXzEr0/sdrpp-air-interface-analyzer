@@ -375,6 +375,9 @@ public:
         osmotetradecoder.setL3Callback(&TetraSubscriberTable::onL3, &subscribers);
         // decoded speech for the audio quality rating (DSP thread, see audio_quality_live.h)
         osmotetradecoder.setVoiceTap(&TetraDemodulatorModule::voiceTap, this);
+        // all checkboxes of the program (also SDR++ sections and source modules) as on/off switches
+        ImGui::CheckboxOverride = &tw::CheckboxAsToggle;
+        ImGui::RadioButtonOverride = &tw::RadioAsKey;
         
         // Audio must never stall the demodulator (see dsp/audio_decoupler.h)
         audioDecoupler.init(&osmotetradecoder.out, 4000);
@@ -412,6 +415,8 @@ public:
     }
 
     ~TetraDemodulatorModule() {
+        if (ImGui::CheckboxOverride == &tw::CheckboxAsToggle) { ImGui::CheckboxOverride = nullptr; }
+        if (ImGui::RadioButtonOverride == &tw::RadioAsKey) { ImGui::RadioButtonOverride = nullptr; }
         removePanels();
         gui::waterfall.onFFTRedraw.unbindHandler(&fftRedrawHandler);
         meas.stop();

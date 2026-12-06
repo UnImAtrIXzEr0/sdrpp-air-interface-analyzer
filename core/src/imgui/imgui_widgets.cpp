@@ -1074,8 +1074,19 @@ bool ImGui::ImageButton(ImTextureID user_texture_id, const ImVec2& size, const I
     return ImageButtonEx(id, user_texture_id, size, uv0, uv1, padding, bg_col, tint_col);
 }
 
+bool (*ImGui::CheckboxOverride)(const char* label, bool* v) = NULL;
+
 bool ImGui::Checkbox(const char* label, bool* v)
 {
+    // the override draws with buttons; the guard keeps a call back from it plain
+    static bool inOverride = false;
+    if (CheckboxOverride && !inOverride && !(GImGui->CurrentItemFlags & ImGuiItemFlags_MixedValue))
+    {
+        inOverride = true;
+        bool r = CheckboxOverride(label, v);
+        inOverride = false;
+        return r;
+    }
     ImGuiWindow* window = GetCurrentWindow();
     if (window->SkipItems)
         return false;
@@ -1180,8 +1191,18 @@ bool ImGui::CheckboxFlags(const char* label, ImU64* flags, ImU64 flags_value)
     return CheckboxFlagsT(label, flags, flags_value);
 }
 
+bool (*ImGui::RadioButtonOverride)(const char* label, bool active) = NULL;
+
 bool ImGui::RadioButton(const char* label, bool active)
 {
+    static bool inOverride = false;
+    if (RadioButtonOverride && !inOverride)
+    {
+        inOverride = true;
+        bool r = RadioButtonOverride(label, active);
+        inOverride = false;
+        return r;
+    }
     ImGuiWindow* window = GetCurrentWindow();
     if (window->SkipItems)
         return false;
