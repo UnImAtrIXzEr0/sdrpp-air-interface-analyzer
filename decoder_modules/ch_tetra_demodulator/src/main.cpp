@@ -1603,7 +1603,7 @@ private:
     void drawAfcGain(float menuWidth, const TetraMeasSnapshot& m) {
         ImVec4 good = tc::good();
         ImVec4 warn = tc::warn();
-        if (ImGui::Checkbox(CONCAT("AFC (follow carrier)##_tetra_afc_", name), &afcEnabled)) {
+        if (toggle(CONCAT("AFC (follow carrier)##_tetra_afc_", name), &afcEnabled)) {
             config.acquire();
             config.conf[name]["afc"] = afcEnabled;
             config.release(true);
@@ -1628,7 +1628,7 @@ private:
         }
 
         drawSdrAdvice(menuWidth);
-        if (ImGui::Checkbox(CONCAT("Lock VFO##_tetra_vfolock_", name), &vfoLocked)) {
+        if (toggle(CONCAT("Lock VFO##_tetra_vfolock_", name), &vfoLocked)) {
             config.acquire();
             config.conf[name]["vfoLocked"] = vfoLocked;
             config.release(true);
@@ -1657,7 +1657,7 @@ private:
         if (!snapStatus.empty()) { tw::SameTextDisabled("%s", snapStatus.c_str()); }
 
         SourceGainInterface* g = findGainInterface();
-        if (ImGui::Checkbox(CONCAT("Auto RF gain##_tetra_agc_", name), &autoGain)) {
+        if (toggle(CONCAT("Auto RF gain##_tetra_agc_", name), &autoGain)) {
             config.acquire();
             config.conf[name]["autoGain"] = autoGain;
             config.release(true);
@@ -2410,7 +2410,7 @@ private:
     // where the position of the drive test comes from: GPS mouse or the radio's GPS (PEI)
     void drawPositionSource(float menuWidth) {
         (void)menuWidth;
-        tw::TextDisabled("%s", ui_text::T("Position source"));
+        ImGui::Spacing(); instHeader(ui_text::T("Position source"), ImGui::GetContentRegionAvail().x);
         int ps = posSource;
         std::string seg = std::string(ui_text::T("GPS mouse")) + '\0' + ui_text::T("TETRA radio (PEI)") + '\0' + '\0';
         if (tw::Segmented(CONCAT("_tetra_possrc_", name), &ps, seg.c_str())) {
@@ -2454,9 +2454,9 @@ private:
 
     // SDS ping: a status message to an address (default: the radio's own ISSI, echo) every n seconds
     void drawPingSettings(float w) {
-        tw::TextDisabled("%s", ui_text::T("SDS ping (the radio transmits)"));
+        ImGui::Spacing(); instHeader(ui_text::T("SDS ping (the radio transmits)"), ImGui::GetContentRegionAvail().x);
         bool changed = false, save = false;
-        if (ImGui::Checkbox(ui_text::L("SDS ping on", "_tetra_ping_on_" + name).c_str(), &pingCfg.on)) { changed = true; }
+        if (toggle(ui_text::L("SDS ping on", "_tetra_ping_on_" + name).c_str(), &pingCfg.on)) { changed = true; }
         ImGui::SameLine();
         tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
         char tb[24];
@@ -2510,9 +2510,9 @@ private:
     // ---- messenger (text SDS over the radio, sds_msg.h / pei.h) ----
     // settings on the radio page
     void drawMsgSettings(float w) {
-        tw::TextDisabled("%s", ui_text::T("Messenger (text SDS; the radio transmits only when you send)"));
+        ImGui::Spacing(); instHeader(ui_text::T("Messenger (text SDS; the radio transmits only when you send)"), ImGui::GetContentRegionAvail().x);
         bool changed = false;
-        if (ImGui::Checkbox(ui_text::L("Messenger on", "_tetra_msg_on_" + name).c_str(), &msgCfg.on)) { changed = true; }
+        if (toggle(ui_text::L("Messenger on", "_tetra_msg_on_" + name).c_str(), &msgCfg.on)) { changed = true; }
         ImGui::SameLine();
         tw::TextDisabled("%s", ui_text::T("off after every start of the program"));
         tw::TextDisabled("%s", ui_text::T("While on, the radio passes received SDS to the program as well (+CTSP); the old setting is restored when it is switched off."));
@@ -2526,7 +2526,7 @@ private:
         }
         ImGui::SameLine();
         tw::TextDisabled("%s", ui_text::T("as in the codeplug (Display Parameters), usually 220"));
-        if (ImGui::Checkbox(ui_text::L("Save messages in the drive file", "_tetra_msg_log_" + name).c_str(), &msgLog)) {}
+        if (toggle(ui_text::L("Save messages in the drive file", "_tetra_msg_log_" + name).c_str(), &msgLog)) {}
         ImGui::SameLine();
         tw::TextDisabled("%s", ui_text::T("off after every start; otherwise messages are never written to logs or exports"));
         if (ImGui::Button(ui_text::L("Open messages", "_tetra_msg_open_" + name).c_str())) { msgOpen = true; }
@@ -2638,7 +2638,7 @@ private:
         tw::TextDisabled("%s", ui_text::T("New conversation"));
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint(CONCAT("##_tetra_msgnew_", name), ui_text::T("ISSI or GSSI"), msgNewBuf, sizeof(msgNewBuf), ImGuiInputTextFlags_CharsDecimal);
-        ImGui::Checkbox(ui_text::L("Group (GSSI)", "_tetra_msgnewg_" + name).c_str(), &msgNewGroup);
+        toggle(ui_text::L("Group (GSSI)", "_tetra_msgnewg_" + name).c_str(), &msgNewGroup);
         ImGui::SameLine();
         bool canOpen = strlen(msgNewBuf) > 0;
         if (!canOpen) { style::beginDisabled(); }
@@ -2787,7 +2787,7 @@ private:
         bool noRep = !tl || msgPeerGroup || hmd;
         if (noRep) { style::beginDisabled(); }
         bool rep = msgReport && !noRep;
-        if (ImGui::Checkbox(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; }
+        if (toggle(ui_text::L("Report", "_tetra_msgrep_" + name).c_str(), &rep)) { msgReport = rep; }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             ImGui::SetTooltip("%s", ui_text::T("Request a delivery report (off after every start).\nOnly if the receiving radio and the network send reports:\nwithout a report the cell or the radio may repeat the message."));
         }
@@ -2952,7 +2952,7 @@ private:
             }
             if (n == 0) { tw::TextDisabled("%s", ui_text::T(kind == 0 ? "no serial ports found" : "no TETRA radio found (USB mode PEI in the radio?)")); }
             ImGui::Separator();
-            ImGui::Checkbox(ui_text::L("Show all serial ports", std::string("_portsall_") + id + name).c_str(), &portsAll);
+            toggle(ui_text::L("Show all serial ports", std::string("_portsall_") + id + name).c_str(), &portsAll);
             ImGui::EndCombo();
         }
         if (tw::SameButton(ui_text::L("Rescan", std::string("_scan_") + id + name).c_str())) { ports = listPorts(); }
@@ -3030,7 +3030,7 @@ private:
     // TETRA radio on its PEI (EN 300 392-5): port, baud rate, connect and state
     void drawPeiConnect(float menuWidth) {
         bool running = pei.isRunning();
-        tw::TextDisabled("%s", ui_text::T("TETRA radio (PEI)"));
+        ImGui::Spacing(); instHeader(ui_text::T("TETRA radio (PEI)"), ImGui::GetContentRegionAvail().x);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Optional: registration state and location area of a TETRA radio\n"
                                                "(PEI, standard AT commands) are logged with the drive test.\n"
@@ -3097,7 +3097,7 @@ private:
     // measurement stream of the TETRA radio (second USB port): port, connect, level and identity
     void drawRadioStreamConnect(float menuWidth) {
         bool running = rstream.isRunning();
-        tw::TextDisabled("%s", ui_text::T("Radio measurement stream"));
+        ImGui::Spacing(); instHeader(ui_text::T("Radio measurement stream"), ImGui::GetContentRegionAvail().x);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Optional: received level and C1 as measured by the TETRA radio itself,\n"
                                                "from its measurement stream (test mode, second USB port).\n"
@@ -3228,7 +3228,7 @@ private:
     // ---------------- Constellation & floating windows ----------------
 
     void drawConstellationOptions(const char* suffix) {
-        if (ImGui::Checkbox(CONCAT(std::string("8 points (pi/4)##_tetra_c8") + suffix + "_", name), &constellation8)) {
+        if (toggle(CONCAT(std::string("8 points (pi/4)##_tetra_c8") + suffix + "_", name), &constellation8)) {
             config.acquire();
             config.conf[name]["constellation8"] = constellation8;
             config.release(true);
@@ -3697,7 +3697,7 @@ private:
             }
             ImGui::SameLine();
             if (ImGui::SmallButton(CONCAT("Add##_ll_addb_", name)) && listenAddSsi > 0 && listenAddSsi <= 0xFFFFFF) { listenAddEnd(listenAddSsi, listenAddGroup); }
-            if (ImGui::Checkbox(CONCAT("Other calls when no listed one is active##_ll_oth_", name), &listenOthers)) { saveListen(); }
+            if (toggle(CONCAT("Other calls when no listed one is active##_ll_oth_", name), &listenOthers)) { saveListen(); }
             ImGui::EndPopup();
         }
         // instrument view: the softkey "Mute encrypted" does this
@@ -3946,7 +3946,7 @@ private:
         if (stationsOn && decoder_mode == 0) {
             ImGui::SameLine();
             bool b = tileBottom;
-            if (ImGui::Checkbox(CONCAT("Stations below##_tile_bottom_", name), &b)) {
+            if (toggle(CONCAT("Stations below##_tile_bottom_", name), &b)) {
                 if (b) { removeFromTiles(S_SUBS); if (subsDetached) { setDetached(S_SUBS, false); } }
                 tileBottom = b;
                 saveTiles();
@@ -4780,6 +4780,9 @@ private:
         ImGui::EndChild();
     }
     void drawInstSide() {
+        // texts of the on/off switches in the user's language (also in the views)
+        tw::toggleOffText() = ui_text::T("Off");
+        tw::toggleOnText() = ui_text::T("On");
         // windows whose content does not fit (would scroll) in the last frame: the
         // instrument view has none (checked by the headless test, "inst state")
         {
@@ -6164,7 +6167,7 @@ private:
     // stations list, name lists and the stations CSV: only for own or amateur
     // radio networks (subscriber identities)
     void drawStationsSwitch() {
-        if (ImGui::Checkbox(ui_text::L("Stations list and name lookup", "_tetra_stations_" + name).c_str(), &stationsOn)) {
+        if (toggle(ui_text::L("Stations list and name lookup", "_tetra_stations_" + name).c_str(), &stationsOn)) {
             config.acquire(); config.conf[name]["stationsOn"] = stationsOn; config.release(true);
         }
         if (ImGui::IsItemHovered()) {
@@ -6198,7 +6201,7 @@ private:
             ImGui::PushID(opt.name.c_str());
             if (inst) {
                 bool en = inst->isEnabled();
-                if (ImGui::Checkbox(ui_text::L("Enabled", "_inst_mod_en_" + opt.name).c_str(), &en)) {
+                if (toggle(ui_text::L("Enabled", "_inst_mod_en_" + opt.name).c_str(), &en)) {
                     // same as the checkbox in the menu header
                     if (!en && core::configManager.conf["moduleInstances"].contains(opt.name)) {
                         core::configManager.acquire();
@@ -6426,16 +6429,108 @@ private:
         ImGui::End();
     }
 
+    // ---- dialogs in the style of the measuring surface ----
+    // No window title bar: a header strip like the section headers with the
+    // title (and where in it the user is) and softkeys on the right; window,
+    // fields and keys in the colours of the measuring surface. Also applied to
+    // the SDR++ sections shown inside (colours and frames only).
+    int dlgColors = 0, dlgVars = 0;
+    void dlgPushStyle() {
+        ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+        ImVec4 key = ImGui::GetStyleColorVec4(ImGuiCol_Button);
+        ImVec4 fr = ImVec4(bg.x * 0.6f + key.x * 0.4f, bg.y * 0.6f + key.y * 0.4f, bg.z * 0.6f + key.z * 0.4f, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, bg);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, fr);
+        ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, ImVec4(0.0f, 0.0f, 0.0f, 0.55f));
+        ImGui::PushStyleColor(ImGuiCol_ResizeGrip, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+        // collapsible sections like the keys, not in the accent colour
+        ImGui::PushStyleColor(ImGuiCol_Header, key);
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImGui::GetStyleColorVec4(ImGuiCol_ButtonHovered));
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        dlgColors = 8;
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        dlgVars = 5;
+    }
+    void dlgPopStyle() {
+        ImGui::PopStyleColor(dlgColors);
+        ImGui::PopStyleVar(dlgVars);
+        dlgColors = dlgVars = 0;
+    }
+    // header strip; returns 1 when "Close" was pressed, 2 for "Manual"
+    int dlgHeader(const char* title, const char* where, bool manual) {
+        float w = ImGui::GetContentRegionAvail().x;
+        float h = (std::max)(ImGui::GetFrameHeight() * 1.3f, 30.0f * style::uiScale);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg));
+        float ty = p.y + (h - ImGui::GetTextLineHeight()) * 0.5f;
+        float x = p.x + ImGui::GetStyle().FramePadding.x;
+        dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_Text), title);
+        if (where && *where) {
+            x += ImGui::CalcTextSize(title).x + ImGui::GetFontSize();
+            dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_TextDisabled), where);
+        }
+        const char* tClose = ui_text::T("Close");
+        const char* tMan = ui_text::T("Manual");
+        float pad = ImGui::GetStyle().FramePadding.x * 2.0f;
+        float bwC = ImGui::CalcTextSize(tClose).x + 2.0f * pad;
+        float bwM = manual ? ImGui::CalcTextSize(tMan).x + 2.0f * pad : 0.0f;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
+        float bh = h - 4.0f * style::uiScale;
+        int r = 0;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - bwC - (manual ? bwM + sp : 0.0f) - 2.0f * style::uiScale, p.y + 2.0f * style::uiScale));
+        if (manual) {
+            if (ImGui::Button((std::string(tMan) + "##_dlg_man_" + name).c_str(), ImVec2(bwM, bh))) { r = 2; }
+            ImGui::SameLine();
+        }
+        if (ImGui::Button((std::string(tClose) + "##_dlg_close_" + name).c_str(), ImVec2(bwC, bh))) { r = 1; }
+        if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { r = 1; }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + ImGui::GetStyle().ItemSpacing.y));
+        return r;
+    }
+    // modal dialog; false: not open (nothing to end)
+    bool dlgBegin(const char* id, ImVec2 size) {
+        ImVec2 vs = ImGui::GetMainViewport()->Size;
+        ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
+        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        dlgPushStyle();
+        if (!ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar)) { dlgPopStyle(); return false; }
+        return true;
+    }
+    void dlgEnd() {
+        ImGui::EndPopup();
+        dlgPopStyle();
+    }
+    // on/off switch of the dialogs (instead of a checkbox)
+    static bool toggle(const char* label, bool* v) { return tw::Toggle(label, v); }
+    // note at the right end of a dialog row (norm, file name)
+    void dlgNote(const char* txt) {
+        float tw_ = ImGui::CalcTextSize(txt).x;
+        ImGui::SameLine((std::max)(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - tw_ - ImGui::GetStyle().FramePadding.x));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", txt);
+    }
+    // left page list as softkeys with group headings in capitals
+    bool dlgNavKey(const char* label, const std::string& id, bool on) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
+        if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+        bool r = ImGui::Button((std::string(label) + "###" + id).c_str(), ImVec2(-1.0f, ImGui::GetFrameHeight() * 1.15f));
+        if (on) { ImGui::PopStyleColor(); }
+        ImGui::PopStyleVar();
+        return r;
+    }
+
     void drawSettingsDialog() {
         if (settingsOpen) { ImGui::OpenPopup(CONCAT("###_inst_settings_", name)); settingsOpen = false; }
         ImVec2 vs = ImGui::GetMainViewport()->Size;
         // nearly the full window height: the pages fit without scrolling also on small screens
-        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.94f), ImGuiCond_Appearing);
-        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-        bool open = true;
-        std::string title = std::string(ui_text::T("Settings")) + "###_inst_settings_" + name;
-        if (!ImGui::BeginPopupModal(title.c_str(), &open)) { return; }
-        if (settingsCloseReq.exchange(false)) { ImGui::CloseCurrentPopup(); }
+        ImVec2 size((std::min)(vs.x * 0.9f, 1000.0f * style::uiScale), vs.y * 0.94f);
+        if (!dlgBegin(CONCAT("###_inst_settings_", name), size)) { return; }
         // pages short enough for the dialog without scrolling (also at 1366 x 768)
         // in groups: the device, the measurement, the application (TETRA), rarely needed
         static const char* pages[] = { "Display & operation", "Spectrum & waterfall", "SDR", "Audio & recording", "Station & time",
@@ -6444,23 +6539,33 @@ private:
                                        "Modules", "GPS receiver", "TETRA radio", "Audio quality" };
         // order in the list (GPS and radio beside the SDR); the numbers stay those of the remote control
         static const int order[] = { 0, 1, 2, 12, 13, 3, 4, 5, 6, 14, 7, 8, 9, 10, 11 };
-        static const struct { int first; const char* title; } groups[] = { { 0, "Device" }, { 5, "Measurement" }, { 8, "Application TETRA" }, { 11, "Advanced" } };
+        static const struct { int first; const char* title; const char* caps; } groups[] = { { 0, "Device", "DEVICE" }, { 5, "Measurement", "MEASUREMENT" },
+                                                                             { 8, "Application TETRA", "APPLICATION TETRA" }, { 11, "Advanced", "ADVANCED" } };
         const int nPages = (int)(sizeof(order) / sizeof(order[0]));
+        // where in the dialog: group and page
+        int curOi = 0;
+        while (curOi < nPages && order[curOi] != settingsPage) { curOi++; }
+        const char* curGroup = "";
+        for (int oi = 0; oi <= curOi && oi < nPages; oi++) {
+            for (const auto& g : groups) { if (g.first == order[oi]) { curGroup = g.title; } }
+        }
+        std::string where = std::string(ui_text::T(curGroup)) + "  >  " + ui_text::T(pages[(std::max)(0, (std::min)(settingsPage, 14))]);
+        int hr = dlgHeader(ui_text::T("Settings"), where.c_str(), true);
+        if (hr == 2) { openManual(); }
+        if (hr == 1 || settingsCloseReq.exchange(false)) { ImGui::CloseCurrentPopup(); }
         float navW = (std::max)(190.0f * style::uiScale, ImGui::GetFontSize() * 14.0f);
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
         ImGui::BeginChild(CONCAT("##_inst_set_nav_", name), ImVec2(navW, 0), true);
+        ImGui::PopStyleColor();
         for (int oi = 0; oi < nPages; oi++) {
             int i = order[oi];
             for (const auto& g : groups) {
                 if (g.first != i) { continue; }
                 if (oi > 0) { ImGui::Spacing(); }
-                ImGui::TextDisabled("%s", ui_text::T(g.title));
+                ImGui::TextDisabled("%s", ui_text::T(g.caps));
             }
-            if (ImGui::Selectable(ui_text::L(pages[i], std::string("_inst_setp_") + std::to_string(i) + name).c_str(), settingsPage == i)) { settingsPage = i; }
+            if (dlgNavKey(ui_text::T(pages[i]), std::string("_inst_setp_") + std::to_string(i) + name, settingsPage == i)) { settingsPage = i; }
         }
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-        if (ImGui::Button((std::string(ui_text::T("Manual")) + "##_inst_set_manual_" + name).c_str(), ImVec2(-1.0f, 0.0f))) { openManual(); }
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
@@ -6551,7 +6656,7 @@ private:
         case 12:
             drawPositionSource(w);
             ImGui::Separator();
-            tw::TextDisabled("%s", ui_text::T("GPS mouse (NMEA)"));
+            ImGui::Spacing(); instHeader(ui_text::T("GPS mouse (NMEA)"), ImGui::GetContentRegionAvail().x);
             drawGpsConnect(w);
             break;
         case 13: drawRadioPage(w); break;
@@ -6571,7 +6676,7 @@ private:
         default: break;
         }
         ImGui::EndChild();
-        ImGui::EndPopup();
+        dlgEnd();
     }
 
     void drawConstellation(float width) {
@@ -6611,7 +6716,7 @@ private:
     }
 
     void drawOffsetCompCheckbox(const char* suffix = "") {
-        if (ImGui::Checkbox(CONCAT(std::string("Remove I/Q offset##_tetra_ccomp_") + suffix, name), &compOriginOffset)) {
+        if (toggle(CONCAT(std::string("Remove I/Q offset##_tetra_ccomp_") + suffix, name), &compOriginOffset)) {
             config.acquire();
             config.conf[name]["compOriginOffset"] = compOriginOffset;
             config.release(true);
@@ -7058,7 +7163,7 @@ private:
 
     void drawTxAnalysis(float menuWidth) {
         // instrument view: softkeys "Analysis" and "Channel raster"
-        if (!instUi && ImGui::Checkbox(CONCAT("25 kHz channel raster in the spectrum##_tetra_raster_", name), &chanRaster)) {
+        if (!instUi && toggle(CONCAT("25 kHz channel raster in the spectrum##_tetra_raster_", name), &chanRaster)) {
             config.acquire();
             config.conf[name]["chanRaster"] = chanRaster;
             config.release(true);
@@ -7068,7 +7173,7 @@ private:
                               "the own channel and the adjacent channels (ACP measurement).\n"
                               "Smoothing of the spectrum: Display menu -> FFT Smoothing.");
         }
-        if (!instUi && ImGui::Checkbox(CONCAT("Run analysis (250 kHz tap)##_tetra_txarun_", name), &txaRun)) { saveTxaConfig(); }
+        if (!instUi && toggle(CONCAT("Run analysis (250 kHz tap)##_tetra_txarun_", name), &txaRun)) { saveTxaConfig(); }
         if (!instUi && ImGui::IsItemHovered()) {
             ImGui::SetTooltip("250 kHz wide tap around the TETRA channel (288 kS/s, not shown on the waterfall).\n"
                               "Shared with modulation accuracy and multipath: one tap at the full SDR\n"
@@ -7203,7 +7308,7 @@ private:
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)"); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz, BS 1-3 / MS 1, 1L##_tetra_lp4_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -70.0f; ch = true; }
             if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3 with note 1: -55 / -65 / -70 dBc"); }
-            ch |= ImGui::Checkbox(CONCAT("Transmit power known##_tetra_txapk_", name), &txaPowerKnown);
+            ch |= toggle(CONCAT("Transmit power known##_tetra_txapk_", name), &txaPowerKnown);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("TS 100 394-1 7.1.3.2: no requirement below -36 dBm. The limit becomes\n"
                                   "max(limit, -36 dBm - transmit power), e.g. -66 dBc for 1 W (30 dBm).\n"
@@ -8038,13 +8143,23 @@ private:
 
     void drawAqSettings(float w) {
         (void)w;
+        float fw = ImGui::GetContentRegionAvail().x;
+        instHeader(ui_text::T("Rating"), fw, ui_text::T("only the call being played"));
+        tw::formLabelW() = ImGui::GetFontSize() * 17.0f;
         bool on = aqLive.enabled();
-        if (ImGui::Checkbox(ui_text::L("Rate the audio quality (only the call being played)", "_aq_en_" + name).c_str(), &on)) { aqLive.setEnabled(on); saveAqConfig(); }
-        if (ImGui::Checkbox(ui_text::L("Show recommendations", "_aq_rec_" + name).c_str(), &aqRecommend)) { saveAqConfig(); }
-        if (ImGui::Checkbox(ui_text::L("Write one line per transmission to the CSV log (<log>_audio_quality.csv)", "_aq_csv_" + name).c_str(), &aqCsv)) { saveAqConfig(); }
-        tw::TextDisabled("%s", ui_text::T("Nominal level -20 dBm0 +-4 dB (ETSI TS 100 392-16 7.4, fixed); provisional below 10 s of speech."));
+        if (toggle(ui_text::L("Rate the audio quality", "_aq_en_" + name).c_str(), &on)) { aqLive.setEnabled(on); saveAqConfig(); }
+        if (toggle(ui_text::L("Show recommendations", "_aq_rec_" + name).c_str(), &aqRecommend)) { saveAqConfig(); }
+        if (toggle(ui_text::L("CSV log per transmission", "_aq_csv_" + name).c_str(), &aqCsv)) { saveAqConfig(); }
+        dlgNote("<log>_audio_quality.csv");
+        tw::RowLabel(ui_text::T("Nominal level"));
+        ImGui::TextColored(tc::val(), "-20 dBm0 +-4 dB");
+        dlgNote("ETSI TS 100 392-16 7.4");
+        tw::RowLabel(ui_text::T("Provisional below"));
+        ImGui::TextColored(tc::val(), "%s", ui_text::T("10 s of speech"));
+        dlgNote("TS 100 392-16 7.7.2");
+        tw::formLabelW() = 0.0f;
         ImGui::Spacing();
-        instHeader(ui_text::T("Device types (for device hints)"), ImGui::GetContentRegionAvail().x);
+        instHeader(ui_text::T("Device types"), ImGui::GetContentRegionAvail().x, ui_text::T("for device hints"));
         // rows: entered types and talkers seen
         std::vector<uint32_t> rows;
         for (auto& d : aqLive.deviceOf) { rows.push_back(d.first); }
@@ -8055,14 +8170,15 @@ private:
         if (ImGui::BeginTable(CONCAT("##_aq_dev_", name), 4, ImGuiTableFlags_SizingFixedFit)) {
             ImGui::TableSetupColumn("ISSI");
             ImGui::TableSetupColumn(ui_text::T("Device type (list or free text)"));
-            ImGui::TableSetupColumn(ui_text::T("Hints"));
+            ImGui::TableSetupColumn(ui_text::T("Basis of the hints"));
             ImGui::TableSetupColumn("");
             ImGui::TableHeadersRow();
             for (uint32_t issi : rows) {
                 ImGui::PushID((int)issi);
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::Text("%s", aqTalkerName(issi).c_str());
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(tc::val(), "%s", aqTalkerName(issi).c_str());
                 ImGui::TableNextColumn();
                 std::string cur = aqLive.device(issi);
                 char buf[40];
@@ -8083,9 +8199,14 @@ private:
                     ImGui::EndCombo();
                 }
                 ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", ui_text::T(aqBasisText(audio_quality::deviceBasis(cur))));
+                {
+                    int b = audio_quality::deviceBasis(cur);
+                    ImVec4 bc = b == audio_quality::BASIS_MEASURED ? tc::good() : b == audio_quality::BASIS_MANUAL ? tc::warn() : tc::grey();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextColored(bc, "%s", ui_text::T(aqBasisText(b)));
+                }
                 ImGui::TableNextColumn();
-                if (!cur.empty() && ImGui::SmallButton("x")) { removeIssi = issi; }
+                if (!cur.empty() && ImGui::Button("x")) { removeIssi = issi; }
                 ImGui::PopID();
             }
             ImGui::EndTable();

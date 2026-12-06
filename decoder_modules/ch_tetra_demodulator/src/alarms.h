@@ -116,7 +116,7 @@ public:
     // settings GUI; returns true when changed
     static bool draw(const std::string& id, float width, TetraAlarmSettings& st, bool calibrated) {
         bool ch = false;
-        ch |= ImGui::Checkbox(("Monitor limits##_al_en_" + id).c_str(), &st.enabled);
+        ch |= tw::Toggle(("Monitor limits##_al_en_" + id).c_str(), &st.enabled);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Alarms and their end are written to the event log (and the CSV events\n"
                               "file while logging). A condition must last the hold time first.");
@@ -124,7 +124,7 @@ public:
         if (!st.enabled) { style::beginDisabled(); }
         float w = 80.0f * style::uiScale;
         auto row = [&](const char* label, bool* on, float* v, float step, const char* fmt) {
-            ch |= ImGui::Checkbox((std::string(label) + "##_al_" + label + id).c_str(), on);
+            ch |= tw::Toggle((std::string(label) + "##_al_" + label + id).c_str(), on);
             if (v) {
                 tw::SameLineFor(w);
                 ImGui::SetNextItemWidth(w);
@@ -140,9 +140,9 @@ public:
         row("Samples lost (overflow / slip)", &st.lossOn, nullptr, 0, nullptr);
         ImGui::SetNextItemWidth(w);
         if (ImGui::InputInt(("Hold time (s)##_al_hold_" + id).c_str(), &st.holdS, 1, 5)) { st.holdS = std::clamp(st.holdS, 1, 600); ch = true; }
-        ch |= ImGui::Checkbox(("Start CSV log on alarm##_al_log_" + id).c_str(), &st.autoLog);
+        ch |= tw::Toggle(("Start CSV log on alarm##_al_log_" + id).c_str(), &st.autoLog);
 #ifdef _WIN32
-        ch |= ImGui::Checkbox(("Sound##_al_beep_" + id).c_str(), &st.beep);
+        ch |= tw::Toggle(("Sound##_al_beep_" + id).c_str(), &st.beep);
 #endif
         if (!st.enabled) { style::endDisabled(); }
         return ch;
