@@ -245,8 +245,15 @@ namespace dsp {
             return outCount;
         }
 
+        // Tap for the decoded speech (audio quality analysis): called in the DSP
+        // thread with the 16 bit PCM of one slot (2 x 240 samples, 8 kHz) and the
+        // BFI of both 30 ms frames. Set it before start(), or clear it before stop().
+        typedef void (*voice_tap_t)(void* ctx, const int16_t* pcm, int count, const int16_t* bfi);
+        void setVoiceTap(voice_tap_t cb, void* ctx) { voiceTapCtx = ctx; voiceTap = cb; }
+
         static void put_voice_data(void* ctx, int count, int16_t* data) {
             osmotetradec* _this = (osmotetradec*) ctx;
+            if (_this->voiceTap) { _this->voiceTap(_this->voiceTapCtx, data, count, _this->tms->voice_bfi); }
 
             volk_16i_s32f_convert_32f(_this->conv_data, data, 32768.0f, count);
             if(_this->out_tmp_buff.getWritable(false) >= count) {
@@ -260,6 +267,8 @@ private:
         struct tetra_rx_state *trs = NULL;
         struct tetra_mac_state *tms = NULL;
         float *conv_data = NULL;
+        voice_tap_t voiceTap = NULL;
+        void* voiceTapCtx = NULL;
         buffer::RingBuffer<float> out_tmp_buff;
         static const int UNPACK_BUF_BITS = 8192;
         uint8_t unpacked_bits_buf[UNPACK_BUF_BITS];
