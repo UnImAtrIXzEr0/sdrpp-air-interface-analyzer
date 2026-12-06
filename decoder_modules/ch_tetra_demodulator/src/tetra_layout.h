@@ -528,11 +528,14 @@ namespace tw {
     inline void RowLabel(const char* label) {
         std::string l = visibleLabel(label);
         if (formLabelW() <= 0.0f) { return; }
+        float x0 = ImGui::GetCursorPosX();
         ImGui::AlignTextToFramePadding();
         ImGui::PushStyleColor(ImGuiCol_Text, labelColor());
         ImGui::TextUnformatted(l.c_str());
         ImGui::PopStyleColor();
-        ImGui::SameLine(formLabelW());
+        // a label longer than the column (or after other items) pushes the control right
+        if (x0 + textWidth(l.c_str()) + ImGui::GetStyle().ItemSpacing.x <= formLabelW()) { ImGui::SameLine(formLabelW()); }
+        else { ImGui::SameLine(); }
     }
     // On/off switch for dialogs (instead of a checkbox): "Off | On" as joined
     // keys; with a label column the label stands left of it, otherwise right
@@ -559,7 +562,7 @@ namespace tw {
         if (!offTxt) { offTxt = toggleOffText(); }
         if (!onTxt) { onTxt = toggleOnText(); }
         // without a visible label (table cells): one key that shows the state
-        if (visibleLabel(label).empty() && formLabelW() <= 0.0f) {
+        if (visibleLabel(label).empty()) {
             ImGui::PushID(label);
             bool on = *v;
             if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }

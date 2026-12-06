@@ -371,18 +371,20 @@ namespace displaymenu {
         }
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Time constant of the spectrum averaging (0.05 ... 60 s)"); }
         {
-            // keys first, then what they choose (same layout as the switches)
+            // label in the label column, then the two keys and what they mean
             bool newPower = fftAvgPower;
-            if (ImGui::RadioButton("Power##_sdrpp_avg_pow", fftAvgPower)) { newPower = true; }
-            ImGui::SameLine(0.0f, 0.0f);
-            if (ImGui::RadioButton("Log (dB)##_sdrpp_avg_log", !fftAvgPower)) { newPower = false; }
-            ImGui::SameLine();
-            ImGui::TextUnformatted("Averaging of (power: correct levels; dB values: noise about 2.5 dB low)");
+            ImGui::LeftLabel("Averaging of");
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("What the spectrum averaging averages.\n"
                                   "Power: the power - correct levels, use this for comparisons.\n"
                                   "Log (dB): the dB values - noise reads about 2.5 dB too low.");
             }
+            if (ImGui::RadioButton("Power##_sdrpp_avg_pow", fftAvgPower)) { newPower = true; }
+            ImGui::SameLine(0.0f, 1.0f);
+            if (ImGui::RadioButton("Log (dB)##_sdrpp_avg_log", !fftAvgPower)) { newPower = false; }
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("power: correct levels; dB values: noise about 2.5 dB low");
             if (newPower != fftAvgPower) {
                 fftAvgPower = newPower;
                 updateFFTSpeeds();

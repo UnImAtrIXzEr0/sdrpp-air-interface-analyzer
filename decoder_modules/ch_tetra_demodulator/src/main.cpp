@@ -6589,8 +6589,9 @@ private:
         }
         char buf[128];
         snprintf(buf, sizeof(buf), "%s", voiceRecGroups.c_str());
+        ImGui::LeftLabel(ui_text::T("Only these groups (GSSI)"));
         ImGui::SetNextItemWidth(220.0f * style::uiScale);
-        if (ImGui::InputTextWithHint(ui_text::L("Only these groups (GSSI)", "_inst_voicegroups_" + name).c_str(), ui_text::T("all calls"), buf, sizeof(buf))) {
+        if (ImGui::InputTextWithHint(("##_inst_voicegroups_" + name).c_str(), ui_text::T("all calls"), buf, sizeof(buf))) {
             setVoiceRecGroups(buf);
         }
         if (ImGui::IsItemDeactivatedAfterEdit()) { saveVoiceRec(); }
@@ -6925,7 +6926,7 @@ private:
     // label column for the rows of one block (in em); restored at the end of the scope
     struct FormScope {
         float prev;
-        explicit FormScope(float em) : prev(tw::formLabelW()) { tw::formLabelW() = ImGui::GetFontSize() * em; }
+        explicit FormScope(float em) : prev(tw::formLabelW()) { if (prev <= 0.0f) { tw::formLabelW() = ImGui::GetFontSize() * em; } }   // the settings dialog sets one column for all pages
         ~FormScope() { tw::formLabelW() = prev; }
     };
     // note at the right end of a dialog row (norm, file name)
@@ -7005,7 +7006,11 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
         // one label column for the core and module rows (lists and sliders flush)
         const float prevLabelCol = ImGui::GetLeftLabelColumn();
-        ImGui::SetLeftLabelColumn(ImGui::GetFontSize() * 9.5f);
+        // and the switches: label left in the same column, switch right of it
+        const float labelCol = ImGui::GetFontSize() * 16.0f;
+        ImGui::SetLeftLabelColumn(labelCol);
+        const float prevFormCol = tw::formLabelW();
+        tw::formLabelW() = ImGui::GetCursorPosX() + labelCol;
         const float spTop = ImGui::GetCursorPosY();
         const float spAvail = ImGui::GetContentRegionAvail().y;
         float w = ImGui::GetContentRegionAvail().x;
@@ -7015,8 +7020,9 @@ private:
             tw::TextDisabled("%s", ui_text::T("Rarely needed settings - not needed in operation"));
             ImGui::Spacing();
             int lang = ui_text::lang();
+            ImGui::LeftLabel(ui_text::T("Language"));
             ImGui::SetNextItemWidth(200.0f * style::uiScale);
-            if (ImGui::Combo(ui_text::L("Language", "_inst_lang_" + name).c_str(), &lang, "English\0Deutsch\0")) {
+            if (ImGui::Combo(("##_inst_lang_" + name).c_str(), &lang, "English\0Deutsch\0")) {
                 ui_text::lang() = lang;
                 saveInstConfig();
             }
@@ -7137,6 +7143,7 @@ private:
             }
         }
         ImGui::SetLeftLabelColumn(prevLabelCol);
+        tw::formLabelW() = prevFormCol;
         ImGui::PopStyleVar();
         ImGui::EndChild();
         dlgEnd();
@@ -8622,7 +8629,8 @@ private:
         (void)w;
         float fw = ImGui::GetContentRegionAvail().x;
         instHeader(ui_text::T("Rating"), fw, ui_text::T("only the call being played"));
-        tw::formLabelW() = ImGui::GetFontSize() * 17.0f;
+        const float prevCol = tw::formLabelW();
+        if (prevCol <= 0.0f) { tw::formLabelW() = ImGui::GetFontSize() * 17.0f; }
         bool on = aqLive.enabled();
         if (toggle(ui_text::L("Rate the audio quality", "_aq_en_" + name).c_str(), &on)) { aqLive.setEnabled(on); saveAqConfig(); }
         if (toggle(ui_text::L("Show recommendations", "_aq_rec_" + name).c_str(), &aqRecommend)) { saveAqConfig(); }
@@ -8634,7 +8642,7 @@ private:
         tw::RowLabel(ui_text::T("Provisional below"));
         ImGui::TextColored(tc::val(), "%s", ui_text::T("10 s of speech"));
         dlgNote("TS 100 392-16 7.7.2");
-        tw::formLabelW() = 0.0f;
+        tw::formLabelW() = prevCol;
         ImGui::Spacing();
         instHeader(ui_text::T("Device types"), ImGui::GetContentRegionAvail().x, ui_text::T("for device hints"));
         // rows: entered types and talkers seen

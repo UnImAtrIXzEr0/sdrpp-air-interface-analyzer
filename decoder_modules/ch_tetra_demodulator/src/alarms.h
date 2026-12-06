@@ -119,7 +119,7 @@ public:
         bool ch = false;
         // rows "label | on/off | limit" like the measurement table
         float prevCol = tw::formLabelW();
-        tw::formLabelW() = ImGui::GetFontSize() * 15.0f;
+        if (prevCol <= 0.0f) { tw::formLabelW() = ImGui::GetFontSize() * 15.0f; }   // in the settings dialog: its column
         ch |= tw::Toggle(ui_text::L("Monitor limits", "_al_en_" + id).c_str(), &st.enabled);
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Alarms and their end are written to the event log (and the CSV events\n"
