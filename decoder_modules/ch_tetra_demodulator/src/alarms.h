@@ -13,6 +13,7 @@
 #include <gui/style.h>
 #include "tetra_colors.h"
 #include "tetra_layout.h"
+#include "ui_text.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -119,15 +120,15 @@ public:
         // rows "label | on/off | limit" like the measurement table
         float prevCol = tw::formLabelW();
         tw::formLabelW() = ImGui::GetFontSize() * 15.0f;
-        ch |= tw::Toggle(("Monitor limits##_al_en_" + id).c_str(), &st.enabled);
+        ch |= tw::Toggle(ui_text::L("Monitor limits", "_al_en_" + id).c_str(), &st.enabled);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Alarms and their end are written to the event log (and the CSV events\n"
-                              "file while logging). A condition must last the hold time first.");
+            ImGui::SetTooltip("%s", ui_text::T("Alarms and their end are written to the event log (and the CSV events\n"
+                                               "file while logging). A condition must last the hold time first."));
         }
         if (!st.enabled) { style::beginDisabled(); }
         float w = 80.0f * style::uiScale;
         auto row = [&](const char* label, bool* on, float* v, float step, const char* fmt) {
-            ch |= tw::Toggle((std::string(label) + "##_al_" + label + id).c_str(), on);
+            ch |= tw::Toggle(ui_text::L(label, std::string("_al_") + label + id).c_str(), on);
             if (v) {
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(w);
@@ -139,14 +140,14 @@ public:
         row("CRC errors above (%)", &st.crcOn, &st.crcAbove, 0.5f, "%.1f");
         row("Lock / sync lost", &st.syncOn, nullptr, 0, nullptr);
         row(calibrated ? "UL noise above (dBm)" : "UL noise above (dBFS)", &st.ulOn, &st.ulAbove, 1.0f, "%.0f");
-        if (st.ulOn) { tw::TextDisabled("UL noise needs the burst analysis on the uplink."); }
+        if (st.ulOn) { tw::TextDisabled("%s", ui_text::T("UL noise needs the burst analysis on the uplink.")); }
         row("Samples lost (overflow / slip)", &st.lossOn, nullptr, 0, nullptr);
-        tw::RowLabel("Hold time (s)");
+        tw::RowLabel(ui_text::T("Hold time (s)"));
         ImGui::SetNextItemWidth(w);
         if (ImGui::InputInt(("##_al_hold_" + id).c_str(), &st.holdS, 1, 5)) { st.holdS = std::clamp(st.holdS, 1, 600); ch = true; }
-        ch |= tw::Toggle(("Start CSV log on alarm##_al_log_" + id).c_str(), &st.autoLog);
+        ch |= tw::Toggle(ui_text::L("Start CSV log on alarm", "_al_log_" + id).c_str(), &st.autoLog);
 #ifdef _WIN32
-        ch |= tw::Toggle(("Sound##_al_beep_" + id).c_str(), &st.beep);
+        ch |= tw::Toggle(ui_text::L("Sound", "_al_beep_" + id).c_str(), &st.beep);
 #endif
         if (!st.enabled) { style::endDisabled(); }
         tw::formLabelW() = prevCol;

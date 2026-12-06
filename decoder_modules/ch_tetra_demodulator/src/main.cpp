@@ -7032,7 +7032,7 @@ private:
         case 6:
             drawAlarms(w);
             ImGui::Separator();
-            tw::TextDisabled("ACP limits and the burst time mask are set in their views (Measure).");
+            tw::TextDisabled("%s", ui_text::T("ACP limits and the burst time mask are set in their views (Measure)."));
             break;
         case 7:
             tw::Text("Log folder:");
