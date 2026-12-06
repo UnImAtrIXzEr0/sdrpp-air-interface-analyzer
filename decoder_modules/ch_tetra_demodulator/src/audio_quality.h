@@ -157,6 +157,11 @@ namespace audio_quality {
         static constexpr double FS = 8000.0;
         static constexpr int NFFT = 1024;   // spectrum over the last 4 frames (120 ms), 7.8 Hz per bin
         static constexpr int NWIN = 4 * FRAME;
+        // Frames kept for the per-frame statistics: 20 min. A longer transmission (a stuck
+        // PTT, an open channel) still updates level, peak and frame counts, but the
+        // statistics over the frames (pauses, onsets, spectrum, spread) cover the first
+        // 20 min only, so the memory stays bounded (about 3 MB).
+        static constexpr size_t MAX_FRAMES = 40000;
 
         TxAnalyzer() { reset(); }
 
@@ -170,7 +175,13 @@ namespace audio_quality {
         void feed(const int16_t* pcm, bool bfi) {
             Frame f;
             f.bad = bfi;
-            if (bfi) { nBad++; frames.push_back(f); return; }
+            if (bfi) {
+                nBad++;
+                // the spectrum window must not join speech from both sides of a bad frame
+                histLen = 0;
+                if (frames.size() < MAX_FRAMES) { frames.push_back(f); }
+                return;
+            }
             nGood++;
             float x[FRAME];
             double e = 0.0;
@@ -209,7 +220,7 @@ namespace audio_quality {
                 }
                 f.lowShare = tot > 0 ? lo / tot : 0.0;
             }
-            frames.push_back(std::move(f));
+            if (frames.size() < MAX_FRAMES) { frames.push_back(std::move(f)); }
         }
 
         // convenience for the decoder tap: one slot = 2 frames with their BFI
@@ -229,9 +240,9 @@ namespace audio_quality {
             TxResult r;
             for (double& v : r.bandDevDb) { v = NAN; }
             const double fd = FRAME / FS;
-            r.durationS = frames.size() * fd;
+            r.durationS = (nGood + nBad) * fd;
             r.goodS = nGood * fd;
-            r.badFramePct = frames.empty() ? 0.0 : 100.0 * nBad / frames.size();
+            r.badFramePct = (nGood + nBad) == 0 ? 0.0 : 100.0 * nBad / (nGood + nBad);
             double act = 0;
             r.levelDbov = p56.activeLevel(&act);
             // P.56 only sees the frames above digital silence, so its activity refers to them
