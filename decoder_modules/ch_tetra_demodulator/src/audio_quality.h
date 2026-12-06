@@ -1,0 +1,353 @@
+#pragma once
+// Reference-free analysis of decoded speech (8 kHz, 16 bit PCM after the speech
+// decoder), per transmission.
+//
+// Normative part: active speech level according to ITU-T P.56 method B and the
+// Nominal Sending Level of ETSI TS 100 392-16 V1.2.1 clause 7.4: -20 dBm0 +/- 4 dB
+// (= -26.15 dBov) at the uniform PCM interface of the speech codec. The SwMI is
+// lossless (clause 7.3.1), so the level at the decoder output of a receiver is
+// the level at the encoder input of the sending terminal.
+//
+// Everything else (noise in pauses, digital silence, onsets, spectrum balance,
+// plosives, AGC cues) is diagnostic and not covered by a norm; the limits for
+// these values are empirical.
+//
+// Frames with BFI set (bad or stolen) are left out of every statistic.
+// No SDR++ dependencies, so it can be tested offline (e2e/audio).
+
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <algorithm>
+#include <complex>
+
+namespace audio_quality {
+
+    constexpr double PI = 3.14159265358979323846;
+
+    // dBov: 0 dBov = RMS of a full scale square wave (ITU-T G.100.1)
+    constexpr double DBM0_TO_DBOV = -6.15;          // -20 dBm0 = -26.15 dBov (TS 100 392-16 7.4.2)
+    constexpr double NOMINAL_DBM0 = -20.0;          // TS 100 392-16 7.4.2
+    constexpr double TOLERANCE_DB = 4.0;            // TS 100 392-16 7.4.3
+    constexpr double DIGITAL_SILENCE_DBOV = -75.0;  // silence through the TETRA codec decodes to about -83 dBov
+    constexpr double MIN_SPEECH_S_NORMATIVE = 10.0; // the norm measures 10 s of P.50 artificial voice (7.7.2)
+
+    // ITU-T P.56 method B, running over any number of samples (full scale = 1.0)
+    class P56Meter {
+    public:
+        explicit P56Meter(double fs = 8000.0) { reset(fs); }
+
+        void reset(double fs = 8000.0) {
+            g = std::exp(-1.0 / (fs * T));
+            hangMax = (long)std::floor(H * fs + 0.5);
+            p = q = 0.0; sq = 0.0; n = 0;
+            for (int j = 0; j < NTHR; j++) {
+                c[j] = std::ldexp(1.0, j - NTHR);   // 2^-15 ... 2^-1
+                a[j] = 0; hang[j] = hangMax;        // no hangover before the first activity
+            }
+        }
+
+        void feed(const float* x, int count) {
+            for (int k = 0; k < count; k++) {
+                double v = x[k];
+                sq += v * v; n++;
+                double av = v < 0 ? -v : v;
+                p = g * p + (1.0 - g) * av;
+                q = g * q + (1.0 - g) * p;
+                for (int j = 0; j < NTHR; j++) {
+                    if (q >= c[j]) { a[j]++; hang[j] = 0; }
+                    else if (hang[j] < hangMax) { a[j]++; hang[j]++; }
+                }
+            }
+        }
+
+        long samples() const { return n; }
+
+        // active speech level in dBov, NAN if there is no speech
+        // activity: share of active samples (0..1)
+        double activeLevel(double* activity = nullptr) const {
+            if (activity) { *activity = 0.0; }
+            if (n == 0 || a[0] == 0) { return NAN; }
+            double A[NTHR], C[NTHR];
+            for (int j = 0; j < NTHR; j++) {
+                A[j] = a[j] ? 10.0 * std::log10(sq / (double)a[j] + 1e-20) : NAN;
+                C[j] = 20.0 * std::log10(c[j]);
+            }
+            if (A[0] - C[0] < M) { return NAN; }
+            for (int j = 1; j < NTHR; j++) {
+                if (a[j] == 0) { break; }
+                double d1 = A[j] - C[j];
+                if (d1 <= M) {
+                    // linear interpolation between threshold j-1 and j where A - C = M
+                    double d0 = A[j - 1] - C[j - 1];
+                    double t = (d0 == d1) ? 0.0 : (d0 - M) / (d0 - d1);
+                    double lvl = A[j - 1] + t * (A[j] - A[j - 1]);
+                    if (activity) {
+                        double longTerm = 10.0 * std::log10(sq / (double)n + 1e-20);
+                        *activity = std::pow(10.0, (longTerm - lvl) / 10.0);
+                    }
+                    return lvl;
+                }
+            }
+            return NAN;
+        }
+
+    private:
+        static constexpr double T = 0.03;   // envelope time constant [s]
+        static constexpr double H = 0.20;   // hangover [s]
+        static constexpr double M = 15.9;   // margin [dB]
+        static constexpr int NTHR = 15;
+        double g = 0, p = 0, q = 0, sq = 0;
+        long n = 0, hangMax = 0;
+        double c[NTHR];
+        long a[NTHR];
+        long hang[NTHR];
+    };
+
+    struct TxResult {
+        double durationS = 0;       // all frames fed
+        double goodS = 0;           // frames without BFI
+        double badFramePct = 0;
+        double speechS = 0;         // active speech (P.56 activity x good time)
+        double levelDbov = NAN;     // P.56 active speech level
+        double levelDbm0 = NAN;
+        double deviationDb = NAN;   // level - (-20 dBm0)
+        bool levelNormative = false;// enough speech for a normative statement
+        bool nearCodecFloor = false;// level within 20 dB of the codec's silence: P.56 counts
+                                    // decoded silence as speech, the level reads too low
+        double peakDbov = NAN;
+        double crestDb = NAN;       // peak - active level
+        double noiseDbov = NAN;     // median level of frames below the P.56 threshold (active level - 15.9 dB)
+        double snrDb = NAN;         // active level - noise
+        double digitalSilencePct = NAN; // share of pause frames below -75 dBov
+        int onsets = 0;             // pause -> speech transitions
+        int hardOnsets = 0;         // onsets straight out of digital silence to near full level
+        double firstSpeechMs = NAN; // time from first frame to first speech frame
+        double onsetOvershootDb = NAN; // first 300 ms of speech relative to the active level (AGC attack)
+        double pauseRiseDb = NAN;   // mean rise of the noise within pauses >= 600 ms, from 210 ms on (AGC release, "pumping")
+        double levelSpreadDb = NAN; // 90th - 10th percentile of speech frame levels
+        double lowBandDb = NAN;     // energy below 300 Hz relative to 300-3000 Hz
+        double highBandDb = NAN;    // energy above 3000 Hz relative to 300-3000 Hz
+        double plosivesPerMin = NAN;// low frequency bursts (popping) per minute of speech
+        static constexpr int NBANDS = 8;
+        double bandDb[NBANDS];      // octave-ish bands, see BAND_EDGES, relative to the total
+    };
+
+    // band edges in Hz for TxResult::bandDb
+    constexpr double BAND_EDGES[TxResult::NBANDS + 1] = { 100, 200, 400, 700, 1000, 1500, 2000, 3000, 4000 };
+
+    // Collects one transmission. feed() takes 30 ms frames (240 samples at 8 kHz).
+    class TxAnalyzer {
+    public:
+        static constexpr int FRAME = 240;
+        static constexpr double FS = 8000.0;
+        static constexpr int NFFT = 256;
+
+        TxAnalyzer() { reset(); }
+
+        void reset() {
+            p56.reset(FS);
+            frames.clear();
+            peak = 0.0; nBad = 0; nGood = 0;
+        }
+
+        void feed(const int16_t* pcm, bool bfi) {
+            Frame f;
+            f.bad = bfi;
+            if (bfi) { nBad++; frames.push_back(f); return; }
+            nGood++;
+            float x[FRAME];
+            double e = 0.0;
+            for (int i = 0; i < FRAME; i++) {
+                x[i] = pcm[i] / 32768.0f;
+                e += (double)x[i] * x[i];
+                double av = std::fabs(x[i]);
+                if (av > peak) { peak = av; }
+            }
+            p56.feed(x, FRAME);
+            f.levelDb = 10.0 * std::log10(e / FRAME + 1e-20);
+            // spectrum of the frame (Hann, zero padded to 256)
+            std::complex<double> b[NFFT];
+            for (int i = 0; i < NFFT; i++) {
+                double w = (i < FRAME) ? 0.5 - 0.5 * std::cos(2.0 * PI * i / (FRAME - 1)) : 0.0;
+                b[i] = (i < FRAME) ? x[i] * w : 0.0;
+            }
+            fft(b);
+            double lo = 0, tot = 0;
+            f.pow.resize(NFFT / 2 + 1);
+            for (int k = 0; k <= NFFT / 2; k++) {
+                double pw = std::norm(b[k]);
+                f.pow[k] = (float)pw;
+                tot += pw;
+                if (k * FS / NFFT < 200.0) { lo += pw; }
+            }
+            f.lowShare = tot > 0 ? lo / tot : 0.0;
+            frames.push_back(std::move(f));
+        }
+
+        // convenience for the decoder tap: one slot = 2 frames with their BFI
+        void feedSlot(const int16_t* pcm480, const int16_t* bfi) {
+            feed(pcm480, bfi[0] != 0);
+            feed(pcm480 + FRAME, bfi[1] != 0);
+        }
+
+        // running values for a live meter
+        double liveLevelDbov(double* activity = nullptr) const { return p56.activeLevel(activity); }
+        double lastFrameDbov() const {
+            for (auto it = frames.rbegin(); it != frames.rend(); ++it) { if (!it->bad) { return it->levelDb; } }
+            return NAN;
+        }
+
+        TxResult result() const {
+            TxResult r;
+            for (double& v : r.bandDb) { v = NAN; }
+            const double fd = FRAME / FS;
+            r.durationS = frames.size() * fd;
+            r.goodS = nGood * fd;
+            r.badFramePct = frames.empty() ? 0.0 : 100.0 * nBad / frames.size();
+            double act = 0;
+            r.levelDbov = p56.activeLevel(&act);
+            if (std::isnan(r.levelDbov)) { return r; }
+            r.speechS = act * r.goodS;
+            r.levelDbm0 = r.levelDbov - DBM0_TO_DBOV;
+            r.deviationDb = r.levelDbm0 - NOMINAL_DBM0;
+            r.nearCodecFloor = r.levelDbov < DIGITAL_SILENCE_DBOV + 20.0;
+            r.levelNormative = r.speechS >= MIN_SPEECH_S_NORMATIVE && !r.nearCodecFloor;
+            r.peakDbov = 20.0 * std::log10(peak + 1e-20);
+            r.crestDb = r.peakDbov - r.levelDbov;
+
+            // frame classes relative to the active level
+            const double actThr = r.levelDbov - 15.9;   // P.56 margin
+            std::vector<double> pauseLv, speechLv;
+            std::vector<double> sSpec(NFFT / 2 + 1, 0.0);
+            int plos = 0, nSpeech = 0;
+            bool prevPause = true, prevSilence = true, seenSpeech = false;
+            double prevLevel = -200.0;
+            int firstSpeech = -1, overshootN = 0;
+            double overshootE = 0;
+            // pauses: rise from their start to their end
+            double riseSum = 0; int riseN = 0;
+            std::vector<double> run;
+            auto closeRun = [&]() {
+                // skip the first 210 ms (decay of the last syllable, hangover)
+                if (run.size() >= 20) {
+                    double a0 = (run[7] + run[8] + run[9]) / 3.0;
+                    size_t m = run.size();
+                    double a1 = (run[m - 1] + run[m - 2] + run[m - 3]) / 3.0;
+                    riseSum += a1 - a0; riseN++;
+                }
+                run.clear();
+            };
+            for (size_t i = 0; i < frames.size(); i++) {
+                const Frame& f = frames[i];
+                if (f.bad) { closeRun(); continue; }
+                bool silence = f.levelDb < DIGITAL_SILENCE_DBOV;
+                bool speech = f.levelDb >= actThr && !silence;
+                bool pause = !speech;
+                if (speech) {
+                    speechLv.push_back(f.levelDb);
+                    for (size_t k = 0; k < f.pow.size(); k++) { sSpec[k] += f.pow[k]; }
+                    nSpeech++;
+                    // popping: sudden low frequency burst at speech level
+                    if (f.lowShare > 0.5 && f.levelDb >= r.levelDbov && f.levelDb - prevLevel >= 10.0) { plos++; }
+                    if (prevPause && seenSpeech) {
+                        r.onsets++;
+                        if (prevSilence && f.levelDb >= r.levelDbov - 6.0) { r.hardOnsets++; }
+                    }
+                    if (firstSpeech < 0) { firstSpeech = (int)i; }
+                    if (overshootN < 10) { overshootE += std::pow(10.0, f.levelDb / 10.0); overshootN++; }
+                    seenSpeech = true;
+                    closeRun();
+                }
+                if (pause) {
+                    pauseLv.push_back(f.levelDb);
+                    if (seenSpeech && !silence) { run.push_back(f.levelDb); } else { closeRun(); }
+                }
+                else if (!speech) { closeRun(); }
+                prevPause = pause;
+                prevSilence = silence;
+                prevLevel = f.levelDb;
+            }
+            closeRun();
+            if (firstSpeech >= 0) { r.firstSpeechMs = firstSpeech * fd * 1000.0; }
+            if (overshootN >= 10 && r.speechS >= 2.0) {
+                r.onsetOvershootDb = 10.0 * std::log10(overshootE / overshootN) - r.levelDbov;
+            }
+            if (riseN > 0) { r.pauseRiseDb = riseSum / riseN; }
+            if (pauseLv.size() >= 10) {
+                r.noiseDbov = percentile(pauseLv, 0.5);
+                r.snrDb = r.levelDbov - r.noiseDbov;
+                int sil = 0;
+                for (double v : pauseLv) { if (v < DIGITAL_SILENCE_DBOV) { sil++; } }
+                r.digitalSilencePct = 100.0 * sil / pauseLv.size();
+            }
+            if (speechLv.size() >= 10) {
+                r.levelSpreadDb = percentile(speechLv, 0.9) - percentile(speechLv, 0.1);
+            }
+            if (nSpeech > 0) {
+                double lo = 0, mid = 0, hi = 0, tot = 0;
+                double band[TxResult::NBANDS] = {};
+                for (int k = 0; k <= NFFT / 2; k++) {
+                    double fq = k * FS / NFFT, pw = sSpec[k];
+                    if (fq < 300.0) { lo += pw; } else if (fq <= 3000.0) { mid += pw; } else { hi += pw; }
+                    for (int b = 0; b < TxResult::NBANDS; b++) {
+                        if (fq >= BAND_EDGES[b] && fq < BAND_EDGES[b + 1]) { band[b] += pw; tot += pw; }
+                    }
+                }
+                if (mid > 0) {
+                    r.lowBandDb = 10.0 * std::log10(lo / mid + 1e-20);
+                    r.highBandDb = 10.0 * std::log10(hi / mid + 1e-20);
+                }
+                for (int b = 0; b < TxResult::NBANDS; b++) {
+                    r.bandDb[b] = tot > 0 ? 10.0 * std::log10(band[b] / tot + 1e-20) : NAN;
+                }
+                if (r.speechS > 0) { r.plosivesPerMin = plos * 60.0 / r.speechS; }
+            }
+            return r;
+        }
+
+    private:
+        struct Frame {
+            bool bad = false;
+            double levelDb = -200.0;
+            double lowShare = 0.0;
+            std::vector<float> pow;
+        };
+
+        static double percentile(std::vector<double> v, double q) {
+            std::sort(v.begin(), v.end());
+            double pos = q * (v.size() - 1);
+            size_t i = (size_t)pos;
+            double t = pos - i;
+            return (i + 1 < v.size()) ? v[i] * (1 - t) + v[i + 1] * t : v[i];
+        }
+
+        static void fft(std::complex<double>* a) {
+            const int n = NFFT;
+            for (int i = 1, j = 0; i < n; i++) {
+                int bit = n >> 1;
+                for (; j & bit; bit >>= 1) { j ^= bit; }
+                j ^= bit;
+                if (i < j) { std::swap(a[i], a[j]); }
+            }
+            for (int len = 2; len <= n; len <<= 1) {
+                double ang = -2.0 * PI / len;
+                std::complex<double> wl(std::cos(ang), std::sin(ang));
+                for (int i = 0; i < n; i += len) {
+                    std::complex<double> w(1.0);
+                    for (int j = 0; j < len / 2; j++) {
+                        std::complex<double> u = a[i + j], v = a[i + j + len / 2] * w;
+                        a[i + j] = u + v; a[i + j + len / 2] = u - v;
+                        w *= wl;
+                    }
+                }
+            }
+        }
+
+        P56Meter p56;
+        std::vector<Frame> frames;
+        double peak = 0.0;
+        long nBad = 0, nGood = 0;
+    };
+
+}
