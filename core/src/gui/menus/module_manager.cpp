@@ -157,20 +157,17 @@ namespace module_manager_menu {
         }
         if (!gui::mainWindow.menuDisabled) { ImGui::TextDisabled("Menu: shown in the menu bar on the left. Running: module switched on."); }
 
-        // Sources offered in the 'Source' list: two columns of switches
+        // Sources offered in the 'Source' list
         ImGui::Spacing();
         style::sectionBar("Sources in the source list", "Supported by this edition");
         {
             auto names = sourcemenu::allSourceNames();
-            if (ImGui::BeginTable("##module_mgr_src_tbl", 2)) {
-                for (size_t i = 0; i < names.size(); i++) {
-                    ImGui::TableNextColumn();
-                    bool shown = !sourcemenu::isSourceHidden(names[i]);
-                    if (ImGui::Checkbox((names[i] + "##module_mgr_src_" + names[i]).c_str(), &shown)) {
-                        sourcemenu::setSourceHidden(names[i], !shown);
-                    }
+            // one row per source: name in the label column, switch after it
+            for (size_t i = 0; i < names.size(); i++) {
+                bool shown = !sourcemenu::isSourceHidden(names[i]);
+                if (ImGui::Checkbox((names[i] + "##module_mgr_src_" + names[i]).c_str(), &shown)) {
+                    sourcemenu::setSourceHidden(names[i], !shown);
                 }
-                ImGui::EndTable();
             }
             ImGui::TextDisabled("Off: the source is not offered in the list (the module stays installed).");
         }
