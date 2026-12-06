@@ -73,6 +73,24 @@ static int selftest() {
         check("bursts: hard onsets", r.hardOnsets, 11, 0);
         check("bursts: digital silence in pauses [%]", r.digitalSilencePct, 100.0, 0.1);
         check("bursts: bad frames [%]", r.badFramePct, 100.0 * 12 / (12 * 67), 0.01);
+        // speech time counts only the bursts (12 x 33 frames of 30 ms), not the digital silence
+        check("bursts: speech time [s]", r.speechS, 12 * 33 * 0.03, 0.05);
+    }
+    // PTT without speaking: 10 s of digital silence with 7 frames of noise passing a gate
+    // must give "no speech" instead of a very quiet speech level
+    {
+        TxAnalyzer tx; int16_t f[TxAnalyzer::FRAME]; int16_t z[TxAnalyzer::FRAME] = {};
+        unsigned seed = 1;
+        for (int k = 0; k < 333; k++) {
+            if (k % 50 == 25) {
+                for (int i = 0; i < TxAnalyzer::FRAME; i++) { seed = seed * 1103515245u + 12345u; f[i] = (int16_t)((int)((seed >> 16) & 0x7ff) - 1024); }
+                tx.feed(f, false);
+            }
+            else { tx.feed(z, false); }
+        }
+        TxResult r = tx.result();
+        check("silent PTT: no speech", r.noSpeech ? 1.0 : 0.0, 1.0, 0.0);
+        check("silent PTT: digital silence [%]", r.digitalSilencePct, 100.0 * 326 / 333, 0.1);
     }
     // noise shaped like the long-term spectrum of ITU-T P.50 (equation 4-1): the deviation from
     // P.50 must be close to 0 in every band
@@ -118,6 +136,10 @@ int main(int argc, char** argv) {
         audio_quality::TxResult r = tx.result();
         printf("%s\n", argv[a]);
         printf("  duration %.2f s, speech %.2f s, bad frames %.1f %%\n", r.durationS, r.speechS, r.badFramePct);
+        if (r.noSpeech) {
+            printf("  no speech; noise %.1f dBov, digital silence %.0f %% of frames\n", r.noiseDbov, r.digitalSilencePct);
+            continue;
+        }
         printf("  P.56 level %.2f dBov = %.2f dBm0, deviation %+.1f dB (%s)\n", r.levelDbov, r.levelDbm0, r.deviationDb,
                r.levelNormative ? "normative" : (r.nearCodecFloor ? "near digital silence limit, read with care" : "provisional, < 10 s speech"));
         printf("  peak %.1f dBov, crest %.1f dB, spread %.1f dB\n", r.peakDbov, r.crestDb, r.levelSpreadDb);

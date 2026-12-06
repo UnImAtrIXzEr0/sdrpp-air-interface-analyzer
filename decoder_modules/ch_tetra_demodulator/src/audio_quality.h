@@ -32,6 +32,7 @@ namespace audio_quality {
     constexpr double TOLERANCE_DB = 4.0;            // TS 100 392-16 7.4.3
     constexpr double DIGITAL_SILENCE_DBOV = -75.0;  // silence through the TETRA codec decodes to about -83 dBov
     constexpr double MIN_SPEECH_S_NORMATIVE = 10.0; // the norm measures 10 s of P.50 artificial voice (7.7.2)
+    constexpr double MIN_SPEECH_S_ANY = 1.0;        // below this no speech is reported at all (own choice, not from a norm)
 
     // ITU-T P.56 method B, running over any number of samples (full scale = 1.0)
     class P56Meter {
@@ -109,7 +110,8 @@ namespace audio_quality {
         double durationS = 0;       // all frames fed
         double goodS = 0;           // frames without BFI
         double badFramePct = 0;
-        double speechS = 0;         // active speech (P.56 activity x good time)
+        double speechS = 0;         // active speech (P.56 activity x time fed to P.56, i.e. good frames above digital silence)
+        bool noSpeech = false;      // less than MIN_SPEECH_S_ANY of speech: no level and no speech values
         double levelDbov = NAN;     // P.56 active speech level
         double levelDbm0 = NAN;
         double deviationDb = NAN;   // level - (-20 dBm0)
@@ -161,7 +163,7 @@ namespace audio_quality {
         void reset() {
             p56.reset(FS);
             frames.clear();
-            peak = 0.0; nBad = 0; nGood = 0;
+            peak = 0.0; nBad = 0; nGood = 0; nFed = 0;
             histLen = 0;
         }
 
@@ -184,7 +186,7 @@ namespace audio_quality {
             // With normal levels this changes the result by a few tenths of a dB; with very
             // quiet terminals P.56 would otherwise count the silence as speech (its threshold
             // lies 15.9 dB below the active level) and read several dB too low.
-            if (f.levelDb >= DIGITAL_SILENCE_DBOV) { p56.feed(x, FRAME); }
+            if (f.levelDb >= DIGITAL_SILENCE_DBOV) { p56.feed(x, FRAME); nFed++; }
             // spectrum of the last 4 good frames (Hann, zero padded to 1024), only once 4 are
             // there; the band energies are kept per frame
             for (int i = 0; i < NWIN - FRAME; i++) { hist[i] = hist[i + FRAME]; }
@@ -232,8 +234,24 @@ namespace audio_quality {
             r.badFramePct = frames.empty() ? 0.0 : 100.0 * nBad / frames.size();
             double act = 0;
             r.levelDbov = p56.activeLevel(&act);
-            if (std::isnan(r.levelDbov)) { return r; }
-            r.speechS = act * r.goodS;
+            // P.56 only sees the frames above digital silence, so its activity refers to them
+            if (!std::isnan(r.levelDbov)) { r.speechS = act * nFed * fd; }
+            if (std::isnan(r.levelDbov) || r.speechS < MIN_SPEECH_S_ANY) {
+                // e.g. PTT pressed without speaking: a few frames of noise passing a gate
+                // would otherwise be reported as a (very quiet) speech level
+                r.noSpeech = true;
+                r.levelDbov = NAN;
+                std::vector<double> lv;
+                for (const Frame& f : frames) { if (!f.bad) { lv.push_back(f.levelDb); } }
+                if (lv.size() >= 10) {
+                    r.noiseDbov = percentile(lv, 0.5);
+                    int sil = 0;
+                    for (double v : lv) { if (v < DIGITAL_SILENCE_DBOV) { sil++; } }
+                    r.digitalSilencePct = 100.0 * sil / lv.size();
+                }
+                r.peakDbov = 20.0 * std::log10(peak + 1e-20);
+                return r;
+            }
             r.levelDbm0 = r.levelDbov - DBM0_TO_DBOV;
             r.deviationDb = r.levelDbm0 - NOMINAL_DBM0;
             r.nearCodecFloor = r.levelDbov < DIGITAL_SILENCE_DBOV + 20.0;
@@ -377,7 +395,7 @@ namespace audio_quality {
         P56Meter p56;
         std::vector<Frame> frames;
         double peak = 0.0;
-        long nBad = 0, nGood = 0;
+        long nBad = 0, nGood = 0, nFed = 0;
         float hist[NWIN] = {};
         int histLen = 0;
     };
