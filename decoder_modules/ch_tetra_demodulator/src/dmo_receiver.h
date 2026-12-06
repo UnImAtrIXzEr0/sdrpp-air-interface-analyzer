@@ -44,6 +44,14 @@ public:
     void setVoiceSink(std::function<void(const uint8_t*, int)> f) { voiceSink = f; }
     bool isRunning() const { return running; }
 
+    // paused: subscribed (no change of the SDR++ signal chain), the input is dropped
+    // (Auto mode while the decoder is locked to a cell)
+    void setPaused(bool p) {
+        if (p == paused.load()) { return; }
+        paused.store(p);
+        if (!p) { rxResetReq.store(true); }
+    }
+
     void loop(bool enable, double freq) {
         bool sdr = gui::mainWindow.sdrIsRunning();
         double center = gui::waterfall.getCenterFrequency();
@@ -81,6 +89,12 @@ public:
         return snap;
     }
 
+    // MAC status only (without the logs)
+    dmo::Status status() {
+        std::lock_guard<std::mutex> lck(resMtx);
+        return snap.st;
+    }
+
     // DM bursts seen within the last 'sec' seconds
     bool recent(double sec) {
         std::lock_guard<std::mutex> lck(resMtx);
@@ -110,6 +124,7 @@ private:
 
     static void handler(const std::complex<float>* data, int count, void* ctx) {
         TetraDmoReceiver* _this = (TetraDmoReceiver*)ctx;
+        if (_this->paused.load()) { return; }
         std::lock_guard<std::mutex> lck(_this->inMtx);
         // the worker takes the samples every 20 ms; more than 2 s backlog: drop (worker stalled)
         if (_this->in.size() > (size_t)(2.0 * FS)) { return; }
@@ -150,6 +165,11 @@ private:
                 if (cv.wait_for(lck, std::chrono::milliseconds(20), [this] { return stopFlag; })) { return; }
             }
             if (resetReq.exchange(false)) { rx.reset(); mac.reset(); }
+            if (rxResetReq.exchange(false)) {   // after a pause: the samples are not contiguous
+                rx.reset();
+                std::lock_guard<std::mutex> lck(inMtx);
+                in.clear();
+            }
             if (clearReq.exchange(false)) {
                 std::lock_guard<std::mutex> lck(resMtx);
                 snap.log.clear();
@@ -178,7 +198,7 @@ private:
     std::mutex cvMtx;
     std::condition_variable cv;
     bool stopFlag = false;
-    std::atomic<bool> resetReq{ false }, clearReq{ false };
+    std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false };
     std::mutex resMtx;
     Snapshot snap;
 };
