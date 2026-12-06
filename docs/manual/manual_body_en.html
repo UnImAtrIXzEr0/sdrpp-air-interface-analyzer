@@ -145,7 +145,7 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 <h2 id="s2-5">Building it yourself (other Linux versions, Windows, macOS)</h2>
 <p>The ready-made packages run on <b>Windows 10 and 11 (64 bit)</b> and on <b>Linux x86-64 with glibc 2.38 or newer</b> (Ubuntu 24.04 and newer, Debian 13, Fedora 40 and newer, current Arch). For older Linux versions (e.g. Ubuntu 22.04, Debian 12, Mint 21), ARM computers or the newest state before a release, build the program from source. macOS is not tested, Android is not supported.</p>
 <ol class="steps">
-  <li>Install the <b>SDR drivers</b> as their makers describe (RTL-SDR: Osmocom; PlutoSDR: libiio/libad9361; USRP: UHD installation guide; HackRF, Airspy, BladeRF, LimeSuite, SDRplay API, SoapySDR). The links are in <code>docs/BUILDING.md</code> in the repository.</li>
+  <li>Install the <b>SDR drivers</b> as their makers describe (RTL-SDR: Osmocom; PlutoSDR: libiio/libad9361; USRP: UHD installation guide; HackRF, Airspy, BladeRF, LimeSuite, SDRplay API). The links are in <code>docs/BUILDING.md</code> in the repository.</li>
   <li><b>Prerequisites</b> (Debian/Ubuntu):
 <pre>sudo apt install build-essential cmake ninja-build git unzip xxd libfftw3-dev libglfw3-dev \
   libvolk-dev libzstd-dev librtaudio-dev libpulse-dev portaudio19-dev libspdlog-dev \
@@ -169,7 +169,7 @@ sdrpp</pre></li>
   <li><b>Instrument view</b> in the mode <span class="ui">Monitor</span>, user interface language English (change it under <span class="ui">Settings</span> → <span class="ui">Display &amp; operation</span> → <span class="ui">Language</span>, see <a href="#s3-3">chapter 3.3</a>).</li>
   <li>Start frequency <b>439 MHz</b> (70 cm TETRA), colour theme <b>Night blue amber</b> (others: <b>Night blue</b>, <b>RoSc light</b>, <b>RoSc dark</b>, <b>KeSi</b>, <b>KeSiPro</b>; matching waterfall colour maps "Night blue (ember)", "Night blue (deep)", "RoSc light (paper)", "RoSc dark (night)", "KeSi (signal)").</li>
   <li>TETRA Analyzer in <span class="ui">Amateur radio</span> mode, 8-point constellation, <span class="ui">Remove I/Q offset</span>, <span class="ui">AFC</span> and <span class="ui">Auto RF gain</span> on, audio to <span class="ui">Audio</span>.</li>
-  <li>Modules not needed for TETRA are off: Radio, Frequency Manager, Band Plan, FT8/FT4, noise reduction, WebSDR, Rigctl, VFO Color, Debug. All of them can be switched on again under <span class="ui">Settings</span> → <span class="ui">Modules</span>.</li>
+  <li>Parts not needed for TETRA are off: Radio, Band Plan, VFO Color, Debug. All of them can be switched on again under <span class="ui">Settings</span> → <span class="ui">Modules</span>. Modules without use for a digital radio analyzer (e.g. HF receivers, weather satellites, FT8, rig control) are no longer included since v0.26.1.</li>
   <li>The source list only contains the supported SDRs (see <a href="#s4-2">chapter 4</a>).</li>
   <li><b>Update from an older version:</b> the settings are taken over (folders: see <a href="#s19-1">appendix 19.1</a>). The selected colour theme is kept; colour themes that no longer exist are switched over: light ones to RoSc light, dark ones to RoSc dark.</li>
 </ul>

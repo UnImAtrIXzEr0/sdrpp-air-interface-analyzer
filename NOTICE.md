@@ -64,8 +64,12 @@ based on SDR++Brown v1.2.1. Main changes (details in the git history):
   calibration of the TETRA demodulator, gain controls locked while the
   automatic gain is active; PlutoSDR: overflow (lost sample) counter, fixed
   device address, full scale of PlutoSDR and BladeRF samples set to the
-  12-bit ADC range; sources not supported by this edition are hidden from the
-  source list by default (Module Manager).
+  12-bit ADC range.
+- Removed (v0.26.1): SDR++ modules without use for a digital radio analyzer
+  (HF-only, network and exotic sources, network/MP3/PortAudio/Android/macOS
+  sinks, analogue TV, satellite, HF digimode and pager decoders, frequency
+  manager, scanner, CAT control, Discord and similar). The microphone noise
+  reduction used by the core moved to `core/src/dsp/afnr`.
 
 - Decoder: the encryption code of osmo-tetra (TEA1/TEA2/TEA3 keystream
   generators, TAA1, HURDLE, key handling) is **removed**. This edition does

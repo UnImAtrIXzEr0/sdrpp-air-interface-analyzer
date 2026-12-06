@@ -145,7 +145,7 @@ sudo udevadm control --reload-rules &amp;&amp; sudo udevadm trigger</pre>
 <h2 id="s2-5">Selbst bauen (andere Linux-Versionen, Windows, macOS)</h2>
 <p>Die fertigen Pakete laufen unter <b>Windows 10 und 11 (64 Bit)</b> und unter <b>Linux x86-64 mit glibc 2.38 oder neuer</b> (Ubuntu 24.04 und neuer, Debian 13, Fedora 40 und neuer, aktuelles Arch). Für ältere Linux-Versionen (z. B. Ubuntu 22.04, Debian 12, Mint 21), ARM-Rechner oder den neuesten Stand vor einem Release baut man das Programm aus dem Quellcode selbst. macOS ist nicht getestet, Android wird nicht unterstützt.</p>
 <ol class="steps">
-  <li><b>SDR-Treiber</b> nach den Seiten der Hersteller installieren (RTL-SDR: Osmocom; PlutoSDR: libiio/libad9361; USRP: UHD-Installationsanleitung; HackRF, Airspy, BladeRF, LimeSuite, SDRplay-API, SoapySDR). Die Links stehen in <code>docs/BUILDING.md</code> im Repository.</li>
+  <li><b>SDR-Treiber</b> nach den Seiten der Hersteller installieren (RTL-SDR: Osmocom; PlutoSDR: libiio/libad9361; USRP: UHD-Installationsanleitung; HackRF, Airspy, BladeRF, LimeSuite, SDRplay-API). Die Links stehen in <code>docs/BUILDING.md</code> im Repository.</li>
   <li><b>Voraussetzungen</b> (Debian/Ubuntu):
 <pre>sudo apt install build-essential cmake ninja-build git unzip xxd libfftw3-dev libglfw3-dev \
   libvolk-dev libzstd-dev librtaudio-dev libpulse-dev portaudio19-dev libspdlog-dev \
@@ -169,7 +169,7 @@ sdrpp</pre></li>
   <li><b>Messgeräte-Ansicht</b> im Modus <span class="ui">Monitor</span>, Sprache der Oberfläche Englisch (umstellbar unter <span class="ui">Settings</span> → <span class="ui">Display &amp; operation</span> → <span class="ui">Language</span>, siehe <a href="#s3-3">Kapitel 3.3</a>).</li>
   <li>Startfrequenz <b>439 MHz</b> (70-cm-TETRA), Farbschema <b>Night blue amber</b> (weitere: <b>Night blue</b>, <b>RoSc light</b>, <b>RoSc dark</b>, <b>KeSi</b>, <b>KeSiPro</b>; passende Wasserfall-Farbskalen „Night blue (ember)“, „Night blue (deep)“, „RoSc light (paper)“, „RoSc dark (night)“, „KeSi (signal)“).</li>
   <li>TETRA Analyzer im Modus <span class="ui">Amateur radio</span>, 8-Punkte-Konstellation, <span class="ui">Remove I/Q offset</span>, <span class="ui">AFC</span> und <span class="ui">Auto RF gain</span> an, Audio auf <span class="ui">Audio</span>.</li>
-  <li>Für TETRA nicht benötigte Module sind aus: Radio, Frequency Manager, Band Plan, FT8/FT4, Rauschminderung, WebSDR, Rigctl, VFO Color, Debug. Alle lassen sich unter <span class="ui">Einstellungen</span> → <span class="ui">Module</span> wieder einschalten.</li>
+  <li>Für TETRA nicht benötigte Teile sind aus: Radio, Band Plan, VFO Color, Debug. Alle lassen sich unter <span class="ui">Einstellungen</span> → <span class="ui">Module</span> wieder einschalten. Module ohne Nutzen für einen Digitalfunk-Analyzer (z.&nbsp;B. KW-Empfänger, Wettersatelliten, FT8, Rig-Steuerung) sind seit v0.26.1 nicht mehr enthalten.</li>
   <li>In der Quellenliste stehen nur die unterstützten SDRs (siehe <a href="#s4-2">Kapitel 4</a>).</li>
   <li><b>Update von einer älteren Version:</b> Die Einstellungen werden übernommen (Ordner siehe <a href="#s19-1">Anhang 19.1</a>). Das gewählte Farbschema bleibt erhalten; nicht mehr enthaltene Farbschemata werden umgestellt: helle auf RoSc light, dunkle auf RoSc dark.</li>
 </ul>

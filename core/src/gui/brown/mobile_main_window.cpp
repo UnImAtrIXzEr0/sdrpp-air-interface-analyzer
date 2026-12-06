@@ -22,8 +22,8 @@
 #include <gui/brown/small_waterfall.h>
 #include "../../../decoder_modules/radio/src/radio_module.h"
 #include "utils/arrays.h"
-#include "../../../misc_modules/noise_reduction_logmmse/src/af_nr.h"
-#include "../../../misc_modules/frequency_manager/src/frequency_manager.h"
+#include "../../dsp/afnr/af_nr.h"
+#include "transient_bookmarks.h"
 #include "../dsp/convert/stereo_to_mono.h"
 #include "utils/wav.h"
 #include <ctm.h>
