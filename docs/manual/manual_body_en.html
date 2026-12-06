@@ -18,6 +18,7 @@
   <div class="l2"><a href="#s4-2">Recommendations per SDR type</a></div>
   <div class="l2"><a href="#s4-3">Calibration</a> · <a href="#s4-4">Level</a></div>
   <div class="l1"><a href="#s5">5 TETRA Analyzer: basics</a></div>
+  <div class="l2"><a href="#s5-2">Audio quality of the call being played</a></div>
   <div class="l1"><a href="#s6">6 Measured values</a></div>
   <div class="l1"><a href="#s7">7 Network, cell and duplex tables</a></div>
   <div class="l1"><a href="#s8">8 Stations and traffic</a></div>
@@ -245,6 +246,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Carriers</span></td><td>Additional carriers (<a href="#s11">chapter 11</a>).</td><td>–</td></tr>
 <tr><td><span class="ui">Trends</span></td><td>Trends, frequency stability, reception limit (<a href="#s10">chapter 10</a>).</td><td><span class="ui">Open log...</span>: opens a saved CSV log.</td></tr>
 <tr><td><span class="ui">Multipath</span></td><td>Multipath profile of the downlink (<a href="#s13">chapter 13</a>).</td><td><span class="ui">Analysis</span></td></tr>
+<tr><td><span class="ui">Audio quality</span></td><td>Rating of the speech of the call being played: level per ITU-T P.56 against the nominal value, tonal balance, recommendations, talkers (<a href="#s5-2">5.2</a>).</td><td><span class="ui">Clear talkers</span></td></tr>
 </table>
 <p><b>Analyses run with their view:</b> the burst, multipath and TX analyses start when their view is chosen and stop when it is left – like a measuring instrument, and without processing time for analyses nobody looks at. The softkey <span class="ui">Analysis</span> pauses and restarts them within the view. Their last results stay in the content column under <b>Last analysis results</b>. In the mode Alignment the TX analysis runs automatically (for the adjacent channel meter). The <b>trends</b>, in contrast, are always recorded in the background (the last 24 h in memory), even when their view is not shown.</p>
 <figure><img src="shots/inst_const_en.png" style="max-height:105mm"><figcaption>Fig. 4 – Mode <span class="ui">Measure</span>, view <span class="ui">Constellation</span>: measured values, short trends and last analysis results on the left.</figcaption></figure>
@@ -281,7 +283,7 @@ sdrpp</pre></li>
 
 <h2 id="s3-3">Settings and RF / Gain</h2>
 <p><span class="ui">RF / Gain</span> opens a small movable window with what is needed often in operation: <span class="ui">RF gain</span> (the gain steps of the SDR as a slider, locked while <span class="ui">Auto RF gain</span> controls it) and <span class="ui">AFC &amp; level</span> with the live values (<a href="#s4">chapter 4</a>). For a source without this interface its own section is shown there instead. It stays open next to the measurement; the softkey is highlighted while it is open, a second press closes it. The SDR itself (source, device, sample rate) is chosen under <span class="ui">Settings</span> → <span class="ui">SDR</span>.</p>
-<p><span class="ui">Settings</span> opens a window with pages on the left, in four groups: the device, the measurement, the application TETRA and advanced. The cross at the top right closes it. It contains everything that used to be in the menu column, with the original controls.</p>
+<p><span class="ui">Settings</span> opens a window with pages on the left, in four groups: the device, the measurement, the application TETRA and advanced. The header shows where you are (e.g. <span class="ui">Measurement &gt; Audio quality</span>); <span class="ui">Close</span> or the key Esc closes it, <span class="ui">Manual</span> opens this manual. It contains everything that used to be in the menu column; the sections of SDR++ itself are in English, but their controls look like those of the measuring surface.</p>
 <figure><img src="shots/inst_settings_en.png" style="max-height:95mm"><figcaption>Fig. 6 – <span class="ui">Settings</span>, page <span class="ui">Display &amp; operation</span>.</figcaption></figure>
 <table>
 <tr><th style="width:30%">Page</th><th>Content</th></tr>
@@ -294,6 +296,7 @@ sdrpp</pre></li>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Measurement</td></tr>
 <tr><td><span class="ui">Calibration &amp; reference</span></td><td><span class="ui">Level cal. (dB)</span> and <span class="ui">Frequency reference</span> (<a href="#s6">chapter 6</a>). <span class="ui">Calibrate SDR</span> with its live value is in the mode <span class="ui">Alignment</span> (<a href="#s4-3">4.3</a>).</td></tr>
 <tr><td><span class="ui">Limits &amp; alarms</span></td><td>Alarms (<a href="#s14">chapter 14</a>). ACP limits and the burst time mask are set in their views (Measure).</td></tr>
+<tr><td><span class="ui">Audio quality</span></td><td>Rating on/off, recommendations, CSV log per transmission and device types per ISSI (<a href="#s5-2">5.2</a>).</td></tr>
 <tr><td><span class="ui">Logging &amp; report</span></td><td>Log folder (<span class="ui">Log folder</span>) with <span class="ui">Open folder</span> (opens it in the file manager, creates it if needed) and <span class="ui">Copy path</span>, and measurement report with notes (<a href="#s15">chapter 15</a>).</td></tr>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Application TETRA</td></tr>
 <tr><td><span class="ui">Duplex tables</span></td><td>At the top the choice of the duplex table <span class="ui">Duplex table:</span> <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span> (<a href="#s5">chapter 5</a>), below it the tables; they can be edited with the amateur radio table (<a href="#s7">chapter 7</a>).</td></tr>
@@ -306,11 +309,12 @@ sdrpp</pre></li>
 
 <h2 id="s3-4">Controls, themes, fonts</h2>
 <ul>
-  <li><b>Terms in this manual:</b> <b>softkey</b> = button in the softkey column on the right; <b>button</b> = single element that is pressed; <b>switch</b> = element that is switched on and off; <b>checkbox</b> = small box that is ticked; <b>drop-down list</b>, <b>slider</b>, <b>input field</b>, <b>tab</b>. <b>Key</b> only means a key of the keyboard (e.g. F1).</li>
+  <li><b>Terms in this manual:</b> <b>softkey</b> = button in the softkey column on the right; <b>button</b> = single element that is pressed; <b>switch</b> = element that is switched on and off; <b>drop-down list</b>, <b>slider</b>, <b>input field</b>, <b>tab</b>. <b>Key</b> only means a key of the keyboard (e.g. F1).</li>
   <li><b>On/off on the measuring surface:</b> softkeys with <b>: ON</b> / <b>: OFF</b> or <b>rounded switches</b> with a label – filled = on, outlined = off. Such switches choose e.g. the curves of the trends (<span class="ui">Show:</span> <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">CRC errors</span>, <span class="ui">Carrier offset</span>, <span class="ui">Timeslots</span>, <span class="ui">Bursts/s</span>) or <span class="ui">Follow</span> on the map of the drive test.</li>
+  <li><b>On/off in settings and windows:</b> two joined buttons <span class="ui">Off</span> | <span class="ui">On</span>, the valid one is highlighted; in tables a single button that shows the state. This applies to the whole program, also in the sections of SDR++ and in the SDR sources. Choices among several options are buttons, the chosen one is highlighted. Windows have a header with <span class="ui">Close</span> instead of a title bar; Esc closes them as well.</li>
   <li><b>Either/or:</b> segmented buttons, the chosen one is highlighted: map value of the drive test <span class="ui">Level</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Quality</span> | <span class="ui">Radio</span> | <span class="ui">Cell</span>; time span of the trends <span class="ui">10 min</span> | <span class="ui">1 h</span> | <span class="ui">6 h</span> | <span class="ui">12 h</span> | <span class="ui">24 h</span> | <span class="ui">All</span>; <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span>; <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span>; frequency of the burst analysis <span class="ui">Uplink (SYSINFO)</span> | <span class="ui">Manual frequency</span> | <span class="ui">DMO (TETRA VFO)</span>; new entry of the priority list <span class="ui">Group</span> | <span class="ui">Station</span>.</li>
   <li><b>Tooltips:</b> almost every measured value explains itself when the mouse rests on it.</li>
-  <li><b>Manual:</b> the button <span class="ui">Manual</span> at the top right next to the logo, <span class="ui">Settings</span> → <span class="ui">Manual</span> (bottom left) or the key <b>F1</b> at any time open this manual as PDF in the language of the interface, in the system's PDF viewer. The PDF comes with the program and works without internet. If it is missing (own build), the release page of this version opens for the download.</li>
+  <li><b>Manual:</b> the button <span class="ui">Manual</span> at the top right next to the logo, <span class="ui">Manual</span> in the header of <span class="ui">Settings</span> or the key <b>F1</b> at any time open this manual as PDF in the language of the interface, in the system's PDF viewer. The PDF comes with the program and works without internet. If it is missing (own build), the release page of this version opens for the download.</li>
   <li><b>Tables:</b> drag columns to move or resize them, right-click the header to show/hide columns. A click on a column header sorts ascending, a second one descending, a third one removes the sorting (arrow in the header). Cells stay on one line; text that is too long ends with “…”, the full text is in the tooltip. If the table is wider than its space, it can be scrolled sideways while the header row stays. The arrangement is saved.</li>
 </ul>
 <p><b>Colour themes</b> (<span class="ui">Settings</span> → <span class="ui">Display &amp; operation</span> → <span class="ui">Theme</span>):</p>
@@ -328,7 +332,7 @@ sdrpp</pre></li>
 
 <ul>
   <li><b>Touch mode:</b> <span class="ui">Display</span> → <span class="ui">Touch mode (larger controls)</span> enlarges the controls; dragging with a finger on a free spot scrolls. The touch mode has been checked with a mouse; feedback from real touch devices is welcome.</li>
-  <li><b>Module Manager:</b> every module with the checkboxes <span class="ui">Menu</span> (show in the menu column) and <span class="ui">On</span>; below it the built-in menus and, under <span class="ui">Sources in the source list</span>, further SDR types for the source list. The SDR in use always stays visible. In the instrument view it is under <span class="ui">Settings</span> → <span class="ui">Modules</span>.</li>
+  <li><b>Module Manager:</b> every module with the switches <span class="ui">Menu</span> (show in the menu column) and <span class="ui">On</span>; below it the built-in menus and, under <span class="ui">Sources in the source list</span>, further SDR types for the source list. The SDR in use always stays visible. In the instrument view it is under <span class="ui">Settings</span> → <span class="ui">Modules</span>.</li>
 </ul>
 
 <!-- ============================================================ -->
@@ -418,7 +422,7 @@ sdrpp</pre></li>
 </ul>
 <p><span class="ui">Playing</span> shows the transmission (one PTT) heard now as a fixed block:</p>
 <ul>
-  <li><b>What:</b> timeslot and group with name. <b>Who:</b> talker (ISSI and call sign if known).</li>
+  <li><b>What:</b> timeslot and group with name, for an individual call "talker -&gt; called party". <b>Who:</b> talker, only the ISSI that the network signals as the transmitting party (ISSI and call sign if known); without this signalling <span class="ui">talker not signalled</span> is shown.</li>
   <li><b>Duration:</b> time since the first speech burst of this talker. The call time over all transmissions of the group is in the tooltip.</li>
   <li><b>Frames OK:</b> share of speech bursts without CRC error in the transmission (bad frame indicator of the channel decoding, EN 300 395-2); green from 98 %, yellow from 90 %. Blocks stolen for signalling are not counted as errors. A low value explains poor sounding speech by the reception.</li>
   <li><b>Hang time 2 s:</b> the block stays until no speech burst came for 2 s – short gaps for signalling do not interrupt it. Afterwards it shows the last transmission in grey (“last:”, “… s ago”).</li>
@@ -434,6 +438,32 @@ sdrpp</pre></li>
 <figure><img src="shots/inst_const_main.png"><figcaption>Fig. 7 – View <span class="ui">Constellation</span>: eight target points with the ETSI rings, points green within the limit.</figcaption></figure>
 </div>
 </div>
+
+<!-- ============================================================ -->
+<h2 id="s5-2">Audio quality of the call being played</h2>
+<p>The view <span class="ui">Audio quality</span> (mode <span class="ui">Measure</span>) rates the speech of the call being played, without a reference signal. Only what passes through the codec is rated (<span class="ui">Listen to</span>, see above), and only unencrypted calls. A rating covers one <b>transmission</b> (PTT) of one <b>talker</b>. A transmission ends after 2 s without speech, on another timeslot or with another talker. The talker is the ISSI that the network signals as the transmitting party (D-SETUP, D-TX-GRANTED), with the callsign if known. The group is shown for information only.</p>
+<div class="box info"><b class="t">What is measured</b>Rated is what arrives over the air interface. For calls from bridged networks (for example through a gateway to DMR) the result is the whole path up to the gateway, not the radio. The program does not recognise such calls; the user has to know. The rating is not a conformance test of a terminal.</div>
+<h3>Level</h3>
+<p>The <b>active speech level</b> follows ITU-T P.56, method B, computed from the decoded speech frames without errors (bad frame indicator). Frames with digital silence (below -75 dBov) do not count. It is compared with the nominal sending level <b>-20 dBm0 ±4 dB</b> of ETSI TS 100 392-16, 7.4 (0 dBr at the input of the speech encoder; -20 dBm0 is -26.15 dBov). The bar shows the nominal range in green and the level of the transmission as a mark. Below 10 s of speech the value is <b>provisional</b> (the standard measures 10 s of artificial voice); below 1 s of speech no level is given.</p>
+<table class="plain">
+<tr><th style="width:26%">Value</th><th>Meaning</th></tr>
+<tr><td><span class="ui">Level</span></td><td>Active speech level in dBm0 and deviation from the nominal -20 dBm0.</td></tr>
+<tr><td><span class="ui">Speech</span></td><td>Duration of active speech in the transmission.</td></tr>
+<tr><td><span class="ui">Peak</span></td><td>Highest sample in dBov.</td></tr>
+<tr><td><span class="ui">Pause noise</span></td><td>Level in the speech pauses (without digital silence) and its distance to the speech.</td></tr>
+<tr><td><span class="ui">Silence in pauses</span></td><td>Share of the pauses in which the radio sends digital silence. High values sound choppy but are typical of some radios.</td></tr>
+<tr><td><span class="ui">Hard onsets</span></td><td>Speech onsets that come out of silence without a rise, as a share of all onsets (e.g. 10/439).</td></tr>
+<tr><td><span class="ui">Onset overshoot</span></td><td>Level of the first 300 ms of an onset above the active level. High values point to an automatic gain control (AGC) that settles after the onset.</td></tr>
+<tr><td><span class="ui">Spread</span></td><td>Range of the levels over the transmission (dynamics).</td></tr>
+</table>
+<h3>Tonal balance</h3>
+<p>The one-third octave bands from 100 Hz to 3.15 kHz are compared with the long-term speech spectrum of ITU-T P.50, aligned on 315 Hz to 2.5 kHz. Bass (125 to 250 Hz) is normally well below with radios because they filter below 300 Hz. Treble (2 to 3.15 kHz) should be close to 0 dB. This is information without a limit mask; from 6 dB deviation there is a hint. Frames with errors interrupt the spectrum analysis.</p>
+<h3>Recommendations and device types</h3>
+<p><span class="ui">Recommendation</span> names causes and remedies in general terms (speaking distance, microphone gain, AGC, noise suppression). If a device type is assigned to an ISSI, a line for that device follows, with its basis: <b>measured</b> (MXP600, MXP660), <b>from the manual</b> (MXM600, MTP3550, MTP6550/6650/6750) or <b>general only</b> (other types and free entries). The recommendations can be switched off in the settings.</p>
+<h3>Talkers since start</h3>
+<p>The table sums up all rated transmissions per ISSI: device, <span class="ui">Last group</span> (information), number of transmissions, speech time, level and deviation (averaged over the speech time), treble, silence, onsets and time of the last transmission. The running transmission is included. A click on a row shows the level per transmission, a right-click assigns the device type. The softkey <span class="ui">Clear talkers</span> empties the table.</p>
+<h3>Settings</h3>
+<p><span class="ui">Settings</span> → <span class="ui">Audio quality</span>: <span class="ui">Rate the audio quality</span>, <span class="ui">Show recommendations</span>, <span class="ui">CSV log per transmission</span> (while the CSV log runs, one row per transmission in <code>&lt;log&gt;_audio_quality.csv</code>, <a href="#s19-2">appendix 19.2</a>) and the table of device types. The device type can be typed freely or chosen from the list; <span class="ui">Add ISSI</span> adds a row for an ISSI not heard yet.</p>
 
 <!-- ============================================================ -->
 <h1 id="s6" class="pb"><span class="num">6</span>Measured values</h1>
@@ -1113,6 +1143,17 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>level_dbfs</code>, <code>level_dbm</code>, <code>lat</code>, <code>lon</code></td><td>Level and position at the start of the transmission; dBm only with calibration, position only with GPS fix</td></tr>
 </table>
 
+<p><code>_audio_quality.csv</code> (audio quality, <a href="#s5-2">5.2</a>) – one line per rated transmission, only with <span class="ui">CSV log per transmission</span>:</p>
+<table class="plain">
+<tr><th style="width:36%">Columns</th><th>Content</th></tr>
+<tr><td><code>time</code>, <code>timeslot</code>, <code>gssi</code>, <code>issi</code>, <code>device</code></td><td>Start of the transmission, timeslot, last called group (information), signalled ISSI of the talker, assigned device type</td></tr>
+<tr><td><code>duration_s</code>, <code>speech_s</code>, <code>bad_frames_pct</code></td><td>Duration, active speech in seconds, share of speech frames with errors</td></tr>
+<tr><td><code>level_dbm0</code>, <code>deviation_db</code>, <code>provisional</code></td><td>Active speech level per P.56 in dBm0, deviation from -20 dBm0, 1 = below 10 s of speech</td></tr>
+<tr><td><code>peak_dbov</code>, <code>noise_dbov</code>, <code>snr_db</code>, <code>digital_silence_pct</code></td><td>Peak, pause noise, distance speech to pause noise, share of digital silence in the pauses</td></tr>
+<tr><td><code>onsets</code>, <code>hard_onsets</code>, <code>onset_overshoot_db</code>, <code>pause_rise_db</code>, <code>level_spread_db</code>, <code>plosives_per_min</code></td><td>Speech onsets, hard onsets, onset overshoot, noise rise in pauses, spread, plosives per minute of speech</td></tr>
+<tr><td><code>bass_db</code>, <code>treble_db</code>, <code>band_100_hz</code> … <code>band_3150_hz</code></td><td>Bass, treble and the one-third octave bands relative to the long-term spectrum of ITU-T P.50</td></tr>
+</table>
+
 <h2 id="s19-5">Measurement methods and standards</h2>
 <p>For each measured quantity this section states what it is based on: standard, clause and page, a short explanation of what the standard requires, how the program measures and where it departs from the test method. The texts paraphrase the standards; the original always prevails. The test methods of the standard assume a cabled test system and equipment in test mode. The program instead measures a live network over the air with an SDR. Even a measurement "per test method" is therefore no conformance test.</p>
 <table class="plain">
@@ -1120,6 +1161,8 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td>[N1]</td><td>ETSI TS 100 394-1 V4.1.1 (2021-03): TETRA, Testing specification, Part 1: Radio</td></tr>
 <tr><td>[N2]</td><td>ETSI TS 100 392-2 V3.10.1 (2023-03): TETRA V+D, Part 2: Air Interface</td></tr>
 <tr><td>[N3]</td><td>ETSI TS 100 392-7 V4.2.1 (2026-04): TETRA V+D, Part 7: Security (only for the encryption display, not a measurement)</td></tr>
+<tr><td>[N4]</td><td>ETSI TS 100 392-16 V1.2.1: TETRA V+D, Part 16: Network performance metrics, clause 7.4 sending level (audio quality only)</td></tr>
+<tr><td>[N5]</td><td>ITU-T P.56 (12/2011): Objective measurement of active speech level; ITU-T P.50 (09/1999): Artificial voices, long-term spectrum (audio quality only)</td></tr>
 </table>
 <p>"p." is the page in the ETSI PDF. The harmonised standards EN 300 394-1 and EN 300 392-2 are older editions of the same parts. Classification: <span class="grade g1">Test method</span> measured as described in the standard (departures listed) · <span class="grade g2">Limit, simplified</span> limit from the standard, simplified measurement, hence indicative only · <span class="grade g3">No standard</span> auxiliary quantity of the program.</p>
 
