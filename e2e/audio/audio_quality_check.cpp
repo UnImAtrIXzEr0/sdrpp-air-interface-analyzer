@@ -3,6 +3,7 @@
 // Use:   ./aq file.wav [...]     (all frames are treated as error free)
 //        ./aq --selftest         (synthetic signals with known results, exit code 1 on failure)
 #include "audio_quality.h"
+#include "audio_quality_live.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -120,6 +121,53 @@ static int selftest() {
         check("P.50-shaped noise: largest band deviation [dB]", worst, 0.0, 1.5);
         check("P.50-shaped noise: bass [dB]", r.bassDevDb, 0.0, 0.5);
         check("P.50-shaped noise: treble [dB]", r.trebleDevDb, 0.0, 0.5);
+    }
+    {
+        // live segmentation (audio_quality_live.h): slots of a 1 kHz tone at -26.15 dBov
+        // as the decoder hands them over; "Playing" gives timeslot, group and talker
+        Live lv;
+        int16_t slot[480]; int16_t bfi[2] = { 0, 0 };
+        double a = std::pow(10.0, -26.15 / 20.0) * std::sqrt(2.0) * 32768.0;
+        for (int i = 0; i < 480; i++) { slot[i] = (int16_t)lrint(a * std::sin(2 * PI * 1000.0 * i / 8000.0)); }
+        double t = 0;
+        auto run = [&](double sec, int ts, uint32_t g, uint32_t tk, bool clear, bool feed) {
+            for (int k = 0; k < (int)(sec / 0.06); k++) {
+                if (feed) { lv.onSlot(slot, 480, bfi, ts); }
+                t += 0.06;
+                lv.update(t, true, ts, g, tk, clear, "");
+            }
+        };
+        run(3.0, 2, 2, 0, true, true);            // talker not yet signalled
+        run(3.0, 2, 2620598, 2620598, true, true);// group shown as the talker's ISSI: same transmission
+        run(3.0, 2, 2, 2620598, true, true);
+        check("live: one transmission so far", lv.isActive() ? 1 : 0, 1, 0);
+        run(3.0, 2, 2, 2632609, true, true);      // other talker: new transmission
+        const auto& ts = lv.talkers();
+        check("live: first talker, transmissions", ts.count(2620598) ? ts.at(2620598).ptt : -1, 1, 0);
+        check("live: first talker, speech [s]", ts.count(2620598) ? ts.at(2620598).speechS : -1, 9.0, 0.1);
+        check("live: first talker, level [dBm0]", ts.count(2620598) ? ts.at(2620598).levelDbm0() : 0, -20.0, 0.3);
+        check("live: group kept, not the talker's ISSI", lv.curGroupSsi(), 2, 0);
+        run(3.0, 2, 2, 2632609, true, false);     // no speech for longer than the hang time
+        check("live: ended after the hang time", lv.isActive() ? 1 : 0, 0, 0);
+        check("live: second talker, transmissions", ts.count(2632609) ? ts.at(2632609).ptt : -1, 1, 0);
+        run(3.0, 3, 5, 2620598, false, true);     // encrypted / unknown: not rated
+        check("live: unknown encryption not rated", lv.isActive() ? 1 : 0, 0, 0);
+        check("live: first talker unchanged", ts.at(2620598).ptt, 1, 0);
+        std::string line = Live::csvLine(0, 2, 2, 2620598, "MXP660", ts.at(2620598).lastResult);
+        int fields = 1; for (char c : line) { if (c == ';') { fields++; } }
+        int hfields = 1; for (char c : Live::csvHeader()) { if (c == ';') { hfields++; } }
+        check("live: CSV fields = header fields", fields, hfields, 0);
+        // CSV file: header once, one line per transmission
+        std::string path = std::string(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp") + "/aq_selftest_audio_quality.csv";
+        remove(path.c_str());
+        for (int n = 0; n < 2; n++) {
+            for (int k = 0; k < 50; k++) { lv.onSlot(slot, 480, bfi, 1); t += 0.06; lv.update(t, true, 1, 7, 1234567, true, path); }
+            for (int k = 0; k < 50; k++) { t += 0.06; lv.update(t, true, 1, 7, 1234567, true, path); }
+        }
+        int lines = 0;
+        if (FILE* f = fopen(path.c_str(), "rb")) { int c; while ((c = fgetc(f)) != EOF) { if (c == '\n') { lines++; } } fclose(f); }
+        check("live: CSV lines (header + 2)", lines, 3, 0);
+        remove(path.c_str());
     }
     return fail;
 }
