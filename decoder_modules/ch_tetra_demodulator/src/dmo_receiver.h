@@ -1,0 +1,184 @@
+#pragma once
+// TETRA direct mode (DMO) receiver in the program: own subscription to the
+// analysis tap at the TETRA VFO (144 kS/s, DSP only), burst receiver
+// (dmo_rx.h) and DM-MAC (dmo_mac.h) in a worker thread. Speech slots go to
+// the built-in decoder, which runs the EN 300 395-2 codec in its own thread
+// (one codec state, see osmotetra_dec.h); calls, messages and DM-SDS are kept
+// for the GUI.
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+#include <gui/gui.h>
+#include <gui/main_window.h>
+#include <signal_path/signal_path.h>
+#include "analysis_tap.h"
+#include "dmo_mac.h"
+
+class TetraDmoReceiver {
+public:
+    static constexpr double FS = dmo::FS;
+
+    struct LogEntry {
+        time_t wall = 0;
+        dmo::Event ev;
+    };
+    struct Snapshot {
+        bool running = false;
+        dmo::Status st;
+        time_t lastBurst = 0;       // wall time of the last DM burst, 0 = none yet
+        double noiseDb = -200.0;
+        std::deque<LogEntry> log;   // calls and messages, newest last
+        std::deque<LogEntry> sds;   // DM-SDS, newest last
+    };
+
+    ~TetraDmoReceiver() { stop(); }
+    void setTap(TetraAnalysisTap* t) { tap = t; }
+    // speech slot (decoder thread of the caller must be safe to call from the worker)
+    void setVoiceSink(std::function<void(const uint8_t*, int)> f) { voiceSink = f; }
+    bool isRunning() const { return running; }
+
+    void loop(bool enable, double freq) {
+        bool sdr = gui::mainWindow.sdrIsRunning();
+        double center = gui::waterfall.getCenterFrequency();
+        double sr = sigpath::iqFrontEnd.getSampleRate();
+        double off = freq - center;
+        if (!enable || !sdr || !(sr > 0) || std::fabs(off) > sr / 2.0 - 20000.0) { stop(); return; }
+        if (!running) { start(off); }
+        else if (std::fabs(off - curOffset) > 0.5) {
+            curOffset = off;
+            tap->setOffset(off);
+            if (std::fabs(off - resetOffset) > 2000.0) { resetOffset = off; resetReq.store(true); }   // retuned
+        }
+    }
+
+    void stop() {
+        if (!running) { return; }
+        {
+            std::lock_guard<std::mutex> lck(cvMtx);
+            stopFlag = true;
+        }
+        cv.notify_all();
+        if (worker.joinable()) { worker.join(); }
+        tap->unsubscribe(this);
+        running = false;
+        std::lock_guard<std::mutex> lck(resMtx);
+        snap.running = false;
+        snap.st.call = false;
+        snap.st.speech = false;
+    }
+
+    void clear() { clearReq.store(true); }
+
+    Snapshot get() {
+        std::lock_guard<std::mutex> lck(resMtx);
+        return snap;
+    }
+
+    // DM bursts seen within the last 'sec' seconds
+    bool recent(double sec) {
+        std::lock_guard<std::mutex> lck(resMtx);
+        return snap.lastBurst != 0 && difftime(time(nullptr), snap.lastBurst) <= sec;
+    }
+
+private:
+    void start(double off) {
+        if (!tap) { return; }
+        curOffset = off;
+        resetOffset = off;
+        {
+            std::lock_guard<std::mutex> lck(inMtx);
+            in.clear();
+        }
+        if (!tap->subscribe(this, true, handler, off)) { return; }
+        {
+            std::lock_guard<std::mutex> lck(cvMtx);
+            stopFlag = false;
+        }
+        resetReq.store(true);
+        worker = std::thread(&TetraDmoReceiver::work, this);
+        running = true;
+        std::lock_guard<std::mutex> lck(resMtx);
+        snap.running = true;
+    }
+
+    static void handler(const std::complex<float>* data, int count, void* ctx) {
+        TetraDmoReceiver* _this = (TetraDmoReceiver*)ctx;
+        std::lock_guard<std::mutex> lck(_this->inMtx);
+        // the worker takes the samples every 20 ms; more than 2 s backlog: drop (worker stalled)
+        if (_this->in.size() > (size_t)(2.0 * FS)) { return; }
+        _this->in.insert(_this->in.end(), data, data + count);
+    }
+
+    void work() {
+        dmo::BurstReceiver rx;
+        dmo::Mac mac;
+        rx.setCallback([&](const dmo::Burst& b) {
+            mac.burst(b);
+            std::lock_guard<std::mutex> lck(resMtx);
+            snap.lastBurst = time(nullptr);
+        });
+        mac.setVoiceCallback([this](const uint8_t* t4, int stolen) { if (voiceSink) { voiceSink(t4, stolen); } });
+        mac.setEventCallback([this](const dmo::Event& e) {
+            LogEntry le;
+            le.wall = time(nullptr);
+            le.ev = e;
+            std::lock_guard<std::mutex> lck(resMtx);
+            if (e.kind == dmo::Event::SDS) {
+                snap.sds.push_back(le);
+                while (snap.sds.size() > 50) { snap.sds.pop_front(); }
+                return;
+            }
+            // repeated messages of the same transmission (DSB in every frame 18): once
+            if (e.kind == dmo::Event::MESSAGE && !snap.log.empty()) {
+                const dmo::Event& p = snap.log.back().ev;
+                if (p.kind == dmo::Event::MESSAGE && p.msgType == e.msgType && p.src == e.src && p.dst == e.dst) { return; }
+            }
+            snap.log.push_back(le);
+            while (snap.log.size() > 100) { snap.log.pop_front(); }
+        });
+        std::vector<std::complex<float>> x;
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lck(cvMtx);
+                if (cv.wait_for(lck, std::chrono::milliseconds(20), [this] { return stopFlag; })) { return; }
+            }
+            if (resetReq.exchange(false)) { rx.reset(); mac.reset(); }
+            if (clearReq.exchange(false)) {
+                std::lock_guard<std::mutex> lck(resMtx);
+                snap.log.clear();
+                snap.sds.clear();
+            }
+            {
+                std::lock_guard<std::mutex> lck(inMtx);
+                x.swap(in);
+                in.clear();
+            }
+            if (!x.empty()) { rx.process(x.data(), (int)x.size()); }
+            std::lock_guard<std::mutex> lck(resMtx);
+            snap.st = mac.status();
+            snap.noiseDb = rx.noiseFloorDb();
+            snap.running = true;
+        }
+    }
+
+    TetraAnalysisTap* tap = nullptr;
+    std::function<void(const uint8_t*, int)> voiceSink;
+    bool running = false;
+    double curOffset = 0.0, resetOffset = 0.0;
+    std::mutex inMtx;
+    std::vector<std::complex<float>> in;
+    std::thread worker;
+    std::mutex cvMtx;
+    std::condition_variable cv;
+    bool stopFlag = false;
+    std::atomic<bool> resetReq{ false }, clearReq{ false };
+    std::mutex resMtx;
+    Snapshot snap;
+};

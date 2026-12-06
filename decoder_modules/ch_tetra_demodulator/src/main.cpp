@@ -48,6 +48,7 @@
 #include "burst_analyzer.h"
 #include "channel_analyzer.h"
 #include "vem_analyzer.h"
+#include "dmo_receiver.h"
 #include "tetra_help.h"
 #include <gui/touch.h>
 #include <gui/menus/source.h>
@@ -309,6 +310,7 @@ public:
         if (config.conf[name].contains("hamMode")) {
             hamMode = config.conf[name]["hamMode"];
         }
+        if (config.conf[name].contains("dmoMode")) { dmoMode = std::clamp((int)config.conf[name]["dmoMode"], 0, 2); }
         // stations list and name lookup: own switch since v0.26.0, before part of
         // the amateur radio mode (taken over from it on the first start)
         stationsOn = hamMode;
@@ -360,6 +362,9 @@ public:
             anaTap.setName(name + " analysis");
             chanAn.setTap(&anaTap);
             vemAn.setTap(&anaTap);
+            dmoRx.setTap(&anaTap);
+            // DMO speech through the codec of the built-in decoder (its thread)
+            dmoRx.setVoiceSink([this](const uint8_t* t4, int stolen) { osmotetradecoder.pushDmoVoice(t4, stolen); });
             txa.setTap(&anaTap);
             fftRedrawHandler.handler = fftRedraw;
             fftRedrawHandler.ctx = this;
@@ -456,6 +461,7 @@ public:
         burstAn.stop();
         chanAn.stop();
         vemAn.stop();
+        dmoRx.stop();
         if(isEnabled()) {
             disable();
         }
@@ -517,6 +523,7 @@ public:
         burstAn.stop();
         chanAn.stop();
         vemAn.stop();
+        dmoRx.stop();
 
         // Stop upstream first to drain data flow into the chain
         mainDemodulator.stop();
@@ -5096,9 +5103,164 @@ private:
         sigpath::sinkManager.showVolumeSlider(name, "##_inst_vol_", w - ImGui::GetCursorPosX() - 2.0f * 2.0f, 0, 2, false);
         drawListen(w);
         ImGui::Spacing();
-        if (decoder_mode == 0) {
+        if (decoder_mode == 0 && dmoShown()) {
+            instHeader(ui_text::T("Direct mode (DMO)"), w);
+            drawDmoCompact(w);
+        }
+        else if (decoder_mode == 0) {
             instHeader(ui_text::T("Cell (compact)"), w, ui_text::T("Cell details"));
             drawCellCompact(w);
+        }
+    }
+
+    // ---------------- Direct mode (DMO) ----------------
+    // DMO view instead of the cell: operating mode "DMO", or "Auto" with DM bursts in the last 30 s
+    bool dmoShown() {
+        if (decoder_mode != 0 || dmoMode == 1) { return false; }
+        return dmoMode == 2 || dmoRx.recent(30.0);
+    }
+
+    static const char* dmoEncText(int enc) {
+        switch (enc) {
+        case 0: return "no encryption (DM-1)";
+        case 1: return "air interface encryption DM-2-C";
+        case 2: return "air interface encryption DM-2-A";
+        default: return "air interface encryption DM-2-B";
+        }
+    }
+
+    std::string dmoSsiText(uint32_t ssi, bool group) {
+        std::string c, inf;
+        describeSsi(ssi, group ? TetraSubscriber::KIND_GROUP : TetraSubscriber::KIND_INDIVIDUAL, c, inf);
+        std::string r = std::to_string(ssi);
+        if (group && !inf.empty()) { r += " " + inf; }
+        else if (!group && !c.empty()) { r += " " + c; }
+        return r;
+    }
+
+    static std::string dmoClock(time_t t) {
+        struct tm lt;
+#ifdef _WIN32
+        localtime_s(&lt, &t);
+#else
+        localtime_r(&t, &lt);
+#endif
+        char b[16];
+        strftime(b, sizeof(b), "%H:%M:%S", &lt);
+        return b;
+    }
+
+    std::string dmoSdsText(const dmo::Event& e) {
+        if (e.enc >= 2) { return ui_text::T("encrypted"); }
+        switch (e.sdti) {
+        case 0: case 1: { char b[32]; snprintf(b, sizeof(b), "%s %u", ui_text::T("user data"), e.userData); return b; }
+        case 2: return ui_text::T("user data (64 bit)");
+        case 4: { char b[40]; snprintf(b, sizeof(b), "%s %u", ui_text::T("status"), e.userData); return b; }
+        case 3:
+            if (e.sds.hasText) { return e.sds.text; }
+            if (e.sds.what == sds::RX_REPORT) { return ui_text::T("delivery report"); }
+            return std::string("PID ") + std::to_string(e.sds.pid) + " (" + std::to_string(e.sdsBits) + " bit)";
+        default: return ui_text::T("not readable");
+        }
+    }
+
+    // compact block (side panel of the instrument view), same layout as drawCellCompact
+    void drawDmoCompact(float w) {
+        TetraDmoReceiver::Snapshot sn = dmoRx.get();
+        const dmo::Status& st = sn.st;
+        ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit;
+        if (!ImGui::BeginTable(CONCAT("##_inst_dmo_", name), 2, tf, ImVec2(w, 0.0f))) { return; }
+        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::PushFont(style::valueFont);
+        auto lbl = [&](const char* t) { ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); baseTextBesideValue(true, ui_text::T(t)); ImGui::TableSetColumnIndex(1); };
+        bool live = sn.lastBurst != 0 && difftime(time(nullptr), sn.lastBurst) <= 3.0;
+        lbl("Channel");
+        if (!sn.running) { ImGui::TextDisabled("%s", ui_text::T("receiver off")); }
+        else if (sn.lastBurst == 0) { ImGui::TextDisabled("%s", ui_text::T("no DM bursts yet")); }
+        else if (live) { ImGui::TextColored(tc::good(), "%s", ui_text::T(st.speech ? "speech" : (st.call ? "reserved" : "signalling"))); }
+        else { ImGui::TextColored(tc::grey(), "%s", ui_text::T("free")); }
+        if (st.call || st.src) {
+            lbl("Call");
+            std::string d = std::string(ui_text::T(st.group ? "group" : "individual")) + " " + dmoSsiText(st.dst, st.group);
+            ImGui::TextColored(st.call ? tc::val() : tc::grey(), "%s", d.c_str());
+            lbl("Talker");
+            ImGui::TextColored(st.speech ? tc::good() : tc::grey(), "%s", dmoSsiText(st.src, false).c_str());
+            lbl("MNI");
+            ImGui::TextColored(tc::val(), "MCC %u  MNC %u", (unsigned)(st.mni >> 14), (unsigned)(st.mni & 0x3fff));
+            lbl("Security");
+            bool enc = st.enc != 0 || st.e2e;
+            ImGui::TextColored(enc ? tc::warn() : tc::val(), "%s", ui_text::T(st.e2e && st.enc == 0 ? "end-to-end encrypted" : dmoEncText(st.enc)));
+        }
+        if (st.lastMsg >= 0) {
+            lbl("Message");
+            ImGui::TextColored(tc::val(), "%s", dmo::msgName(st.lastMsg));
+        }
+        if (sn.lastBurst != 0) {
+            lbl("Carrier");
+            ImGui::TextColored(tc::val(), "%+.0f Hz | %.1f dBFS", st.freqHz, st.levelDb);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ui_text::T("Frequency offset of the last burst against the TETRA VFO (phase rotation per\n"
+                                                   "symbol) and its mean power (bursts only, not between them)."));
+            }
+        }
+        if (!sn.sds.empty()) {
+            const TetraDmoReceiver::LogEntry& l = sn.sds.back();
+            lbl("SDS");
+            std::string t = dmoClock(l.wall) + " " + std::to_string(l.ev.src) + ": " + dmoSdsText(l.ev);
+            ImGui::PushTextWrapPos(0.0f);
+            ImGui::TextColored(tc::val(), "%s", t.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndTable();
+        ImGui::PopFont();
+    }
+
+    // details (Network & cell section): compact block, counters, messages and DM-SDS
+    void drawDmoDetails(float w) {
+        TetraDmoReceiver::Snapshot sn = dmoRx.get();
+        const dmo::Status& st = sn.st;
+        instHeader(ui_text::T("Direct mode (DMO)"), w, ui_text::T("EN 300 396"));
+        drawDmoCompact(w);
+        tw::Text("%s", ui_text::T("Bursts:"));
+        tw::SameTextColored(tc::val(), "DSB %llu (%s %llu) | DNB %llu | %s %llu",
+                            (unsigned long long)st.dsbOk, ui_text::T("CRC errors"), (unsigned long long)st.dsbBad,
+                            (unsigned long long)(st.dnb1 + st.dnb2), ui_text::T("speech slots"), (unsigned long long)st.tch);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("DSB: synchronization bursts (DMAC-SYNC, CRC checked), DNB: normal bursts\n"
+                                               "(speech, stolen and signalling slots), EN 300 396-2 9.4.3."));
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ui_text::L("Clear", "_dmo_clear_" + name).c_str())) { dmoRx.clear(); }
+        if (!sn.sds.empty()) {
+            ImGui::Spacing();
+            tw::Text("%s", ui_text::T("DM-SDS:"));
+            for (auto it = sn.sds.rbegin(); it != sn.sds.rend(); ++it) {
+                const dmo::Event& e = it->ev;
+                std::string t = dmoClock(it->wall) + "  " + std::to_string(e.src) + " > " + dmoSsiText(e.dst, false) + ":  " + dmoSdsText(e);
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(tc::val(), "%s", t.c_str());
+                ImGui::PopTextWrapPos();
+            }
+        }
+        if (!sn.log.empty()) {
+            ImGui::Spacing();
+            tw::Text("%s", ui_text::T("Calls and messages:"));
+            int n = 0;
+            for (auto it = sn.log.rbegin(); it != sn.log.rend() && n < 20; ++it, n++) {
+                const dmo::Event& e = it->ev;
+                std::string what;
+                ImVec4 col = tc::val();
+                if (e.kind == dmo::Event::CALL_START) {
+                    what = std::string(ui_text::T("Call start")) + ", " + ui_text::T(e.group ? "group" : "individual");
+                    col = tc::good();
+                }
+                else if (e.kind == dmo::Event::CALL_END) { what = ui_text::T("Call end"); col = tc::grey(); }
+                else { what = dmo::msgName(e.msgType); }
+                std::string t = dmoClock(it->wall) + "  " + what + "  " + std::to_string(e.src) + " > " + std::to_string(e.dst);
+                if (e.kind == dmo::Event::CALL_START && (e.enc || e.e2e)) { t += std::string("  ") + ui_text::T("encrypted"); col = tc::warn(); }
+                ImGui::TextColored(col, "%s", t.c_str());
+            }
         }
     }
 
@@ -6842,6 +7004,19 @@ private:
                 }
                 ImGui::Spacing();
             }
+            {
+                // trunked mode (TMO) and / or direct mode (DMO, EN 300 396)
+                tw::Text("%s", ui_text::T("Operating mode:")); tw::SameNext();
+                static const char* tips[3] = { nullptr, nullptr, nullptr };
+                tips[0] = ui_text::T("TMO and DMO: the direct mode receiver runs while the decoder is not locked to a cell;\nthe DMO view appears with DM bursts on the TETRA VFO frequency.");
+                tips[1] = ui_text::T("Only trunked mode (cell): the direct mode receiver is off.");
+                tips[2] = ui_text::T("Direct mode: the DMO view is always shown and the direct mode receiver always runs.");
+                std::string items = std::string(ui_text::T("Auto")) + '\0' + ui_text::T("TMO only") + '\0' + "DMO" + '\0';
+                if (tw::Segmented(CONCAT("_inst_dmomode_", name), &dmoMode, items.c_str(), tips)) {
+                    config.acquire(); config.conf[name]["dmoMode"] = dmoMode; config.release(true);
+                }
+                ImGui::Spacing();
+            }
             drawDuplexEditor(w);
             break;
         case 12:
@@ -7100,6 +7275,7 @@ private:
     // details: with the two sections of drawCellDetails (classic layout, strip)
     void drawNetworkBody(float menuWidth, bool details = true) {
         TetraDemodulatorModule* _this = this;
+        if (dmoShown()) { drawDmoDetails(menuWidth); return; }
         ImGui::BoxIndicator(ImGui::GetFontSize()*2, _this->symbolExtractor.sync ? IM_COL32(5, 230, 5, 255) : IM_COL32(230, 5, 5, 255));
         tw::SameText(" Sync");
         //OSMO-TETRA
@@ -7696,6 +7872,11 @@ private:
             vemAn.loop(enabled && vemRun && vfo != nullptr && decoder_mode == 0, mainVfoFreq(), (uint16_t)vm.mcc, (uint16_t)vm.mnc, (uint8_t)vm.cc,
                        vm.absErrValid && vm.dlFreq > 0 ? (double)vm.dlFreq : 0.0);
         }
+        // direct mode receiver: always with "DMO"; with "Auto" while the decoder is not
+        // locked to a cell (a cell transmits continuously on the VFO frequency, a DM
+        // channel then cannot be there); off with "TMO only"
+        dmoRx.loop(enabled && vfo != nullptr && decoder_mode == 0 &&
+                   (dmoMode == 2 || (dmoMode == 0 && osmotetradecoder.getRxState() != 2)), mainVfoFreq());
         alarmLoop();
         {
             // summary for the automation channel (read from another thread)
@@ -9375,6 +9556,8 @@ private:
     std::atomic<double> pendingCarrierHz { 0.0 };
     TetraChannelAnalyzer chanAn;
     TetraVemAnalyzer vemAn;
+    TetraDmoReceiver dmoRx;
+    int dmoMode = 0;          // operating mode of the decoder: 0 Auto (TMO and DMO), 1 TMO only, 2 DMO
     bool vemRun = true;
     bool chanRaster = true;   // 25 kHz channel boundaries around the TETRA channel in the spectrum
     bool vfoLocked = false;   // no mouse tuning of the TETRA VFO (drag pans the view)

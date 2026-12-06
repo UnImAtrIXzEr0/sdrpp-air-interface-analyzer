@@ -18,6 +18,7 @@
   <div class="l2"><a href="#s4-2">Empfehlungen je SDR-Typ</a></div>
   <div class="l2"><a href="#s4-3">Kalibrieren</a> · <a href="#s4-4">Pegel</a></div>
   <div class="l1"><a href="#s5">5 TETRA Analyzer: Grundbedienung</a></div>
+  <div class="l2"><a href="#s5-2">Audioqualität des gehörten Gesprächs</a></div>
   <div class="l1"><a href="#s6">6 Messwerte</a></div>
   <div class="l1"><a href="#s7">7 Netz, Zelle und Duplex-Tabellen</a></div>
   <div class="l1"><a href="#s8">8 Stationen und Verkehr</a></div>
@@ -245,6 +246,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Träger</span> (Carriers)</td><td>Weitere Träger (<a href="#s11">Kapitel 11</a>).</td><td>–</td></tr>
 <tr><td><span class="ui">Verläufe</span> (Trends)</td><td>Verläufe, Frequenzstabilität, Empfangsgrenze (<a href="#s10">Kapitel 10</a>).</td><td><span class="ui">Protokoll öffnen...</span> (Open log...): öffnet einen gespeicherten CSV-Log.</td></tr>
 <tr><td><span class="ui">Mehrwege</span> (Multipath)</td><td>Mehrwegeprofil des Downlinks (<a href="#s13">Kapitel 13</a>).</td><td><span class="ui">Analyse</span></td></tr>
+<tr><td><span class="ui">Audioqualität</span> (Audio quality)</td><td>Bewertung der Sprache des gehörten Gesprächs: Pegel nach ITU-T P.56 gegen den Sollwert, Klangbalance, Empfehlungen, Sprecher (<a href="#s5-2">5.2</a>).</td><td><span class="ui">Sprecher löschen</span> (Clear talkers)</td></tr>
 </table>
 <p><b>Analysen laufen mit ihrer Ansicht:</b> Die Burst-, Mehrwege- und TX-Analyse starten, wenn ihre Ansicht gewählt wird, und enden, wenn man sie verlässt – wie bei einem Messgerät, und ohne Rechenzeit für Analysen, die niemand ansieht. Der Softkey <span class="ui">Analyse</span> hält sie innerhalb der Ansicht an und startet sie wieder. Ihre letzten Ergebnisse bleiben in der Inhaltsspalte unter <b>Letzte Analyse-Ergebnisse</b> stehen. Im Modus Abgleich läuft die TX-Analyse automatisch (für den Nachbarkanal-Zeiger). Die <b>Verläufe</b> werden dagegen immer im Hintergrund aufgezeichnet (die letzten 24 h im Speicher), auch wenn ihre Ansicht nicht gezeigt wird.</p>
 <figure><img src="shots/inst_const_de.png" style="max-height:105mm"><figcaption>Abb. 4 – Modus <span class="ui">Messen</span>, Ansicht <span class="ui">Konstellation</span>: links Messwerte, Kurzverläufe und letzte Analyse-Ergebnisse.</figcaption></figure>
@@ -281,7 +283,7 @@ sdrpp</pre></li>
 
 <h2 id="s3-3">Einstellungen und HF / Verstärkung</h2>
 <p><span class="ui">HF / Verstärkung</span> (RF / Gain) öffnet ein kleines verschiebbares Fenster mit dem, was im Betrieb oft gebraucht wird: <span class="ui">HF-Verstärkung</span> (die Verstärkungsstufen des SDR als Schieberegler, gesperrt solange <span class="ui">Auto RF gain</span> regelt) und <span class="ui">AFC &amp; Pegel</span> mit den Live-Werten (<a href="#s4">Kapitel 4</a>). Bei einer Quelle ohne diese Schnittstelle steht dort stattdessen ihr eigener Bereich. Es bleibt neben der Messung offen; der Softkey ist hinterlegt, solange es offen ist, ein zweiter Druck schließt es. Das SDR selbst (Quelle, Gerät, Abtastrate) wählt man unter <span class="ui">Einstellungen</span> → <span class="ui">SDR</span>.</p>
-<p><span class="ui">Einstellungen</span> (Settings) öffnet ein Fenster mit Seiten links, in vier Gruppen: das Gerät, die Messung, die Applikation TETRA und Erweitertes. Das Kreuz oben rechts schließt es. Es enthält alles, was früher in der Menüspalte stand, mit den Original-Bedienelementen; die Bereiche aus SDR++ selbst sind englisch.</p>
+<p><span class="ui">Einstellungen</span> (Settings) öffnet ein Fenster mit Seiten links, in vier Gruppen: das Gerät, die Messung, die Applikation TETRA und Erweitertes. Die Kopfzeile zeigt, wo man ist (z. B. <span class="ui">Messung &gt; Audioqualität</span>); <span class="ui">Schließen</span> oder die Taste Esc schließt es, <span class="ui">Handbuch</span> öffnet diese Anleitung. Es enthält alles, was früher in der Menüspalte stand; die Bereiche aus SDR++ selbst sind englisch, ihre Bedienelemente haben aber das Aussehen der Messoberfläche.</p>
 <figure><img src="shots/inst_settings_de.png" style="max-height:95mm"><figcaption>Abb. 6 – <span class="ui">Einstellungen</span>, Seite <span class="ui">Anzeige &amp; Bedienung</span>.</figcaption></figure>
 <table>
 <tr><th style="width:30%">Seite</th><th>Inhalt</th></tr>
@@ -294,6 +296,7 @@ sdrpp</pre></li>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Messung (Measurement)</td></tr>
 <tr><td><span class="ui">Kalibrierung &amp; Referenz</span><br>(Calibration &amp; reference)</td><td><span class="ui">Level cal. (dB)</span> und <span class="ui">Frequency reference</span> (<a href="#s6">Kapitel 6</a>). <span class="ui">Calibrate SDR</span> steht mit dem Live-Wert im Modus <span class="ui">Abgleich</span> (<a href="#s4-3">4.3</a>).</td></tr>
 <tr><td><span class="ui">Grenzwerte &amp; Alarme</span><br>(Limits &amp; alarms)</td><td>Alarme (<a href="#s14">Kapitel 14</a>). ACP-Grenzen und die Zeitmaske der Bursts stehen in ihren Ansichten (Messen).</td></tr>
+<tr><td><span class="ui">Audioqualität</span><br>(Audio quality)</td><td>Bewertung ein/aus, Empfehlungen, CSV-Protokoll je Durchgang und Gerätetypen je ISSI (<a href="#s5-2">5.2</a>).</td></tr>
 <tr><td><span class="ui">Protokoll &amp; Bericht</span><br>(Logging &amp; report)</td><td>Log-Ordner (<span class="ui">Log folder</span>) mit <span class="ui">Ordner öffnen</span> (öffnet ihn im Dateimanager, legt ihn bei Bedarf an) und <span class="ui">Pfad kopieren</span>, und Messbericht mit Notizen (<a href="#s15">Kapitel 15</a>).</td></tr>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Applikation TETRA (Application TETRA)</td></tr>
 <tr><td><span class="ui">Duplex-Tabellen</span> (Duplex tables)</td><td>Oben die Wahl der Duplex-Tabelle <span class="ui">Duplex-Tabelle:</span> (Duplex table:) <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span> (<a href="#s5">Kapitel 5</a>), darunter die Tabellen; bearbeiten lassen sie sich mit der Tabelle Amateurfunk (<a href="#s7">Kapitel 7</a>).</td></tr>
@@ -306,11 +309,12 @@ sdrpp</pre></li>
 
 <h2 id="s3-4">Bedienelemente, Farbschemata, Schrift</h2>
 <ul>
-  <li><b>Begriffe in diesem Handbuch:</b> <b>Softkey</b> = Knopf in der Softkey-Spalte rechts; <b>Knopf</b> = einzelnes Element, das man drückt; <b>Schalter</b> = Element, das man ein- und ausschaltet; <b>Kästchen</b> = kleines Feld zum Ankreuzen; <b>Auswahlliste</b>, <b>Schieberegler</b>, <b>Eingabefeld</b>, <b>Reiter</b>. <b>Taste</b> meint nur eine Taste der Tastatur (z. B. F1).</li>
+  <li><b>Begriffe in diesem Handbuch:</b> <b>Softkey</b> = Knopf in der Softkey-Spalte rechts; <b>Knopf</b> = einzelnes Element, das man drückt; <b>Schalter</b> = Element, das man ein- und ausschaltet; <b>Auswahlliste</b>, <b>Schieberegler</b>, <b>Eingabefeld</b>, <b>Reiter</b>. <b>Taste</b> meint nur eine Taste der Tastatur (z. B. F1).</li>
   <li><b>Ein/Aus auf der Messoberfläche:</b> Softkeys mit <b>: EIN</b> / <b>: AUS</b> oder <b>runde Schalter</b> mit Beschriftung – gefüllt = ein, umrandet = aus. Solche Schalter wählen z. B. die Kurven der Verläufe (<span class="ui">Show:</span> <span class="ui">Level</span>, <span class="ui">MER</span>, <span class="ui">CRC errors</span>, <span class="ui">Carrier offset</span>, <span class="ui">Timeslots</span>, <span class="ui">Bursts/s</span>) oder <span class="ui">Folgen</span> (Follow) auf der Karte der Messfahrt.</li>
+  <li><b>Ein/Aus in Einstellungen und Fenstern:</b> zwei verbundene Knöpfe <span class="ui">Aus</span> | <span class="ui">Ein</span>, der gültige ist hinterlegt; in Tabellen ein einzelner Knopf, der den Zustand zeigt. Das gilt im ganzen Programm, auch in den Bereichen aus SDR++ und in den SDR-Quellen. Auswahlfelder mit mehreren Möglichkeiten sind Knöpfe, der gewählte ist hinterlegt. Fenster haben statt einer Titelleiste eine Kopfzeile mit <span class="ui">Schließen</span>; Esc schließt sie ebenfalls.</li>
   <li><b>Entweder-oder:</b> Segmentknöpfe, der gewählte ist hinterlegt: Kartenwert der Messfahrt <span class="ui">Pegel</span> | <span class="ui">MER</span> | <span class="ui">BER</span> | <span class="ui">Qualität</span> | <span class="ui">Funkgerät</span> | <span class="ui">Zelle</span>; Zeitspanne der Verläufe <span class="ui">10 min</span> | <span class="ui">1 h</span> | <span class="ui">6 h</span> | <span class="ui">12 h</span> | <span class="ui">24 h</span> | <span class="ui">All</span>; <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span>; <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span>; Frequenz der Burst-Analyse <span class="ui">Uplink (SYSINFO)</span> | <span class="ui">Frequenz manuell</span> | <span class="ui">DMO (TETRA-VFO)</span>; neuer Eintrag der Prioritätsliste <span class="ui">Group</span> | <span class="ui">Station</span>.</li>
   <li><b>Tooltips:</b> Fast jeder Messwert erklärt sich, wenn die Maus kurz darüber steht.</li>
-  <li><b>Handbuch:</b> Der Knopf <span class="ui">Handbuch</span> oben rechts neben dem Logo, <span class="ui">Einstellungen</span> → <span class="ui">Handbuch</span> (unten links) oder jederzeit die Taste <b>F1</b> öffnen diese Anleitung als PDF in der Sprache der Oberfläche, im PDF-Betrachter des Systems. Das PDF wird mit dem Programm geliefert und funktioniert ohne Internet. Fehlt es (selbst gebaut), öffnet sich die Release-Seite dieser Version zum Herunterladen.</li>
+  <li><b>Handbuch:</b> Der Knopf <span class="ui">Handbuch</span> oben rechts neben dem Logo, <span class="ui">Handbuch</span> in der Kopfzeile der <span class="ui">Einstellungen</span> oder jederzeit die Taste <b>F1</b> öffnen diese Anleitung als PDF in der Sprache der Oberfläche, im PDF-Betrachter des Systems. Das PDF wird mit dem Programm geliefert und funktioniert ohne Internet. Fehlt es (selbst gebaut), öffnet sich die Release-Seite dieser Version zum Herunterladen.</li>
   <li><b>Tabellen:</b> Spalten mit der Maus verschieben und in der Breite ändern, Rechtsklick auf den Kopf blendet Spalten ein/aus. Ein Klick auf einen Spaltenkopf sortiert auf-, ein zweiter absteigend, ein dritter hebt die Sortierung auf (Pfeil im Kopf). Zellen bleiben einzeilig; zu langer Text endet mit „…“, der volle Text steht im Tooltip. Ist die Tabelle breiter als ihr Platz, lässt sie sich seitlich verschieben, die Kopfzeile bleibt stehen. Die Anordnung wird gespeichert.</li>
 </ul>
 <p><b>Farbschemata</b> (<span class="ui">Einstellungen</span> → <span class="ui">Anzeige &amp; Bedienung</span> → <span class="ui">Theme</span>):</p>
@@ -328,7 +332,7 @@ sdrpp</pre></li>
 
 <ul>
   <li><b>Touch-Modus:</b> <span class="ui">Display</span> → <span class="ui">Touch mode (larger controls)</span> vergrößert Bedienelemente; Ziehen mit dem Finger auf einer freien Stelle scrollt. Der Touch-Modus ist mit Maus geprüft; Rückmeldungen von echten Touch-Geräten sind willkommen.</li>
-  <li><b>Module Manager:</b> jedes Modul mit den Kästchen <span class="ui">Menu</span> (in der Menüspalte zeigen) und <span class="ui">On</span>; darunter die eingebauten Menüs und unter <span class="ui">Sources in the source list</span> weitere SDR-Typen für die Quellenliste. Das benutzte SDR bleibt immer sichtbar. In der Messgeräte-Ansicht liegt er unter <span class="ui">Einstellungen</span> → <span class="ui">Module</span>.</li>
+  <li><b>Module Manager:</b> jedes Modul mit den Schaltern <span class="ui">Menu</span> (in der Menüspalte zeigen) und <span class="ui">On</span>; darunter die eingebauten Menüs und unter <span class="ui">Sources in the source list</span> weitere SDR-Typen für die Quellenliste. Das benutzte SDR bleibt immer sichtbar. In der Messgeräte-Ansicht liegt er unter <span class="ui">Einstellungen</span> → <span class="ui">Module</span>.</li>
 </ul>
 
 <!-- ============================================================ -->
@@ -418,7 +422,7 @@ sdrpp</pre></li>
 </ul>
 <p><span class="ui">Playing</span> zeigt den gerade gehörten Durchgang (ein PTT) als festen Block:</p>
 <ul>
-  <li><b>Was:</b> Zeitschlitz und Gruppe mit Name. <b>Wer:</b> Sprecher (ISSI und Rufzeichen, falls bekannt).</li>
+  <li><b>Was:</b> Zeitschlitz und Gruppe mit Name, bei einem Einzelruf „Sprecher -&gt; Gerufener“. <b>Wer:</b> Sprecher, und zwar nur die ISSI, die das Netz als sendende Station signalisiert (ISSI und Rufzeichen, falls bekannt); ohne diese Signalisierung steht <span class="ui">Sprecher nicht signalisiert</span>.</li>
   <li><b>Dauer:</b> Zeit seit dem ersten Sprach-Burst dieses Sprechers. Die Gesprächszeit über alle Durchgänge der Gruppe steht im Tooltip.</li>
   <li><b>Frames OK:</b> Anteil der Sprach-Bursts ohne CRC-Fehler im Durchgang (Bad Frame Indicator der Kanaldekodierung, EN 300 395-2); grün ab 98 %, gelb ab 90 %. Für Signalisierung gestohlene Blöcke zählen nicht als Fehler. Ein niedriger Wert erklärt schlecht klingende Sprache durch den Empfang.</li>
   <li><b>Haltezeit 2 s:</b> Der Block bleibt stehen, bis 2 s lang kein Sprach-Burst kam – kurze Lücken durch Signalisierung unterbrechen ihn nicht. Danach zeigt er grau den letzten Durchgang („last:“, „… s ago“).</li>
@@ -434,6 +438,32 @@ sdrpp</pre></li>
 <figure><img src="shots/inst_const_main.png"><figcaption>Abb. 7 – Ansicht <span class="ui">Konstellation</span>: acht Zielpunkte mit den ETSI-Ringen, Punkte grün innerhalb der Grenze.</figcaption></figure>
 </div>
 </div>
+
+<!-- ============================================================ -->
+<h2 id="s5-2">Audioqualität des gehörten Gesprächs</h2>
+<p>Die Ansicht <span class="ui">Audioqualität</span> (Audio quality, Modus <span class="ui">Messen</span>) bewertet die Sprache des Gesprächs, das gerade gespielt wird, ohne Referenzsignal. Bewertet wird nur, was durch den Codec läuft (<span class="ui">Listen to</span>, siehe oben), und nur unverschlüsselt. Eine Bewertung gilt für einen <b>Durchgang</b> (PTT) eines <b>Sprechers</b>. Der Durchgang endet nach 2 s ohne Sprache, bei einem anderen Zeitschlitz oder einem anderen Sprecher. Der Sprecher ist die ISSI, die das Netz als sendende Station signalisiert (D-SETUP, D-TX-GRANTED), mit Rufzeichen, falls bekannt. Die Gruppe steht nur zur Information dabei.</p>
+<div class="box info"><b class="t">Was gemessen wird</b>Bewertet wird, was über die Luftschnittstelle kommt. Bei Rufen aus angebundenen Netzen (z. B. über einen Netzübergang zu DMR) ist das Ergebnis die ganze Strecke bis zum Netzübergang, nicht das Funkgerät. Das Programm erkennt solche Rufe nicht; man muss es selbst wissen. Die Bewertung ist keine Konformitätsprüfung eines Endgeräts.</div>
+<h3>Pegel</h3>
+<p>Der <b>aktive Sprachpegel</b> wird nach ITU-T P.56, Verfahren B, aus den dekodierten Sprachrahmen ohne Fehler (Bad Frame Indicator) bestimmt. Rahmen mit digitaler Stille (unter -75 dBov) zählen nicht. Verglichen wird mit dem Nenn-Sendepegel <b>-20 dBm0 ±4 dB</b> nach ETSI TS 100 392-16, 7.4 (0 dBr am Eingang des Sprachcodierers; -20 dBm0 entsprechen -26,15 dBov). Der Balken zeigt den Sollbereich grün, die Marke den Pegel des Durchgangs. Unter 10 s Sprache ist der Wert <b>vorläufig</b> (die Norm misst 10 s Kunstsprache), unter 1 s Sprache gibt es keinen Pegel.</p>
+<table class="plain">
+<tr><th style="width:26%">Wert</th><th>Bedeutung</th></tr>
+<tr><td><span class="ui">Pegel</span></td><td>Aktiver Sprachpegel in dBm0 und Abweichung vom Sollwert -20 dBm0.</td></tr>
+<tr><td><span class="ui">Sprache</span></td><td>Dauer der aktiven Sprache im Durchgang.</td></tr>
+<tr><td><span class="ui">Spitze</span></td><td>Höchster Abtastwert in dBov.</td></tr>
+<tr><td><span class="ui">Pausenrauschen</span></td><td>Pegel in den Sprechpausen (ohne digitale Stille) und Abstand zur Sprache.</td></tr>
+<tr><td><span class="ui">Stille in Pausen</span></td><td>Anteil der Pausen, in denen das Funkgerät digitale Stille sendet. Hohe Werte klingen abgehackt, sind bei manchen Geräten aber typisch.</td></tr>
+<tr><td><span class="ui">Harte Einsätze</span></td><td>Sprecheinsätze, die ohne Anstieg aus der Stille kommen, als Anteil aller Einsätze (z. B. 10/439).</td></tr>
+<tr><td><span class="ui">Einschwingen</span></td><td>Pegel der ersten 300 ms eines Einsatzes über dem aktiven Pegel. Hohe Werte deuten auf eine nachregelnde automatische Verstärkungsregelung (AGC).</td></tr>
+<tr><td><span class="ui">Streuung</span></td><td>Spannweite der Pegel über den Durchgang (Dynamik).</td></tr>
+</table>
+<h3>Klangbalance</h3>
+<p>Die Terzbänder von 100 Hz bis 3,15 kHz werden mit dem Langzeitspektrum der Sprache nach ITU-T P.50 verglichen, ausgerichtet auf 315 Hz bis 2,5 kHz. Bässe (125 bis 250 Hz) liegen bei Funkgeräten normal deutlich darunter, weil sie unter 300 Hz filtern. Höhen (2 bis 3,15 kHz) sollten nahe 0 dB liegen. Das ist eine Information ohne Grenzwertmaske; ab 6 dB Abweichung gibt es einen Hinweis. Rahmen mit Fehlern unterbrechen die Spektralanalyse.</p>
+<h3>Empfehlungen und Gerätetypen</h3>
+<p><span class="ui">Empfehlung</span> nennt Ursachen und Abhilfen in allgemeiner Form (Sprechabstand, Mikrofonverstärkung, AGC, Rauschunterdrückung). Ist einer ISSI ein Gerätetyp zugeordnet, folgt eine Zeile für dieses Gerät. Ihre Grundlage steht dabei: <b>gemessen</b> (MXP600, MXP660), <b>laut Handbuch</b> (MXM600, MTP3550, MTP6550/6650/6750) oder <b>nur allgemein</b> (übrige Typen und freie Einträge). Die Empfehlungen lassen sich in den Einstellungen abschalten.</p>
+<h3>Sprecher seit Start</h3>
+<p>Die Tabelle fasst je ISSI alle bewerteten Durchgänge zusammen: Gerät, <span class="ui">Letzte Gruppe</span> (Information), Zahl der Durchgänge, Sprachdauer, Pegel und Abweichung (über die Sprachzeit gemittelt), Höhen, Stille, Einsätze und Zeit des letzten Durchgangs. Der laufende Durchgang ist eingerechnet. Ein Klick auf eine Zeile zeigt den Pegel je Durchgang, ein Rechtsklick ordnet den Gerätetyp zu. Der Softkey <span class="ui">Sprecher löschen</span> (Clear talkers) leert die Tabelle.</p>
+<h3>Einstellungen</h3>
+<p><span class="ui">Einstellungen</span> → <span class="ui">Audioqualität</span>: <span class="ui">Audioqualität bewerten</span>, <span class="ui">Empfehlungen anzeigen</span>, <span class="ui">CSV-Protokoll je Durchgang</span> (während der CSV-Log läuft, eine Zeile je Durchgang in <code>&lt;Log&gt;_audio_quality.csv</code>, <a href="#s19-2">Anhang 19.2</a>) und die Tabelle der Gerätetypen. Der Gerätetyp ist frei eintragbar oder aus der Liste wählbar; <span class="ui">ISSI hinzufügen</span> legt eine Zeile für eine noch nicht gehörte ISSI an.</p>
 
 <!-- ============================================================ -->
 <h1 id="s6" class="pb"><span class="num">6</span>Messwerte</h1>
@@ -1112,6 +1142,16 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>slots_ok</code>, <code>slots_crc_error</code>, <code>slots_stolen</code>, <code>crc_error_pct</code></td><td>Sprach-Zeitschlitze ohne und mit CRC-Fehler (Bad Frame Indicator des Codecs) und gestohlene (Frame Stealing, Signalisierung); Anteil mit CRC-Fehler an den vollen Sprach-Zeitschlitzen</td></tr>
 <tr><td><code>level_dbfs</code>, <code>level_dbm</code>, <code>lat</code>, <code>lon</code></td><td>Pegel und Position zu Beginn des Durchgangs; dBm nur mit Kalibrierung, Position nur mit GPS-Fix</td></tr>
 </table>
+<p><code>_audio_quality.csv</code> (Audioqualität, <a href="#s5-2">5.2</a>) – eine Zeile je bewertetem Durchgang, nur mit <span class="ui">CSV-Protokoll je Durchgang</span>:</p>
+<table class="plain">
+<tr><th style="width:36%">Spalten</th><th>Inhalt</th></tr>
+<tr><td><code>time</code>, <code>timeslot</code>, <code>gssi</code>, <code>issi</code>, <code>device</code></td><td>Beginn des Durchgangs, Zeitschlitz, zuletzt gerufene Gruppe (Information), signalisierte ISSI des Sprechers, zugeordneter Gerätetyp</td></tr>
+<tr><td><code>duration_s</code>, <code>speech_s</code>, <code>bad_frames_pct</code></td><td>Dauer, aktive Sprache in Sekunden, Anteil der Sprachrahmen mit Fehler</td></tr>
+<tr><td><code>level_dbm0</code>, <code>deviation_db</code>, <code>provisional</code></td><td>Aktiver Sprachpegel nach P.56 in dBm0, Abweichung von -20 dBm0, 1 = unter 10 s Sprache</td></tr>
+<tr><td><code>peak_dbov</code>, <code>noise_dbov</code>, <code>snr_db</code>, <code>digital_silence_pct</code></td><td>Spitze, Pausenrauschen, Abstand Sprache zu Pausenrauschen, Anteil digitaler Stille in den Pausen</td></tr>
+<tr><td><code>onsets</code>, <code>hard_onsets</code>, <code>onset_overshoot_db</code>, <code>pause_rise_db</code>, <code>level_spread_db</code>, <code>plosives_per_min</code></td><td>Sprecheinsätze, harte Einsätze, Einschwingen, Anstieg des Rauschens in Pausen, Streuung, Plosivlaute je Minute Sprache</td></tr>
+<tr><td><code>bass_db</code>, <code>treble_db</code>, <code>band_100_hz</code> … <code>band_3150_hz</code></td><td>Bässe, Höhen und die Terzbänder relativ zum Langzeitspektrum nach ITU-T P.50</td></tr>
+</table>
 
 <h2 id="s19-5">Messverfahren und Normbezug</h2>
 <p>Für jede Messgröße steht hier, worauf sie sich stützt: Norm, Abschnitt und Seite, eine kurze Erklärung, was die Norm verlangt, wie das Programm misst und wo es vom Prüfverfahren abweicht. Die Texte geben die Normen sinngemäß wieder; maßgeblich ist immer das Original. Die Prüfverfahren der Norm setzen ein Messsystem mit Kabelanschluss und ein Gerät im Testbetrieb voraus. Das Programm misst dagegen am laufenden Netz über die Luft mit einem SDR. Auch eine Messung „nach Prüfverfahren“ ist deshalb keine Konformitätsprüfung.</p>
@@ -1120,6 +1160,8 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td>[N1]</td><td>ETSI TS 100 394-1 V4.1.1 (2021-03): TETRA, Prüfspezifikation, Teil 1: Funk</td></tr>
 <tr><td>[N2]</td><td>ETSI TS 100 392-2 V3.10.1 (2023-03): TETRA V+D, Teil 2: Luftschnittstelle</td></tr>
 <tr><td>[N3]</td><td>ETSI TS 100 392-7 V4.2.1 (2026-04): TETRA V+D, Teil 7: Sicherheit (nur für die Anzeige der Verschlüsselung, keine Messgröße)</td></tr>
+<tr><td>[N4]</td><td>ETSI TS 100 392-16 V1.2.1: TETRA V+D, Teil 16: Netzleistungsmerkmale, Abschnitt 7.4 Sendepegel (nur für die Audioqualität)</td></tr>
+<tr><td>[N5]</td><td>ITU-T P.56 (12/2011): Objektive Messung des aktiven Sprachpegels; ITU-T P.50 (09/1999): Kunstsprache, Langzeitspektrum (nur für die Audioqualität)</td></tr>
 </table>
 <p>„S.“ ist die Seite im ETSI-PDF. Die harmonisierten Normen EN 300 394-1 und EN 300 392-2 sind ältere Ausgaben derselben Teile. Einordnung: <span class="grade g1">Prüfverfahren</span> gemessen wie in der Norm beschrieben (Abweichungen genannt) · <span class="grade g2">Normgrenze, vereinfacht</span> Grenzwert aus der Norm, Messung vereinfacht, daher nur Richtwert · <span class="grade g3">ohne Normbezug</span> eigene Hilfsgröße.</p>
 
