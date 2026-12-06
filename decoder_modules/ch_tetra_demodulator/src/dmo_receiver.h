@@ -135,7 +135,13 @@ private:
         dmo::BurstReceiver rx;
         dmo::Mac mac;
         rx.setCallback([&](const dmo::Burst& b) {
+            // only a burst that decodes (CRC of DSB / STCH / SCH/F) or carries traffic of a
+            // call set up by such a burst counts as DM burst: a preamble match alone also
+            // happens on other signals (TMO uplink, noise) and must not switch Auto to DMO
+            auto good = [&]() { const dmo::Status& s = mac.status(); return s.dsbOk + s.stchOk + s.schfOk + s.tch; };
+            uint64_t before = good();
             mac.burst(b);
+            if (good() == before) { return; }
             std::lock_guard<std::mutex> lck(resMtx);
             snap.lastBurst = time(nullptr);
         });
