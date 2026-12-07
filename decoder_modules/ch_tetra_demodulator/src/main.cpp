@@ -4345,7 +4345,8 @@ private:
         ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(ImGuiCol_TableHeaderBg), 3.0f);
         ImVec2 pad = ImGui::GetStyle().FramePadding;
         ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + pad.x, p.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text), txt);
-        if (right) {
+        // the right text only when it fits beside the left one (narrow windows)
+        if (right && pad.x + ImGui::CalcTextSize(txt).x + ImGui::GetFontSize() + ImGui::CalcTextSize(right).x + pad.x <= w) {
             float rw = ImGui::CalcTextSize(right).x;
             ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + w - rw - pad.x, p.y + pad.y), ImGui::GetColorU32(ImGuiCol_TextDisabled), right);
         }
@@ -8367,6 +8368,7 @@ private:
         if (ImGui::MenuItem(ui_text::T("Reset the values of this talker"))) { aqLive.resetTalker(issi); }
     }
 
+    static constexpr int AQ_MAX_TALKERS = 8;
     void drawAudioQuality(float w) {
         using namespace audio_quality;
         const float em = ImGui::GetFontSize();
@@ -8377,6 +8379,8 @@ private:
             if (ImGui::Button(ui_text::L("Switch on", "_aq_on_" + name).c_str())) { aqLive.setEnabled(true); saveAqConfig(); }
             return;
         }
+        // small windows: the explanation of the meter moves into its tooltip
+        const bool compact = ImGui::GetContentRegionAvail().y < em * 40.0f;
         const bool live = aqLive.isActive();
         const TxResult& r = aqLive.current();
         uint32_t talker = live ? aqLive.curTalkerIssi() : aqLive.lastTalker;
@@ -8401,7 +8405,8 @@ private:
             instHeader(ui_text::T(live ? "Current transmission" : "Last transmission"), w, right.c_str());
         }
         ImGui::Spacing();
-        tw::TextDisabled("%s", ui_text::T("Active speech level (ITU-T P.56 method B) against the nominal -20 dBm0 +-4 dB (ETSI TS 100 392-16, 7.4)"));
+        const char* meterText = ui_text::T("Active speech level (ITU-T P.56 method B) against the nominal -20 dBm0 +-4 dB (ETSI TS 100 392-16, 7.4)");
+        if (!compact) { tw::TextDisabled("%s", meterText); }
         {
             // bar -50 ... 0 dBm0, nominal range shaded, short-term level (last 30 ms frame) as fill,
             // P.56 level of the transmission as marker
@@ -8431,6 +8436,7 @@ private:
             }
             dl->AddText(ImVec2(x0 + bw + em * 0.5f, y0 + (bh - em) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "dBm0");
             ImGui::Dummy(ImVec2(w, bh + em + 8.0f));
+            if (compact && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", meterText); }
         }
         // values
         if (ImGui::BeginTable(CONCAT("##_aq_vals_", name), 4, ImGuiTableFlags_SizingStretchSame)) {
@@ -8461,11 +8467,23 @@ private:
                                                "Only frames without a bad frame indicator are rated."));
         }
 
+        // heights from the window size only (not from the data): nothing moves while a call runs,
+        // and the view itself never needs a scroll bar
+        const float rowH = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
+        const float diagReserve = aqRecommend ? ImGui::GetStyle().ItemSpacing.y * 2.0f + ImGui::GetFrameHeightWithSpacing() + 3.0f * ImGui::GetTextLineHeightWithSpacing() : 0.0f;
         // ---- tone balance ----
         ImGui::Spacing();
+        float toneH = em * 9.0f;
+        {
+            // tone balance block without the chart: header, labels, bass/treble line; then talker header and table
+            float fixed = ImGui::GetFrameHeightWithSpacing() + em * 1.8f + ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetStyle().ItemSpacing.y * 2.0f
+                        + ImGui::GetFrameHeightWithSpacing() + (AQ_MAX_TALKERS + 1) * rowH + diagReserve;
+            float spare = ImGui::GetContentRegionAvail().y - fixed - toneH;
+            if (spare < 0.0f) { toneH = (std::max)(em * 4.0f, toneH + spare); }
+        }
         instHeader(ui_text::T("Tone balance: one-third octaves against the long-term spectrum of ITU-T P.50"), w, ui_text::T("aligned 315-2500 Hz"));
         {
-            float h = em * 9.0f;
+            float h = toneH;
             float lx = ImGui::CalcTextSize("-18 dB").x + em * 0.6f;
             float x0 = ImGui::GetCursorScreenPos().x + lx, y0 = ImGui::GetCursorScreenPos().y + em * 0.5f;
             float cw = w - lx - em * 0.5f, ch = h;
@@ -8512,8 +8530,7 @@ private:
 
         // ---- talkers ----
         ImGui::Spacing();
-        // newest first, only talkers with rated speech, AQ_MAX_TALKERS rows visible (no jumping lines)
-        static constexpr int AQ_MAX_TALKERS = 8;
+        // newest first, only talkers with rated speech, up to AQ_MAX_TALKERS rows visible (no jumping lines)
         instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, click: level per transmission, right-click: device type"));
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio."));
@@ -8533,13 +8550,16 @@ private:
         });
         // more talkers than rows: the older ones below, reachable with the scroll bar of the table
         // fixed height for the header and AQ_MAX_TALKERS rows: a new talker does not move the lines below
+        // on small windows fewer rows (at least 3), so that the diagnosis keeps its lines
         const float tblTop = ImGui::GetCursorPosY();
-        const float tblH = (AQ_MAX_TALKERS + 1) * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y);
+        const int tblRows = std::clamp((int)std::floor((ImGui::GetContentRegionAvail().y - diagReserve) / rowH) - 1, 3, AQ_MAX_TALKERS);
+        const float tblH = (tblRows + 1) * rowH;
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
         else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0.0f, tblH))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
-            for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
+            // ISSI and device are never cut off; on narrow windows the (informative) group column gives way
+            for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i == 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
             ImGui::TableHeadersRow();
             uint32_t sel = aqLive.selected ? aqLive.selected : talker;
             for (const auto& kv : ts) {
@@ -8640,11 +8660,15 @@ private:
             std::string right = dev.empty() ? std::string(ui_text::T("device type: general")) : dev + ": " + ui_text::T(aqBasisText(basis));
             instHeader(ui_text::T("Diagnosis"), w, right.c_str());
             std::vector<Hint> hs = recommend(r, dev);
+            // the rest of the height; a scroll bar only inside, and only when the lines do not fit
+            float dh = (std::max)(ImGui::GetTextLineHeightWithSpacing() * 2.0f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
+            ImGui::BeginChild(CONCAT("##_aq_diag_", name), ImVec2(w, dh), false);
+            float dw = ImGui::GetContentRegionAvail().x;
             for (const Hint& hnt : hs) {
                 ImVec4 c = hnt.sev == 1 ? tc::good() : hnt.sev == 2 ? tc::warn() : hnt.sev == 3 ? tc::bad() : tc::grey();
                 ImGui::TextColored(c, "%s", "*");
                 ImGui::SameLine();
-                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - em * 1.5f);
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + dw - em * 1.5f);
                 ImGui::TextWrapped("%s", ui_text::T(hnt.text.c_str()));
                 if (!hnt.device.empty()) {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -8653,8 +8677,8 @@ private:
                 }
                 ImGui::PopTextWrapPos();
             }
+            ImGui::EndChild();
         }
-
     }
 
     void drawAqSettings(float w) {
