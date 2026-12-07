@@ -8571,8 +8571,26 @@ private:
         else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0.0f, tblH))) {
             ImGui::TableSetupScrollFreeze(0, 1);
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
-            // ISSI and device are never cut off; on narrow windows the (informative) group column gives way
-            for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i == 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
+            // natural width of each column (header or widest value); spare width is shared by all columns
+            // in proportion, so no single column turns wide. Too narrow for that: ISSI and device are never
+            // cut off, the (informative) group column gives way
+            float nat[11];
+            const char* sample[11] = { "", "", "", "999", "999.9 s", "-99.9", "+99.9", "+99.9", "100 %", "999/999", "00:00" };
+            for (int i = 0; i < 11; i++) { nat[i] = (std::max)(ImGui::CalcTextSize(ui_text::T(hd[i])).x, ImGui::CalcTextSize(sample[i]).x); }
+            nat[1] = (std::max)(nat[1], ImGui::CalcTextSize(ui_text::T("general")).x);
+            for (const auto& kv : ts) {
+                nat[0] = (std::max)(nat[0], ImGui::CalcTextSize(aqTalkerName(kv.first).c_str()).x);
+                nat[1] = (std::max)(nat[1], ImGui::CalcTextSize(aqLive.device(kv.first).c_str()).x);
+                char g[32]; snprintf(g, sizeof(g), "%s %u", ui_text::T("ind."), kv.second.lastGroup);
+                nat[2] = (std::max)(nat[2], ImGui::CalcTextSize(g).x);
+            }
+            float natSum = 0.0f;
+            for (int i = 0; i < 11; i++) { natSum += nat[i] + 2.0f * ImGui::GetStyle().CellPadding.x; }
+            const bool share = natSum <= w - ImGui::GetStyle().ScrollbarSize;
+            for (int i = 0; i < 11; i++) {
+                if (share) { ImGui::TableSetupColumn(ui_text::T(hd[i]), ImGuiTableColumnFlags_WidthStretch, nat[i]); }
+                else { ImGui::TableSetupColumn(ui_text::T(hd[i]), i == 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
+            }
             ImGui::TableHeadersRow();
             uint32_t sel = aqLive.selected ? aqLive.selected : talker;
             for (const auto& kv : ts) {
