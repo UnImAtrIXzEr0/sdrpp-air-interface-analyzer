@@ -1936,7 +1936,10 @@ private:
         if (afcEnabled && vfo && decoder_mode == 0) {
             // only act on a trustworthy estimate: decoder locked, symbol sync and
             // a steady burst flow (an unstable lock can report wrong offsets)
-            bool locked = (m.rxState == 2) && m.symSync && m.bursts >= 30;
+            // and the FLL narrowed for 2 s: its averaged offset starts again at that moment
+            double tTrk = ImGui::GetTime();
+            if (!m.fllTracking) { afcTrackT = tTrk; }
+            bool locked = (m.rxState == 2) && m.symSync && m.bursts >= 30 && m.fllTracking && tTrk - afcTrackT >= 2.0;
             double cur = vfo->getOffset();
             if (afcAnchorValid && std::fabs(cur - afcLastSet) > 1.0) {
                 // user retuned: start over from the new position
@@ -9574,6 +9577,7 @@ private:
     bool compOriginOffset = true;    // edition default: display without I/Q offset
     bool afcEnabled = true;     // edition default
     bool afcAnchorValid = false;
+    double afcTrackT = 0.0;     // last time the FLL was not narrowed (AFC waits 2 s after narrowing)
     double tunedCenter = 0.0, tunedOffset = 0.0;   // last tuning seen by extraLoops (retune: demodulator reset)
     double afcAnchor = 0.0, afcLastSet = 0.0;
     std::string afcStatus;
