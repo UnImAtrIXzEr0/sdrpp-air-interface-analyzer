@@ -139,7 +139,7 @@ namespace audio_quality {
             add(0, b, "gate");
         }
         if (!std::isnan(r.snrDb) && r.snrDb < LIM_SNR_DB && !(r.digitalSilencePct > LIM_DIGSIL_PCT)) {
-            snprintf(b, sizeof(b), ui_text::T("Background noise high (%.0f dB below the speech): choose a quieter place, speak closer, switch noise suppression on."), r.snrDb);
+            snprintf(b, sizeof(b), ui_text::T("Background noise high (%.0f dB below the speech): choose a quieter place, speak closer, do not breathe straight into the microphone, switch noise suppression on."), r.snrDb);
             add(2, b, "noise");
         }
         if (!std::isnan(r.bassDevDb)) {
