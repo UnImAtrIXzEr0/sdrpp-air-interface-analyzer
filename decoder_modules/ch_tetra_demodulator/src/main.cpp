@@ -3537,6 +3537,7 @@ private:
         }
         if (play.valid && t - play.lastVoice > PLAY_HANG_S) { playLast = play; play.valid = false; }
         aqLoop(t);
+        dmoCsvLoop();
         // the message holds over short gaps of the speech bursts (hang time)
         if (encMuted) { listenMutedEnc = encMuted; listenMutedEncT = t; }
         else if (t - listenMutedEncT > PLAY_HANG_S) { listenMutedEnc = 0; }
@@ -4394,6 +4395,26 @@ private:
         for (const char* t : l) { float w = ImGui::CalcTextSize(ui_text::T(t)).x; if (w > bw) { bw = w; best = ui_text::T(t); } }
         return best;
     }
+    // SDR overload in any mode: whole-band ADC peak (band monitor, last second), peak
+    // at the TETRA demodulator input, or a DM burst above -3 dBFS; held for 3 s so a
+    // short overload (one burst) is seen. pk: highest of the peaks that caused it.
+    double ovlUntil = -1.0;
+    float ovlPeak = -200.0f;
+    bool sdrOverload(const TetraMeasSnapshot& m, float& pk) {
+        double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        float p = -200.0f;
+        if (bandRes.valid && !std::isnan(bandRes.peakDbfs)) { p = (std::max)(p, bandRes.peakDbfs); }
+        if (m.valid && m.sdrActive) { p = (std::max)(p, m.peakDbfs); }
+        double dPk = -200.0;
+        if (now - dmoRx.lastOverload(dPk) <= 1.0) { p = (std::max)(p, (float)dPk); }
+        if (p > -3.0f) {
+            if (now > ovlUntil) { ovlPeak = p; }
+            else { ovlPeak = (std::max)(ovlPeak, p); }
+            ovlUntil = now + 3.0;
+        }
+        pk = ovlPeak;
+        return now <= ovlUntil;
+    }
     void drawStatusBar() {
         // tooltips of the frequency display (core widget) in the language of the analyzer
         gui::freqSelect.unitTip = ui_text::T("Enter the frequency (MHz)\nDouble click on the digits or key F");
@@ -4433,6 +4454,27 @@ private:
         }
         TetraMeasSnapshot m = meas.get();
         char b[96];
+        // SDR overloaded (whole band, TETRA channel or DM bursts): a red bar over the
+        // rest of the row instead of the measured values, which are not valid then
+        float ovlPk = 0.0f;
+        if (sdrOverload(m, ovlPk)) {
+            ImGui::SameLine(0.0f, 12.0f * k);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float h = ImGui::GetFrameHeight();
+            float x1 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            char t[192];
+            snprintf(t, sizeof(t), "%s  (%s %+.1f dBFS)", ui_text::T("SDR OVERLOADED - reduce the gain - measured values not valid"), ui_text::T("peak"), ovlPk);
+            ImGui::Dummy(ImVec2((std::max)(10.0f, x1 - p.x), h));
+            ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(x1, p.y + h), IM_COL32(200, 0, 0, 255), 3.0f);
+            ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 10.0f * k, p.y + 0.5f * (h - ImGui::GetFontSize())), IM_COL32(255, 255, 255, 255), t);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ui_text::T("A signal drives the ADC of the SDR to full scale (peak above -3 dBFS),\n"
+                                                   "in the TETRA channel or anywhere in the received band. The receiver then\n"
+                                                   "distorts: level, MER, vector error and spectrum are not valid.\n"
+                                                   "Reduce the gain (RF / Gain) or add an attenuator in front of the SDR."));
+            }
+            return;
+        }
         // sync / decoder
         int st = osmotetradecoder.getRxState();
         bool sym = symbolExtractor.sync;
@@ -4680,7 +4722,7 @@ private:
         ImVec4 col = tc::grey();
         double tol = 3.0 * m.inputRateUncPpm + 50.0;
         if (alarmSt.enabled && alarms.any()) { msg = std::string(ui_text::T("ALARM")) + ": " + alarms.activeText(); col = tc::bad(); }
-        else if (m.valid && m.peakDbfs > -3.0f) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
+        else if (float pk = 0.0f; sdrOverload(m, pk)) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
         else if (m.inputRate > 0.0 && m.inputRatePpm < -tol) { msg = ui_text::T("Samples lost (USB / CPU)"); col = tc::bad(); }
         // direct mode: no cell expected, the limits of the cell measurements do not apply
         else if (dmoOp && !dmoRx.recent(2.0)) { msg = ui_text::T("Direct mode: no DM bursts on this frequency"); col = tc::warn(); }
@@ -4759,7 +4801,8 @@ private:
                                         "Mod. accuracy 10.1.3", "Freq. error 10.2.2", "UL mod. accuracy", "UL mod. acc. (decisions)",
                                         "Carrier error", "Symbol clock", "UL frequency error", "UL MS vs. BS", "Reference", "Level",
                                         "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
-                                        "Modulation", "Frequency and clock", "Reception", "System" };
+                                        "Modulation", "Frequency and clock", "Reception", "System",
+                                        "Mod. accuracy 6.6.1.2", "Mod. acc. (speech)", "Freq. error 7.4", "SNR", "Overdriven", "Not measurable" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
@@ -4887,9 +4930,9 @@ private:
     // their own), so the column never scrolls. Heights of the parts without the
     // plots come from the previous frame.
     void drawMeasureSide(float w) {
-        // TETRA DMO: the measured values of the cell do not apply; the DM channel instead
-        // (the DMO measurements of EN 300 396-2 follow here)
-        if (opDmo()) { drawDmoCompact(w); return; }
+        // TETRA DMO: the measured values of the cell do not apply; the DM channel and
+        // the DMO transmitter measurements of EN 300 396-2 instead
+        if (opDmo()) { drawDmoCompact(w); ImGui::Spacing(); drawDmoMeasTable(w); return; }
         // the two lines with the standard below the table only when they fit
         drawMeasTable(w, measTableH <= 0.0f || measTableH + measNotesH <= ImGui::GetContentRegionAvail().y);
         float avail = ImGui::GetContentRegionAvail().y;
@@ -5088,7 +5131,7 @@ private:
             }
             softGroup("SOFTKEYS");
             // statistics, events, CSV log and report are those of the cell (TMO)
-            if (!dmoOp && softkey("Reset statistics", "reset")) { meas.resetTotals(); }
+            if (softkey("Reset statistics", "reset")) { if (dmoOp) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
             if (!dmoOp && softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
             if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
             switch (instView) {
@@ -5126,7 +5169,7 @@ private:
                 break;
             default: break;
             }
-            if ((!dmoOp || logging) && softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
             {
                 std::string rt = iqRecText();
                 if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
@@ -5320,6 +5363,71 @@ private:
         ImGui::PopFont();
     }
 
+    // DM transmitters (EN 300 396-2 V1.4.1, limits checked against the PDF):
+    //  6.6.1.2 (p.26): RMS vector error < 0.1 and peak < 0.3 in any burst, |C0| < 5 %;
+    //    judged on bursts whose ideal symbols come from CRC-checked blocks (DSB, STCH,
+    //    SCH/F); speech bursts (symbol decisions) are indicative, as for the uplink
+    //  7.4 (p.34): carrier frequency better than +-1.0 kHz, every burst; against the
+    //    channel (tuned frequency on the 6.25 kHz raster) through the SDR reference,
+    //    so only judged with an external or calibrated reference
+    //  bursts with an input peak above -3 dBFS (receiver overdriven) are not judged
+    void drawDmoMeasTable(float w) {
+        TetraDmoReceiver::Snapshot sn = dmoRx.get();
+        instHeader(ui_text::T("DM transmitters"), w, "EN 300 396-2");
+        if (sn.senders.empty()) {
+            tw::TextDisabled("%s", ui_text::T("no DM bursts measured yet"));
+            return;
+        }
+        ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
+        if (!ImGui::BeginTable(CONCAT("##_inst_dmomeas_", name), 4, tf)) { return; }
+        float ca, cb, cc;
+        measColWidths(ca, cb, cc);
+        ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, ca);
+        ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthFixed, cb);
+        ImGui::TableSetupColumn("c", ImGuiTableColumnFlags_WidthFixed, cc);
+        ImGui::TableSetupColumn("d", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize());
+        const float rowH = style::valueFont->FontSize + 2.0f * ImGui::GetStyle().CellPadding.y;
+        int shown = 0;
+        for (const TetraDmoReceiver::Sender& sd : sn.senders) {
+            // a sender takes up to 6 rows; the others are only counted (the column never scrolls)
+            if (shown > 0 && ImGui::GetContentRegionAvail().y < 7.5f * rowH) { break; }
+            shown++;
+            std::string head = sd.ssi ? issiText(sd.ssi) : std::string(ui_text::T("sender not known"));
+            measSection(head.c_str());
+            if (sd.chk.n > 0) {
+                const TetraDmoReceiver::VeAgg& a = sd.chk;
+                int s = (a.rmsMax < dmo_vem::RMS_LIMIT && a.peakMax < dmo_vem::PEAK_LIMIT && a.c0Max < 0.05) ? ST_OK : ST_BAD;
+                measRow("Mod. accuracy 6.6.1.2", s, "10 / 30 %", "%.1f / %.0f %% (%d)", a.rmsMax * 100.0, a.peakMax * 100.0, a.n);
+            }
+            else { measRow("Mod. accuracy 6.6.1.2", ST_NONE, "10 / 30 %", "--"); }
+            if (sd.dec.n > 0) {
+                const TetraDmoReceiver::VeAgg& a = sd.dec;
+                measRow("Mod. acc. (speech)", ST_NONE, ui_text::T("indicative"), "%.1f / %.0f %% (%d)", a.rmsMax * 100.0, a.peakMax * 100.0, a.n);
+            }
+            if (sd.nFreq > 0) {
+                double mean = sd.freqSum / sd.nFreq;
+                if (freqRef == 0) { measRow("Freq. error 7.4", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", mean, sd.freqMaxAbs); }
+                else { measRow("Freq. error 7.4", sd.freqMaxAbs < dmo_vem::FREQ_LIMIT_HZ ? ST_OK : ST_BAD, "±1.0 kHz", "%+.1f Hz (max %.0f)", mean, sd.freqMaxAbs); }
+                // receiver noise above about 3 % of vector error: the result includes the receiver
+                bool low = sd.noiseVeMax > dmo_vem::NOISE_VE_HINT;
+                if (sd.nSnr > 0) { measRow("SNR", low ? ST_WARN : ST_NONE, low ? ui_text::T("too low") : "", "%.0f dB", sd.snrSum / sd.nSnr); }
+            }
+            // not judged: input peak above -3 dBFS (receiver, not transmitter); not measurable:
+            // decisions unlike the burst or not sure (noise, false match, gap in the I/Q stream)
+            if (sd.overload > 0) { measRow("Overdriven", ST_WARN, "-3 dBFS", "%d %s", sd.overload, ui_text::T("bursts")); }
+            if (sd.rejected > 0) { measRow("Not measurable", ST_NONE, "", "%d %s", sd.rejected, ui_text::T("bursts")); }
+        }
+        ImGui::EndTable();
+        if (shown < (int)sn.senders.size()) { tw::TextDisabled("%s %d", ui_text::T("more transmitters:"), (int)sn.senders.size() - shown); }
+        static const char* refs[3] = { "internal", "external 10 MHz", "calibrated" };
+        tw::TextDisabled("%s %.6f MHz | %s: %s", ui_text::T("Channel"), sn.channelHz / 1e6, ui_text::T("Reference"), ui_text::T(refs[std::clamp(freqRef, 0, 2)]));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("The frequency error refers to the channel: the tuned frequency on the 6.25 kHz\n"
+                                               "raster of TETRA carriers. It is measured against the reference of the SDR: only\n"
+                                               "with an external 10 MHz reference or a manual calibration is it judged against\n"
+                                               "the limit (Frequency reference in the settings)."));
+        }
+    }
     // details (Network & cell section): compact block, counters, messages and DM-SDS
     void drawDmoDetails(float w) {
         TetraDmoReceiver::Snapshot sn = dmoRx.get();
@@ -8361,6 +8469,43 @@ private:
         }
         a["devices"] = arr;
         config.release(true);
+    }
+    // DMO transmitter measurements: one line per measured DM burst in <log>_dmo.csv
+    // while the CSV log runs (GUI thread, every frame)
+    void dmoCsvLoop() {
+        bool want = meas.isLogging() && dmoRx.isRunning();
+        std::vector<TetraDmoReceiver::BurstRow> rows = dmoRx.takeRows(want);
+        if (!want || rows.empty()) { return; }
+        std::string lp = meas.getLogPath();
+        if (lp.size() <= 4) { return; }
+        std::string path = lp.substr(0, lp.size() - 4) + "_dmo.csv";
+        FILE* f = fopen(path.c_str(), "rb");
+        bool fresh = f == nullptr;
+        if (f) { fclose(f); }
+        f = fopen(path.c_str(), "ab");
+        if (!f) { return; }
+        static const char* types[3] = { "DSB", "DNB1", "DNB2" };
+        static const char* srcs[4] = { "", "crc", "partial", "decisions" };
+        if (fresh) {
+            fprintf(f, "time;ssi;burst;channel_hz;freq_error_hz;rms_ve_pct;peak_ve_pct;peak_symbol;residual_carrier_pct;ideal_symbols;"
+                       "bit_errors;phase_adjust_deviation;snr_db;level_dbfs;peak_dbfs;overload;ve_judged;freq_ref\n");
+        }
+        static const char* refs[3] = { "internal", "external", "calibrated" };
+        for (const TetraDmoReceiver::BurstRow& r : rows) {
+            const dmo_vem::Meas& m = r.m;
+            bool judged = m.ok && !m.overload && m.src == dmo_vem::SRC_CRC;   // vector error judged against 6.6.1.2
+            if (m.ok) {
+                fprintf(f, "%s;%u;%s;%.0f;%.1f;%.2f;%.2f;%d;%.2f;%s;%d;%d;%.1f;%.1f;%.1f;%d;%d;%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                        r.channelHz, r.freqErr, 100.0 * m.fit.rmsVe, 100.0 * m.fit.peakVe, m.fit.peakSym + 1, 100.0 * m.fit.residualCarrier,
+                        srcs[std::clamp((int)m.src, 0, 3)], m.bitErrors, m.paDeviations, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, judged ? 1 : 0,
+                        refs[std::clamp(freqRef, 0, 2)]);
+            }
+            else {
+                fprintf(f, "%s;%u;%s;%.0f;;;;;;;%d;;%.1f;%.1f;%.1f;%d;0;%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                        r.channelHz, m.bitErrors, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, refs[std::clamp(freqRef, 0, 2)]);
+            }
+        }
+        fclose(f);
     }
     // GUI thread, every frame (after "Playing" was updated)
     void aqLoop(double t) {

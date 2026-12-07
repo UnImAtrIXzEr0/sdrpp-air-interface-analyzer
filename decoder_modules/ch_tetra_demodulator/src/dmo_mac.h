@@ -144,6 +144,7 @@ namespace dmo {
         uint64_t dsbOk = 0, dsbBad = 0, dnb1 = 0, dnb2 = 0, tch = 0, stchOk = 0, stchBad = 0, schfOk = 0;
         uint64_t lastSample = 0;
         double freqHz = 0.0, levelDb = -200.0;
+        uint32_t burstSrc = 0;        // sender of the last burst (DSB header, talker of the call, DM-SDS sender), 0 = not known
     };
 
     class Mac {
@@ -157,9 +158,14 @@ namespace dmo {
 
         void reset() { st = Status(); traffic = false; trafScr = 0; fragActive = false; frag.clear(); lastSds.clear(); }
         const Status& status() const { return st; }
+        // DM colour codes a DNB can be scrambled with (EN 300 396-3 8.2.4): that of
+        // the call (traffic, STCH, SCH/F) and that of a fragmented DM-SDS; 0 = none
+        uint32_t trafficColourCode() const { return st.call ? trafScr : 0; }
+        uint32_t fragmentColourCode() const { return fragActive ? fragScr : 0; }
 
         void burst(const Burst& b) {
             st.lastSample = b.sn1;
+            st.burstSrc = 0;
             st.freqHz = b.freqHz;
             st.levelDb = b.levelDb;
             // a call without bursts for 5 s is over (missed DM-RELEASE / DM-TX CEASED)
@@ -197,6 +203,7 @@ namespace dmo {
             parseHeader(h, 124, q, p.h, true, p.commType);
             p.h.enc = p.enc;
             if (!p.h.ok) { return; }
+            st.burstSrc = p.h.src;
             message(b, p.h, false);
         }
 
@@ -366,7 +373,8 @@ namespace dmo {
 
         void dnb1(const Burst& b) {
             st.dnb1++;
-            if (fragActive && schf(b, fragScr)) { return; }
+            if (fragActive && schf(b, fragScr)) { st.burstSrc = fragSrc; return; }
+            if (st.call) { st.burstSrc = st.src; }
             if (traffic) {
                 lastTraffic = b.sn1;
                 if (schf(b, trafScr)) { return; }
@@ -387,6 +395,7 @@ namespace dmo {
         void dnb2(const Burst& b) {
             st.dnb2++;
             if (!st.call) { return; }
+            st.burstSrc = st.src;
             lastTraffic = b.sn1;
             uint8_t t1[124];
             bool second = true;

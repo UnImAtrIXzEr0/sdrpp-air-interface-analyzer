@@ -8,7 +8,9 @@
 //   - DSB with DM-SDS UDATA (fragmented) and DNB with SCH/F DMAC-END,
 //   - DSB with DM-OCCUPIED, end-to-end encrypted, and a TCH/S slot: not played.
 // Checks burst types, timing and carrier offset, CRCs, messages, call start and
-// end, the type-4 speech bits handed to the codec and the SDS text.
+// end, the type-4 speech bits handed to the codec and the SDS text; the
+// transmitter measurement (dmo_vem.h): vector error, frequency, residual carrier
+// and SNR as generated.
 //
 // Build and run (from the repository root):
 //   D=decoder_modules/ch_tetra_demodulator/src
@@ -23,6 +25,7 @@
 #include <string>
 #include <vector>
 #include "dmo_mac.h"
+#include "dmo_vem.h"
 
 using cf = std::complex<float>;
 
@@ -61,7 +64,7 @@ struct Bits {
     void fill(int len) { if ((int)b.size() < len) { b.push_back(1); } while ((int)b.size() < len) { b.push_back(0); } }
 };
 
-// DSB: P3, phase adjustment (not evaluated, 0), frequency correction, SCH/S, y, SCH/H, tail
+// DSB: P3, phase adjustment (EN 300 396-2 9.4.3.3.5), frequency correction, SCH/S, y, SCH/H, tail
 static std::vector<uint8_t> dsb(const Bits& schs, const Bits& schh) {
     std::vector<uint8_t> v(470, 0);
     memcpy(&v[0], dmo::PRE_P3, 12);
@@ -69,6 +72,7 @@ static std::vector<uint8_t> dsb(const Bits& schs, const Bits& schh) {
     codeBlock(schs.b.data(), 60, 120, 11, dmo::SCRAMB_ZERO, &v[94]);
     memcpy(&v[214], dmo::TRAIN_Y, 38);
     codeBlock(schh.b.data(), 124, 216, 101, dmo::SCRAMB_ZERO, &v[252]);
+    etsi_vem::phaseAdjust(v.data(), 8, 126, &v[12]);
     return v;
 }
 
@@ -79,6 +83,7 @@ static std::vector<uint8_t> dnb(bool stch, const uint8_t* blk1, const uint8_t* b
     memcpy(&v[14], blk1, 216);
     memcpy(&v[230], stch ? dmo::TRAIN_P : dmo::TRAIN_N, 22);
     memcpy(&v[252], blk2, 216);
+    etsi_vem::phaseAdjust(v.data(), 8, 126, &v[12]);
     return v;
 }
 
@@ -152,6 +157,7 @@ struct Tx {
     std::vector<uint8_t> bits;   // BN 1..n
     uint64_t sn1 = 0;            // sample index of SN1 in the stream
     int type = -1;               // expected burst type, -1 = must be rejected
+    uint32_t scr = 0;            // DM colour code of a DNB (for the measurement)
 };
 
 int main() {
@@ -163,7 +169,7 @@ int main() {
     const uint32_t scrA = dmo::colourCode(MNI, MS_A), scrB = dmo::colourCode(MNI, MS_B);
     std::vector<Tx> txs;
     std::vector<std::vector<uint8_t>> speechFull, speechHalf;
-    auto add = [&](std::vector<uint8_t> v, int type) { Tx t; t.bits = std::move(v); t.type = type; txs.push_back(t); };
+    auto add = [&](std::vector<uint8_t> v, int type, uint32_t scr = 0) { Tx t; t.bits = std::move(v); t.type = type; t.scr = scr; txs.push_back(t); };
 
     // TMO normal uplink burst: tail 1100, training sequence 1 at BN 221 (no DM preamble)
     {
@@ -189,7 +195,7 @@ int main() {
         speechFull.push_back(t4);
         std::vector<uint8_t> t5 = t4;
         tetra_scramb_bits(scrA, t5.data(), 432);
-        add(dnb(false, t5.data(), t5.data() + 216), dmo::BURST_DNB1);
+        add(dnb(false, t5.data(), t5.data() + 216), dmo::BURST_DNB1, scrA);
     }
     // STCH (null PDU) + half slot speech
     {
@@ -202,7 +208,7 @@ int main() {
         speechHalf.push_back(t4);
         std::vector<uint8_t> t5 = t4;
         tetra_scramb_bits(scrA, t5.data(), 216);
-        add(dnb(true, b1, t5.data()), dmo::BURST_DNB2);
+        add(dnb(true, b1, t5.data()), dmo::BURST_DNB2, scrA);
     }
     // STCH: null PDU, second half stolen as well (null PDU): no speech in this slot
     {
@@ -212,7 +218,7 @@ int main() {
         uint8_t b1[216], b2[216];
         codeBlock(n1.b.data(), 124, 216, 101, scrA, b1);
         codeBlock(n2.b.data(), 124, 216, 101, scrA, b2);
-        add(dnb(true, b1, b2), dmo::BURST_DNB2);
+        add(dnb(true, b1, b2), dmo::BURST_DNB2, scrA);
     }
     // STCH: DM-TX CEASED, second half stolen as well (null PDU): end of the speech
     {
@@ -223,7 +229,7 @@ int main() {
         uint8_t b1[216], b2[216];
         codeBlock(d.b.data(), 124, 216, 101, scrA, b1);
         codeBlock(n.b.data(), 124, 216, 101, scrA, b2);
-        add(dnb(true, b1, b2), dmo::BURST_DNB2);
+        add(dnb(true, b1, b2), dmo::BURST_DNB2, scrA);
     }
     // DM-RELEASE
     {
@@ -258,7 +264,7 @@ int main() {
         e.fill(268);
         uint8_t blk[432];
         codeBlock(e.b.data(), 268, 432, 103, scrB, blk);
-        add(dnb(false, blk, blk + 216), dmo::BURST_DNB1);
+        add(dnb(false, blk, blk + 216), dmo::BURST_DNB1, scrB);
     }
     // DM-OCCUPIED, end-to-end encrypted, MS_B -> GROUP, and one TCH/S slot
     {
@@ -268,7 +274,7 @@ int main() {
         add(dsb(schS(1, 4, 0), h), dmo::BURST_DSB);
         uint8_t t5[432];
         randomBits(t5, 432);
-        add(dnb(false, t5, t5 + 216), dmo::BURST_DNB1);
+        add(dnb(false, t5, t5 + 216), dmo::BURST_DNB1, scrB);
     }
 
     // modulation at 144 kS/s: SN0 (reference) .. SNn, TETRA filter, every
@@ -340,6 +346,71 @@ int main() {
     CHECK(bitsOk, "all 470 modulation bits of every burst");
     snprintf(msg, sizeof(msg), "carrier offset %.1f .. %.1f Hz (sent %.0f Hz, +-30 Hz)", fMin, fMax, FREQ);
     CHECK(freqOk, msg);
+
+    // modulation accuracy and carrier frequency (dmo_vem.h): ideal symbols from the
+    // CRC-checked blocks (DSB, STCH, SCH/F) or from the decisions (speech); the
+    // vector error is the noise (25 dB SNR in the symbol bandwidth: about 0.056)
+    {
+        int nMeas = 0, nCrc = 0, nDec = 0, bitErr = 0, paDev = 0;
+        double fLo = 1e9, fHi = -1e9, rLo = 1e9, rHi = -1e9, pkHi = 0.0, c0Hi = 0.0, snrLo = 1e9, snrHi = -1e9;
+        for (const dmo::Burst& b : got) {
+            uint32_t scr = 0;
+            // the colour code is that of the sender of the transmission the burst belongs to
+            for (size_t i = 0; i < want.size(); i++) { if (want[i]->sn1 + 2 > b.sn1 && want[i]->sn1 < b.sn1 + 2) { scr = want[i]->scr; } }
+            dmo_vem::Meas m = dmo_vem::measure(b, scr);
+            if (!m.ok) { continue; }
+            nMeas++;
+            if (m.src == dmo_vem::SRC_CRC) { nCrc++; }
+            if (m.src == dmo_vem::SRC_DECISION) { nDec++; }
+            bitErr += m.bitErrors;
+            paDev += m.paDeviations;
+            fLo = std::min(fLo, m.freqHz); fHi = std::max(fHi, m.freqHz);
+            rLo = std::min(rLo, m.fit.rmsVe); rHi = std::max(rHi, m.fit.rmsVe);
+            pkHi = std::max(pkHi, m.fit.peakVe);
+            c0Hi = std::max(c0Hi, m.fit.residualCarrier);
+            snrLo = std::min(snrLo, m.snrDb); snrHi = std::max(snrHi, m.snrDb);
+        }
+        snprintf(msg, sizeof(msg), "measured %d of %zu bursts: %d with CRC-checked ideal symbols, %d from decisions (8 / 7, one STCH + half slot speech)",
+                 nMeas, got.size(), nCrc, nDec);
+        CHECK(nMeas == (int)got.size() && nCrc == 8 && nDec == 7, msg);
+        snprintf(msg, sizeof(msg), "decisions vs. rebuilt bursts: %d bit errors, %d phase adjustment pairs unlike the standard (0, 0)", bitErr, paDev);
+        CHECK(bitErr == 0 && paDev == 0, msg);
+        snprintf(msg, sizeof(msg), "frequency %.1f .. %.1f Hz (sent %.0f Hz, +-5 Hz)", fLo, fHi, FREQ);
+        CHECK(fLo > FREQ - 5.0 && fHi < FREQ + 5.0, msg);
+        snprintf(msg, sizeof(msg), "RMS vector error %.4f .. %.4f (noise 0.056 +-25 %%), peak max %.3f, residual carrier max %.4f",
+                 rLo, rHi, pkHi, c0Hi);
+        CHECK(rLo > 0.042 && rHi < 0.070 && pkHi < 0.3 && c0Hi < 0.02, msg);
+        snprintf(msg, sizeof(msg), "SNR %.1f .. %.1f dB (sent 25 dB, +-1.5 dB)", snrLo, snrHi);
+        CHECK(snrLo > 23.5 && snrHi < 26.5, msg);
+    }
+
+    // a burst with known distortion: carrier 900 Hz, residual carrier 8 %, no noise
+    {
+        Bits hh = schH(false, GROUP, MS_A, dmo::MSG_SETUP);
+        callElems(hh, false, true);
+        hh.fill(124);
+        std::vector<uint8_t> b = dsb(schS(1, 2, 0), hh);
+        const int n = 235, pre = 40;
+        std::vector<cf> imp((size_t)(n + 1 + 2 * pre) * SPS, cf(0.0f, 0.0f));
+        int ph = 0;
+        for (int k = 0; k <= n; k++) {
+            if (k > 0) { ph = (ph + etsi_vem::dibitPhase(b[2 * k - 2], b[2 * k - 1]) + 8) % 8; }
+            imp[(size_t)(pre + k) * SPS] = std::polar((float)SPS, (float)(ph * etsi_vem::PI_D / 4.0));
+        }
+        std::vector<cf> y0 = etsi_vem::filterCentred(imp, h);
+        // in the transmitter: residual carrier C0 = 0.08, then the receive filter
+        for (size_t i = (size_t)pre * SPS; i <= (size_t)(pre + n) * SPS; i++) { y0[i] += cf(0.08f, 0.0f); }
+        for (size_t i = 0; i < y0.size(); i++) { y0[i] *= std::polar(1.0f, (float)(2.0 * etsi_vem::PI_D * 900.0 * (double)i / dmo::FS)); }
+        dmo::Burst bu;
+        bu.type = dmo::BURST_DSB;
+        memcpy(bu.bits, b.data(), 470);
+        bu.y = etsi_vem::filterCentred(y0, h);
+        bu.t1 = (double)(pre + 1) * SPS;
+        dmo_vem::Meas m = dmo_vem::measure(bu, 0);
+        snprintf(msg, sizeof(msg), "DSB 900 Hz, C0 8 %%: frequency %.2f Hz, residual carrier %.4f, RMS %.4f (CRC-checked: %d)",
+                 m.freqHz, m.fit.residualCarrier, m.fit.rmsVe, m.src == dmo_vem::SRC_CRC);
+        CHECK(m.ok && m.src == dmo_vem::SRC_CRC && std::fabs(m.freqHz - 900.0) < 1.0 && std::fabs(m.fit.residualCarrier - 0.08) < 0.01, msg);
+    }
 
     // MAC counters
     const dmo::Status& st = mac.status();

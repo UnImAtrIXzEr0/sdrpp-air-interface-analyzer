@@ -17,6 +17,7 @@
 // Input: 144 kS/s (8 samples per symbol), not filtered, centred on the DM
 // carrier. No SDR++ dependencies: unit-testable (e2e/gen/test_dmo.cpp).
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -47,8 +48,14 @@ namespace dmo {
         uint64_t sn1 = 0;            // input sample index of the symbol time of SN1
         double freqHz = 0.0;         // carrier offset (positive: carrier above the tuned frequency)
         double levelDb = 0.0;        // mean power over the burst, dB relative to full scale 1.0
+        double snrDb = NAN;          // symbol power vs. the noise after the TETRA filter (noise in the gaps), NAN = not known
+        double peakDbfs = -200.0;    // largest I or Q value of the input over the burst, dB relative to full scale 1.0
         int trainErr = 0;            // bit errors in the training sequence
         int preErr = 0;              // bit errors in the preamble
+        // for the measurement (dmo_vem.h): the TETRA-filtered samples around the
+        // burst (8 per symbol) and the position of the symbol time of SN1 in them
+        std::vector<std::complex<float>> y;
+        double t1 = 0.0;
     };
 
     class BurstReceiver {
@@ -62,6 +69,8 @@ namespace dmo {
             blockAcc = 0.0;
             blockN = 0;
             floorP = -1.0;
+            histPos = 0;
+            histN = 0;
             on = false;
             pending = false;
             offBlocks = 0;
@@ -80,6 +89,9 @@ namespace dmo {
                 double p = blockAcc / BLOCK;
                 blockAcc = 0.0;
                 blockN = 0;
+                hist[histPos] = (float)p;
+                histPos = (histPos + 1) % HIST;
+                if (histN < HIST) { histN++; }
                 block(p);
             }
             // keep only what a coming segment can still need
@@ -100,6 +112,7 @@ namespace dmo {
         static constexpr int MARGIN = 48 * SPS;        // samples kept before/after a transmission
         static constexpr int MAX_SEG = (int)(0.5 * FS); // longest piece processed at once
         static constexpr int OVERLAP = 300 * SPS;      // overlap of long pieces (more than one burst)
+        static constexpr int Y_GUARD = 20;             // symbols kept before SN1 and after SNmax for the measurement
 
         void block(double p) {
             if (floorP < 0) { floorP = p; }
@@ -237,8 +250,28 @@ namespace dmo {
                 double pw = 0.0;
                 for (int k = k0 + 1; k <= k1; k++) { pw += std::norm(s[k]); }
                 bu.levelDb = 10.0 * std::log10(pw / (k1 - k0) + 1e-30);
+                {
+                    // input (not filtered) from SN1 to SNmax: overload of the receiver shows up here
+                    float pk = 0.0f;
+                    const size_t i0 = (size_t)(sn1 - a), i1 = (std::min)(x.size(), i0 + (size_t)(BURST_BITS / 2) * SPS);
+                    for (size_t i = i0; i < i1; i++) { pk = (std::max)(pk, (std::max)(std::fabs(x[i].real()), std::fabs(x[i].imag()))); }
+                    bu.peakDbfs = 20.0 * std::log10((double)pk + 1e-12);
+                }
+                {
+                    double e = 0.0;
+                    for (float c : h) { e += (double)c * c; }
+                    double pn = noisePower() * e;   // noise power per sample after the filter
+                    bu.snrDb = pn > 0.0 ? 10.0 * std::log10(pw / (k1 - k0) / pn + 1e-30) : NAN;
+                }
                 bu.trainErr = te;
                 bu.preErr = pe;
+                {
+                    const int64_t iSn1 = (int64_t)(sn1 - a);
+                    const int64_t y0 = (std::max)((int64_t)0, iSn1 - (int64_t)Y_GUARD * SPS);
+                    const int64_t y1 = (std::min)((int64_t)y.size(), iSn1 + (int64_t)(BURST_BITS / 2 + Y_GUARD) * SPS);
+                    bu.y.assign(y.begin() + y0, y.begin() + y1);
+                    bu.t1 = (double)(iSn1 - y0);
+                }
                 lastEnd = sn1 + (uint64_t)(BURST_BITS / 2) * SPS;
                 next = start + BURST_BITS;
                 o = next - 1;
@@ -254,6 +287,20 @@ namespace dmo {
         double blockAcc = 0.0;
         int blockN = 0;
         double floorP = -1.0;
+        // noise power per input sample: 10th percentile of the block powers of the
+        // last 0.9 s (DM channels carry at most about half bursts), scaled to the mean
+        // (block of 32 complex samples: chi-square with 64 degrees of freedom, the 10th
+        // percentile is 0.774 of the mean); 0 = not known yet (too few blocks, digital silence)
+        static constexpr int HIST = 4096;
+        std::vector<float> hist = std::vector<float>(HIST, 0.0f);
+        int histPos = 0, histN = 0;
+        double noisePower() const {
+            if (histN < HIST / 4) { return 0.0; }
+            std::vector<float> v(hist.begin(), hist.begin() + histN);
+            std::nth_element(v.begin(), v.begin() + histN / 10, v.end());
+            double p10 = v[histN / 10];
+            return p10 > 1e-18 ? p10 / 0.774 : 0.0;
+        }
         double thr = std::pow(10.0, 0.8);
         bool on = false;
         int offBlocks = 0;
