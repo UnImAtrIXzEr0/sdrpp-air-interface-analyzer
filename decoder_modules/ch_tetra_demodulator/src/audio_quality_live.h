@@ -186,6 +186,8 @@ namespace audio_quality {
         std::deque<std::pair<double, double>> recent;   // level dBm0 and speech time of the last PTTs
         TxResult lastResult;
         bool hasLast = false;
+        TxResult lastRated;          // last transmission with speech (its diagnosis can be shown later)
+        time_t lastRatedAt = 0;
         double levelDbm0() const { return speechS > 0 && energy > 0 ? 10.0 * std::log10(energy / speechS) : NAN; }
         double treble() const { return trebleS > 0 ? trebleW / trebleS : NAN; }
         double digsil() const { return digsilS > 0 ? digsilW / digsilS : NAN; }
@@ -360,6 +362,8 @@ namespace audio_quality {
                 s.onsets += r.onsets;
                 s.recent.push_back({ r.levelDbm0, r.speechS });
                 while ((int)s.recent.size() > RECENT) { s.recent.pop_front(); }
+                s.lastRated = r;
+                s.lastRatedAt = s.last;
             }
             lastTalker = k;
             if (!csv.empty()) { writeCsv(r, k); }
