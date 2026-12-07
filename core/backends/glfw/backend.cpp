@@ -89,6 +89,8 @@ namespace backend {
         if (!glfwInit()) {
             return 1;
         }
+        std::string windowTitle = EDITION_TITLE;
+        if (EDITION_HAS_STAGE) { windowTitle += " - " EDITION_STAGE; }
 
 #ifdef __APPLE__
         // GL 3.2 + GLSL 150
@@ -100,7 +102,7 @@ namespace backend {
 
         // Create window with graphics context
         monitor = glfwGetPrimaryMonitor();
-        window = glfwCreateWindow(winWidth, winHeight, EDITION_TITLE " - experimental beta", NULL, NULL);
+        window = glfwCreateWindow(winWidth, winHeight, windowTitle.c_str(), NULL, NULL);
         if (window == NULL)
             return 1;
         glfwMakeContextCurrent(window);
@@ -118,7 +120,7 @@ namespace backend {
 
             // Create window with graphics context
             monitor = glfwGetPrimaryMonitor();
-            window = glfwCreateWindow(winWidth, winHeight, EDITION_TITLE " - experimental beta", NULL, NULL);
+            window = glfwCreateWindow(winWidth, winHeight, windowTitle.c_str(), NULL, NULL);
             if (window == NULL) {
                 flog::info("OpenGL {0}.{1} {2}was not supported", OPENGL_VERSIONS_MAJOR[i], OPENGL_VERSIONS_MINOR[i], OPENGL_VERSIONS_IS_ES[i] ? "ES " : "");
                 continue;

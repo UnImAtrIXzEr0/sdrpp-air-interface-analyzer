@@ -382,9 +382,22 @@ namespace displaymenu {
             if (ImGui::RadioButton("Power##_sdrpp_avg_pow", fftAvgPower)) { newPower = true; }
             ImGui::SameLine(0.0f, 1.0f);
             if (ImGui::RadioButton("Log (dB)##_sdrpp_avg_log", !fftAvgPower)) { newPower = false; }
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("power: correct levels; dB values: noise about 2.5 dB low");
+            {
+                // the note beside the keys: full when it fits, else short (no extra line: the page must fit
+                // a 1366 x 700 window); the whole explanation is in the tooltip of the label
+                const char* note = "power: correct levels; dB values: noise about 2.5 dB low";
+                const char* shortNote = "dB: noise about 2.5 dB low";
+                ImGui::SameLine();
+                float avail = ImGui::GetContentRegionAvail().x;
+                const char* t = ImGui::CalcTextSize(note).x <= avail ? note : (ImGui::CalcTextSize(shortNote).x <= avail ? shortNote : nullptr);
+                if (t) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%s", t);
+                }
+                else {
+                    ImGui::NewLine();
+                }
+            }
             if (newPower != fftAvgPower) {
                 fftAvgPower = newPower;
                 updateFFTSpeeds();

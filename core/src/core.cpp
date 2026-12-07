@@ -442,7 +442,7 @@ int sdrpp_main(int argc, char* argv[]) {
     setlocale(LC_ALL, ".65001"); // Set locale to UTF-8
     setlocale(LC_NUMERIC, "C"); // Keep '.' decimal separator so std::to_string/printf produce valid JSON
 #endif
-    flog::info(EDITION_TITLE);
+    flog::info(EDITION_TITLE " - " EDITION_ORIGIN);
 
 #ifdef IS_MACOS_BUNDLE
     // If this is a MacOS .app, CD to the correct directory

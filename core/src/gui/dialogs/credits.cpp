@@ -9,6 +9,10 @@
 namespace credits {
     ImFont* bigFont;
     ImVec2 imageSize(128.0f, 128.0f);
+    bool showSdrppCredits = false;
+    bool hovered = false;
+
+    bool isHovered() { return hovered; }
 
     void init() {
         imageSize = ImVec2(128.0f * style::uiScale, 128.0f * style::uiScale);
@@ -33,10 +37,11 @@ namespace credits {
         ImGui::PushFont(style::bigFont);
         ImGui::TextUnformatted(EDITION_NAME);
         ImGui::PopFont();
-        ImGui::Text("Version %s  -  experimental beta for amateur radio TETRA", EDITION_VERSION);
+        ImGui::Text("Version %s  -  %s%sfor amateur radio TETRA", EDITION_VERSION, EDITION_STAGE, EDITION_HAS_STAGE ? " " : "");
         ImGui::Spacing();
-        ImGui::TextUnformatted("A modified version (fork) of SDR++ by Alexandre Rouma (ON5RYZ),");
-        ImGui::TextUnformatted("revised and extended for amateur radio TETRA by Dennis, DB2OE.");
+        ImGui::TextUnformatted("By Dennis, DB2OE.");
+        ImGui::Spacing();
+        ImGui::TextDisabled("Modified version (fork) of SDR++ and SDR++Brown under GPL-3.0, see \"Origin\" below.");
         ImGui::TextDisabled("Not an official release of SDR++ or SDR++Brown and not endorsed by their authors.");
         ImGui::TextDisabled("Please report problems with this edition only at github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/issues");
         ImGui::TextDisabled("Manual (German / English): F1 or the \"?\" button at the top right.");
@@ -55,12 +60,12 @@ namespace credits {
             ImGui::TableSetupColumn("Licence, source");
             ImGui::TableHeadersRow();
             static const char* rows[][3] = {
+                { "Air Interface Analyzer (this edition)", "(C) 2026 UnImAtrIXzEr0", "GPL-3.0, github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer" },
                 { "SDR++ (original software)", "Alexandre Rouma (ON5RYZ) and the SDR++ contributors", "GPL-3.0, github.com/AlexandreRouma/SDRPlusPlus" },
                 { "SDR++Brown v" VERSION_STR " (code base)", "sannysanoff and contributors", "GPL-3.0, github.com/sannysanoff/SDRPlusPlusBrown" },
                 { "TETRA demodulator plugin", "cropinghigh", "GPL-3.0, github.com/cropinghigh/sdrpp-tetra-demodulator" },
                 { "osmo-tetra (TETRA decoder)", "Harald Welte, Sylvain Munaut, Holger H. P. Freyther and contributors (Osmocom)", "AGPL-3.0, gitea.osmocom.org/tetra/osmo-tetra" },
                 { "TETRA speech codec", "ETSI (reference code of EN 300 395-2)", "ETSI terms, downloaded from etsi.org at build time" },
-                { "Modifications of this edition", "(C) 2026 UnImAtrIXzEr0", "GPL-3.0, github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer" },
             };
             for (auto& r : rows) {
                 ImGui::TableNextRow();
@@ -75,8 +80,15 @@ namespace credits {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // Original SDR++ credits, unchanged
+        // Original SDR++ credits, unchanged, folded in by default
         style::sectionBar("SDR++", "credits of the original software");
+        if (ImGui::Button(showSdrppCredits ? "Hide list##sdrpp_credits" : "Show list##sdrpp_credits")) {
+            showSdrppCredits = !showSdrppCredits;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("Contributors, libraries, hardware donators and patrons of SDR++");
+        if (showSdrppCredits) {
+        ImGui::Spacing();
         ImGui::TextUnformatted("SDR++ is brought to you by Alexandre Rouma (ON5RYZ) with the help of\n\n");
 
         ImGui::Columns(4, "CreditColumns", true);
@@ -105,6 +117,7 @@ namespace credits {
         }
 
         ImGui::Columns(1, "CreditColumnsEnd", true);
+        }
 
         ImGui::Spacing();
         ImGui::Spacing();
@@ -115,6 +128,7 @@ namespace credits {
         ImGui::TextDisabled("Theme names are invented names. This project is not affiliated with any manufacturer and uses no third-party logos.");
         ImGui::TextDisabled("Free software under GPL-3.0 (osmo-tetra parts: AGPL-3.0), WITHOUT ANY WARRANTY. Details and list of changes: NOTICE.md and license.");
         ImGui::TextDisabled(EDITION_NAME " v" EDITION_VERSION " built " __DATE__ " " __TIME__ ".");
+        hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
         ImGui::EndPopup();
         ImGui::PopStyleColor(2);

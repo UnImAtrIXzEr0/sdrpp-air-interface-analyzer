@@ -832,7 +832,8 @@ void MainWindow::draw() {
         showCredits = true;
     }
     if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-        if (showCredits) {
+        // AIA: a click into the dialog (e.g. "Show list") keeps it open
+        if (showCredits && !credits::isHovered()) {
             showCredits = false;
             lockWaterfallControls = true;
         }
