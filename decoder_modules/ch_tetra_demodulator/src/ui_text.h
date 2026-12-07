@@ -823,6 +823,7 @@ namespace ui_text {
             { "nothing played yet", "noch nichts abgespielt" },
             { "encrypted or unknown call - not rated", "verschlüsselter oder unbekannter Ruf – nicht bewertet" },
             { "Level per transmission", "Pegel je Durchgang" },
+            { "Level per transmission of talker", "Pegel je Durchgang von Sprecher" },
             { "last 20 PTT, band = nominal range", "letzte 20 PTT, Band = Sollbereich" },
             { "Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio.", "Bewertet wird, was über die Luftschnittstelle kommt. Bei Rufen aus angebundenen Netzen ist das Ergebnis die Strecke bis zum Netzübergang, nicht das Funkgerät." },
             { "The audio quality rating is off (Settings > Audio quality).", "Die Audiobewertung ist aus (Einstellungen > Audioqualität)." },

@@ -8512,7 +8512,7 @@ private:
 
         // ---- talkers ----
         ImGui::Spacing();
-        // newest first, only talkers with rated speech, at most AQ_MAX_TALKERS rows (no jumping lines)
+        // newest first, only talkers with rated speech, AQ_MAX_TALKERS rows visible (no jumping lines)
         static constexpr int AQ_MAX_TALKERS = 8;
         instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, click: level per transmission, right-click: device type"));
         if (ImGui::IsItemHovered()) {
@@ -8531,12 +8531,13 @@ private:
             if (la != lb) { return la; }
             return a.second.last > b.second.last;
         });
-        if ((int)ts.size() > AQ_MAX_TALKERS) { ts.resize(AQ_MAX_TALKERS); }
+        // more talkers than rows: the older ones below, reachable with the scroll bar of the table
         // fixed height for the header and AQ_MAX_TALKERS rows: a new talker does not move the lines below
         const float tblTop = ImGui::GetCursorPosY();
         const float tblH = (AQ_MAX_TALKERS + 1) * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y);
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
-        else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0.0f, tblH))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
             for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
             ImGui::TableHeadersRow();
@@ -8607,7 +8608,9 @@ private:
             }
             if (!pts.empty() && ImGui::GetContentRegionAvail().y >= need) {
                 ImGui::Spacing();
-                std::string t = std::string(ui_text::T("Level per transmission")) + " - " + aqTalkerName(sel);
+                // whose levels: talker (and device) named in the heading, its row is marked in the table
+                std::string sdv = aqLive.device(sel);
+                std::string t = std::string(ui_text::T("Level per transmission of talker")) + " " + aqTalkerName(sel) + (sdv.empty() ? "" : " (" + sdv + ")");
                 instHeader(t.c_str(), w, ui_text::T("last 20 PTT, band = nominal range"));
                 float lx = ImGui::CalcTextSize("-40").x + em * 0.6f;
                 float x0 = ImGui::GetCursorScreenPos().x + lx, y0 = ImGui::GetCursorScreenPos().y + em * 0.3f;
