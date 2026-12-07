@@ -6,7 +6,9 @@
 // (one codec state, see osmotetra_dec.h); calls, messages and DM-SDS are kept
 // for the GUI.
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -20,6 +22,7 @@
 #include <signal_path/signal_path.h>
 #include "analysis_tap.h"
 #include "dmo_mac.h"
+#include "dmo_vem.h"
 
 class TetraDmoReceiver {
 public:
@@ -29,6 +32,43 @@ public:
         time_t wall = 0;
         dmo::Event ev;
     };
+    // modulation accuracy of one kind of bursts (EN 300 396-2 6.6.1.2): each limit in any burst
+    struct VeAgg {
+        int n = 0;
+        double rmsSum = 0.0, rmsMax = 0.0, peakMax = 0.0, c0Max = 0.0;
+        void add(const dmo_vem::Meas& m) {
+            n++;
+            rmsSum += m.fit.rmsVe;
+            rmsMax = (std::max)(rmsMax, m.fit.rmsVe);
+            peakMax = (std::max)(peakMax, m.fit.peakVe);
+            c0Max = (std::max)(c0Max, m.fit.residualCarrier);
+        }
+    };
+    // measured values of one DM transmitter (by its address)
+    struct Sender {
+        uint32_t ssi = 0;
+        time_t last = 0;
+        VeAgg chk;                  // ideal symbols from CRC-checked blocks: judged against the limits
+        VeAgg dec;                  // ideal symbols from the decisions (speech): indicative
+        int nFreq = 0;              // frequency error: every measured burst (7.4: every transmission within the limit)
+        double freqSum = 0.0, freqMaxAbs = 0.0, freqMin = 0.0, freqMax = 0.0;
+        double snrSum = 0.0;        // over the measured bursts with a known noise floor
+        int nSnr = 0;
+        double noiseVeMax = 0.0;    // largest receiver noise share of the vector error
+        int overload = 0;           // bursts not judged: receiver overdriven
+        int rejected = 0;           // bursts not measured: decisions unlike the burst
+        dmo_vem::Meas lastMeas;     // last measured burst
+        double lastFreqErr = 0.0;
+    };
+    // a measured burst for the per-burst CSV (taken by the GUI thread)
+    struct BurstRow {
+        time_t wall = 0;
+        uint32_t ssi = 0;
+        dmo_vem::Meas m;
+        double freqErr = 0.0;       // vs. the channel
+        double channelHz = 0.0;
+        double levelDb = 0.0, peakDbfs = 0.0;
+    };
     struct Snapshot {
         bool running = false;
         dmo::Status st;
@@ -36,7 +76,13 @@ public:
         double noiseDb = -200.0;
         std::deque<LogEntry> log;   // calls and messages, newest last
         std::deque<LogEntry> sds;   // DM-SDS, newest last
+        std::vector<Sender> senders;   // measured DM transmitters, most recent first
+        double channelHz = 0.0;        // channel the frequency error refers to
+        double tunedHz = 0.0;          // tuned frequency (TETRA VFO)
     };
+    // channel raster: TETRA carriers are on 25 kHz with offsets of 0, +-6.25 or
+    // +12.5 kHz, so the nominal channel is the tuned frequency on the 6.25 kHz grid
+    static double channelOf(double tuned) { return std::round(tuned / 6250.0) * 6250.0; }
 
     ~TetraDmoReceiver() { stop(); }
     void setTap(TetraAnalysisTap* t) { tap = t; }
@@ -53,6 +99,7 @@ public:
     }
 
     void loop(bool enable, double freq) {
+        tuned.store(freq);
         bool sdr = gui::mainWindow.sdrIsRunning();
         double center = gui::waterfall.getCenterFrequency();
         double sr = sigpath::iqFrontEnd.getSampleRate();
@@ -83,6 +130,15 @@ public:
     }
 
     void clear() { clearReq.store(true); }
+    void clearMeasurements() { clearMeasReq.store(true); }
+    // measured bursts since the last call (for the CSV; kept only while 'want' is set)
+    std::vector<BurstRow> takeRows(bool want) {
+        wantRows.store(want);
+        std::lock_guard<std::mutex> lck(resMtx);
+        std::vector<BurstRow> r;
+        r.swap(rows);
+        return r;
+    }
 
     Snapshot get() {
         std::lock_guard<std::mutex> lck(resMtx);
@@ -142,8 +198,61 @@ private:
             uint64_t before = good();
             mac.burst(b);
             if (good() == before) { return; }
+            // modulation accuracy and frequency error (EN 300 396-2 6.6.1.2, 7.4)
+            dmo_vem::Meas m = dmo_vem::measure(b, mac.trafficColourCode(), mac.fragmentColourCode());
+            const uint32_t ssi = mac.status().burstSrc;
+            const double tf = tuned.load(), ch = channelOf(tf);
+            const double err = tf + m.freqHz - ch;
             std::lock_guard<std::mutex> lck(resMtx);
             snap.lastBurst = time(nullptr);
+            snap.tunedHz = tf;
+            snap.channelHz = ch;
+            if (ssi == 0 && !m.ok) { return; }
+            Sender* sd = nullptr;
+            for (Sender& x : snap.senders) { if (x.ssi == ssi) { sd = &x; break; } }
+            if (!sd) {
+                if (snap.senders.size() >= 16) { snap.senders.pop_back(); }
+                snap.senders.insert(snap.senders.begin(), Sender());
+                sd = &snap.senders.front();
+                sd->ssi = ssi;
+            }
+            else if (sd != &snap.senders.front()) {
+                // most recent first
+                Sender t = *sd;
+                snap.senders.erase(snap.senders.begin() + (sd - snap.senders.data()));
+                snap.senders.insert(snap.senders.begin(), t);
+                sd = &snap.senders.front();
+            }
+            sd->last = snap.lastBurst;
+            if (!m.ok) { sd->rejected++; return; }
+            if (m.overload) { sd->overload++; }
+            else {
+                if (m.src == dmo_vem::SRC_CRC) { sd->chk.add(m); } else { sd->dec.add(m); }
+                if (sd->nFreq == 0) { sd->freqMin = sd->freqMax = err; }
+                sd->nFreq++;
+                sd->freqSum += err;
+                sd->freqMin = (std::min)(sd->freqMin, err);
+                sd->freqMax = (std::max)(sd->freqMax, err);
+                sd->freqMaxAbs = (std::max)(sd->freqMaxAbs, std::fabs(err));
+                if (std::isfinite(m.snrDb)) {
+                    sd->snrSum += m.snrDb;
+                    sd->nSnr++;
+                    sd->noiseVeMax = (std::max)(sd->noiseVeMax, m.noiseVe);
+                }
+            }
+            sd->lastMeas = m;
+            sd->lastFreqErr = err;
+            if (wantRows.load() && rows.size() < 20000) {
+                BurstRow r;
+                r.wall = snap.lastBurst;
+                r.ssi = ssi;
+                r.m = m;
+                r.freqErr = err;
+                r.channelHz = ch;
+                r.levelDb = b.levelDb;
+                r.peakDbfs = b.peakDbfs;
+                rows.push_back(r);
+            }
         });
         mac.setVoiceCallback([this](const uint8_t* t4, int stolen) { if (voiceSink) { voiceSink(t4, stolen); } });
         mac.setEventCallback([this](const dmo::Event& e) {
@@ -180,6 +289,10 @@ private:
                 std::lock_guard<std::mutex> lck(inMtx);
                 in.clear();
             }
+            if (clearMeasReq.exchange(false)) {
+                std::lock_guard<std::mutex> lck(resMtx);
+                snap.senders.clear();
+            }
             if (clearReq.exchange(false)) {
                 std::lock_guard<std::mutex> lck(resMtx);
                 seenMsg.clear();
@@ -209,7 +322,9 @@ private:
     std::mutex cvMtx;
     std::condition_variable cv;
     bool stopFlag = false;
-    std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false };
+    std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false }, clearMeasReq{ false }, wantRows{ false };
+    std::atomic<double> tuned{ 0.0 };
+    std::vector<BurstRow> rows;      // measured bursts for the CSV (under resMtx)
     std::mutex resMtx;
     Snapshot snap;
     std::vector<uint64_t> seenMsg;   // messages logged in this transmission (under resMtx)
