@@ -4391,6 +4391,9 @@ private:
         return best;
     }
     void drawStatusBar() {
+        // tooltips of the frequency display (core widget) in the language of the analyzer
+        gui::freqSelect.unitTip = ui_text::T("Enter the frequency (MHz)\nDouble click on the digits or key F");
+        gui::freqSelect.entryTip = ui_text::T("Frequency in MHz (433.45 or 433,45)\nalso with unit: 433450k, 433450000 Hz, 0.43345 GHz\nEnter: tune   Esc: cancel");
         const float k = style::uiScale;
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f * k);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 6.0f * k);

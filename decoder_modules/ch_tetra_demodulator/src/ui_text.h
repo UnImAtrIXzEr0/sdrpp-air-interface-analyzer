@@ -58,6 +58,8 @@ namespace ui_text {
             { "Operating mode Auto: DMO is shown when DM bursts are received.", "Betriebsart Auto: DMO wird angezeigt, wenn DM-Bursts empfangen werden." },
             { "Click: switch to TMO", "Klick: auf TMO umschalten" },
             { "Click: switch to DMO", "Klick: auf DMO umschalten" },
+            { "Enter the frequency (MHz)\nDouble click on the digits or key F", "Frequenz eingeben (MHz)\nDoppelklick auf die Ziffern oder Taste F" },
+            { "Frequency in MHz (433.45 or 433,45)\nalso with unit: 433450k, 433450000 Hz, 0.43345 GHz\nEnter: tune   Esc: cancel", "Frequenz in MHz (433.45 oder 433,45)\nauch mit Einheit: 433450k, 433450000 Hz, 0.43345 GHz\nEnter: abstimmen   Esc: abbrechen" },
             { "DM bursts", "DM-Bursts" },
             { "TMO and DMO: the direct mode receiver runs while the decoder is not locked to a cell;\nthe DMO view appears with DM bursts on the TETRA VFO frequency.", "TMO und DMO: Der Direktmodus-Empfänger läuft, solange der Decoder auf keine Zelle eingerastet ist;\ndie DMO-Ansicht erscheint bei DM-Bursts auf der Frequenz des TETRA-VFO." },
             { "Only trunked mode (cell): the direct mode receiver is off.", "Nur Netzbetrieb (Zelle): Der Direktmodus-Empfänger ist aus." },
