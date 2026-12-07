@@ -4,7 +4,7 @@
 
 // Amateur radio TETRA edition, forked from SDR++Brown
 #define EDITION_NAME "SDR++ Air Interface Analyzer"
-#define EDITION_VERSION "0.26.1-test.7"
+#define EDITION_VERSION "0.26.1"
 #define EDITION_TITLE EDITION_NAME " v" EDITION_VERSION
 // Release stage shown in window title, About and splash screen; set to ""
 // for a regular release, the addition then disappears everywhere
