@@ -1,8 +1,8 @@
 #include <gui/gui.h>
 
 namespace gui {
-    MobileMainWindow pmainWindow;
-    MobileMainWindow &mainWindow = pmainWindow;
+    MainWindow pmainWindow;
+    MainWindow &mainWindow = pmainWindow;
     ImGui::WaterFall waterfall;
     FrequencySelect freqSelect;
     ThemeManager themeManager;

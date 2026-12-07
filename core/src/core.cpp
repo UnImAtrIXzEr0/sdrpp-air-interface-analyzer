@@ -430,8 +430,6 @@ namespace core {
 
 };
 
-extern void test1();
-
 // #include "../../decoder_modules/ft8_decoder/src/module_interface.h"
 
 // main
@@ -726,7 +724,6 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["lockMenuOrder"] = false;
     defConfig["smallScreen"] = false;
 #endif
-    defConfig["transcieverLayout"] = 0;
 
 #if defined(_WIN32)
     defConfig["modulesDirectory"] = "./modules";
@@ -1147,8 +1144,6 @@ int sdrpp_main(int argc, char* argv[]) {
         flog::info("Waiting for debug command file: {}", debugWaitFile);
         httpdebug::waitForDebugCommand(debugWaitFile);
     }
-
-    test1();
 
     httpdebug::signalMainLoopStarted();
 
