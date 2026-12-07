@@ -8532,6 +8532,9 @@ private:
             return a.second.last > b.second.last;
         });
         if ((int)ts.size() > AQ_MAX_TALKERS) { ts.resize(AQ_MAX_TALKERS); }
+        // fixed height for the header and AQ_MAX_TALKERS rows: a new talker does not move the lines below
+        const float tblTop = ImGui::GetCursorPosY();
+        const float tblH = (AQ_MAX_TALKERS + 1) * (ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y);
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
         else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
@@ -8584,6 +8587,10 @@ private:
                 else if (s.last) { struct tm lt; isoLocalTm(s.last, lt); ImGui::Text("%02d:%02d", lt.tm_hour, lt.tm_min); }
             }
             ImGui::EndTable();
+        }
+        if (ImGui::GetCursorPosY() < tblTop + tblH) {
+            ImGui::SetCursorPosY(tblTop + tblH);
+            ImGui::Dummy(ImVec2(0.0f, 0.0f));
         }
 
         // ---- level per transmission (only when there is room; no scroll bar for it) ----
