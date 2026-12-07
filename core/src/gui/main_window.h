@@ -25,8 +25,6 @@ public:
     }
     bool sdrIsRunning();
 
-    void performDetectedLLMAction(const std::string &whisperResult, std::string command);
-
     static float* acquireFFTBuffer(void* ctx);
     static void releaseFFTBuffer(void* ctx);
 
@@ -38,7 +36,6 @@ public:
 
     bool lockWaterfallControls = false;
     bool playButtonLocked = false;
-    bool spacePressed = false;
 
     Event<bool> onPlayStateChange;
     Event<ImGuiContext *> onWaterfallDrawn;
@@ -94,12 +91,6 @@ public:
     bool menuDisabled = false;
     // AIA: top bar without VFO selector, tuning-mode button and SNR meter
     bool compactTopBar = false;
-
-    // Mic stream handling
-    dsp::stream<dsp::stereo_t> micStream;
-    std::shared_ptr<std::thread> micThread;
-    std::atomic<bool> micThreadRunning = false;
-    std::mutex micSamplesMutex;
 
     // Main thread task queue
     std::vector<std::function<void()>> mainThreadTasks;

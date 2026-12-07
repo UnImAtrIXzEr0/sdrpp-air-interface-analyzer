@@ -17,7 +17,6 @@ namespace displaymenu {
     bool showWaterfall;
     bool showFFT = true;
     bool showFFTShadows = true;
-    bool showMicHistogram = false;
     bool fullWaterfallUpdate = true;
     bool showBattery = true;
     bool showClock = true;
@@ -33,7 +32,6 @@ namespace displaymenu {
     int selectedWindow = 0;
     int fftRate = 20;
     int uiScaleId = 0;
-    int transcieverLayoutId = 0;
     bool restartRequired = false;
     bool fftHold = false;
     int fftHoldSpeed = 60;
@@ -47,8 +45,6 @@ namespace displaymenu {
     bool touchMode() { return phoneLayout; }
 
     Event<ImGuiContext *> onDisplayDraw;
-
-    TranscieverLayout transcieverLayout = TRAL_NONE;
 
 #ifdef __ANDROID__
     float displayDensity = 1.0;  // 1.0 = 160 dpi. 3.5 = kinda high dpi etc. Coincides with good default scale
@@ -118,9 +114,6 @@ namespace displaymenu {
         if (core::configManager.conf.contains("showFFTShadows")) {
             showFFTShadows = core::configManager.conf["showFFTShadows"];
         }
-        if (core::configManager.conf.contains("showMicHistogram")) {
-            showMicHistogram = core::configManager.conf["showMicHistogram"];
-        }
         showWaterfall = core::configManager.conf["showWaterfall"];
         showWaterfall ? gui::waterfall.showWaterfall() : gui::waterfall.hideWaterfall();
         std::string colormapName = core::configManager.conf["colorMap"];
@@ -185,11 +178,12 @@ namespace displaymenu {
         gui::menu.locked = core::configManager.conf["lockMenuOrder"];
 
         phoneLayout = core::configManager.conf["smallScreen"];
-        // AIA: the SSB transceiver layout of SDR++ Brown replaced the analyzer view and
-        // could not be left from there; no longer offered, an old setting is reset
-        transcieverLayout = TRAL_NONE;
-        if (core::configManager.conf["transcieverLayout"] != 0) {
-            core::configManager.conf["transcieverLayout"] = 0;   // written with the next save
+        // AIA: settings of the removed SDR++ Brown transceiver window (TX/QSO panel,
+        // audio waterfall); dropped from old configs with the next save
+        for (const char* key : { "transcieverLayout", "showMicHistogram", "showAudioWaterfall",
+                                 "encoderWidth", "buttonsWidthScale", "logbookPopupPosition_x",
+                                 "logbookPopupPosition_y", "scanSWRPosition_x", "scanSWRPosition_y" }) {
+            core::configManager.conf.erase(key);
         }
 
         fftHold = core::configManager.conf["fftHold"];
@@ -508,6 +502,10 @@ namespace displaymenu {
             }
             ImGui::Text("Color map Author: %s", colorMapAuthor.c_str());
         }
+
+        ImGui::LeftLabel("GL frame sleep ms");
+        ImGui::FillWidth();
+        ImGui::SliderInt("##_gl_frame_sleep_", &glSleepTime, 0, 200);
 
         onDisplayDraw.emit(GImGui);
 
