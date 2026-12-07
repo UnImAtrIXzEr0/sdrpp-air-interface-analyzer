@@ -190,6 +190,8 @@ private:
         {
             std::lock_guard<std::mutex> lck(inMtx);
             in.clear();
+            breaks.clear();
+            breaksSeen = sigpath::iqStreamBreaks.load();
         }
         if (!tap->subscribe(this, false, handler, off)) { return; }
         {
@@ -209,6 +211,13 @@ private:
         std::lock_guard<std::mutex> lck(_this->inMtx);
         // the worker takes the samples every 20 ms; more than 2 s backlog: drop (worker stalled)
         if (_this->in.size() > (size_t)(2.0 * FS2)) { _this->gapReq.store(true); return; }
+        // a break reported by the source (file played again from the start): the samples
+        // from here on may not follow the earlier ones
+        uint64_t br = sigpath::iqStreamBreaks.load();
+        if (br != _this->breaksSeen) {
+            _this->breaksSeen = br;
+            _this->breaks.push_back(_this->in.size());
+        }
         _this->in.insert(_this->in.end(), data, data + count);
     }
 
@@ -370,6 +379,7 @@ private:
                 mask.gap(rx.samples());
                 std::lock_guard<std::mutex> lck(inMtx);
                 in.clear();
+                breaks.clear();
             }
             if (clearMeasReq.exchange(false)) {
                 mask.clearResults();
@@ -382,18 +392,36 @@ private:
                 snap.log.clear();
                 snap.sds.clear();
             }
+            std::vector<size_t> brk;
             {
                 std::lock_guard<std::mutex> lck(inMtx);
                 x.swap(in);
                 in.clear();
+                brk.swap(breaks);
             }
-            if (!x.empty()) {
-                // 288 kS/s kept for the emissions close to the carrier, 144 kS/s to the burst receiver
-                mask.feed288(x.data(), (int)x.size());
-                half.clear();
-                dec.process(x.data(), (int)x.size(), half);
-                if (!half.empty()) { rx.process(half.data(), (int)half.size()); }
-                mask.poll(rx.samples());
+            // the source reports a break before its samples have passed the signal chain: the
+            // samples from the report on for BREAK_SKIP are dropped, so that the jump itself
+            // lies in the dropped part, then the stream counts as interrupted (gap)
+            brk.push_back(x.size());
+            size_t done = 0;
+            for (size_t k = 0; k < brk.size(); k++) {
+                size_t e = (std::min)(brk[k], x.size());
+                if (skip > 0 && done < e) {
+                    size_t d = (std::min)((size_t)skip, e - done);
+                    done += d;
+                    skip -= d;
+                    if (skip == 0) { rx.reset(); dec.reset(); sync.reset(); mask.gap(rx.samples()); }
+                }
+                if (e > done) {
+                    // 288 kS/s kept for the emissions close to the carrier, 144 kS/s to the burst receiver
+                    mask.feed288(x.data() + done, (int)(e - done));
+                    half.clear();
+                    dec.process(x.data() + done, (int)(e - done), half);
+                    if (!half.empty()) { rx.process(half.data(), (int)half.size()); }
+                    mask.poll(rx.samples());
+                    done = e;
+                }
+                if (k + 1 < brk.size()) { skip = (uint64_t)(BREAK_SKIP_S * FS2); }   // break in the stream at e
             }
             std::lock_guard<std::mutex> lck(resMtx);
             updateMask();
@@ -409,6 +437,10 @@ private:
     double curOffset = 0.0, resetOffset = 0.0;
     std::mutex inMtx;
     std::vector<std::complex<float>> in;
+    std::vector<size_t> breaks;      // positions in 'in' after a break of the I/Q stream (under inMtx)
+    uint64_t breaksSeen = 0;         // sigpath::iqStreamBreaks already handled (under inMtx)
+    uint64_t skip = 0;               // samples still to drop after a break (worker)
+    static constexpr double BREAK_SKIP_S = 0.5;
     std::thread worker;
     std::mutex cvMtx;
     std::condition_variable cv;
