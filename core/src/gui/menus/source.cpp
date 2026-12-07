@@ -450,8 +450,7 @@ namespace sourcemenu {
     }
 
     void drawStation() {
-        ImGui::Text("Operator Callsign");
-        ImGui::SameLine();
+        ImGui::LeftLabel("Operator Callsign");
         ImGui::FillWidth();
         if (ImGui::InputText("##_my_callsign", operatorCallsignRaw, 12)) {
             if (strlen(operatorCallsignRaw) >= 3) {
@@ -496,7 +495,9 @@ namespace sourcemenu {
             ImGui::Text("Invalid");
         }
 
-        if (ImGui::SliderInt("Time correction", &sigpath::iqFrontEnd.secondsAdjustment, -15, 15, "%d sec")) {
+        ImGui::LeftLabel("Time correction");
+        ImGui::FillWidth();
+        if (ImGui::SliderInt("##_time_corr", &sigpath::iqFrontEnd.secondsAdjustment, -15, 15, "%d sec")) {
             core::configManager.acquire();
             core::configManager.conf["secondsAdjustment"] = sigpath::iqFrontEnd.secondsAdjustment;
             core::configManager.release(true);

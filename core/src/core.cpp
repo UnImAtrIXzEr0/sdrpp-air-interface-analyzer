@@ -442,7 +442,7 @@ int sdrpp_main(int argc, char* argv[]) {
     setlocale(LC_ALL, ".65001"); // Set locale to UTF-8
     setlocale(LC_NUMERIC, "C"); // Keep '.' decimal separator so std::to_string/printf produce valid JSON
 #endif
-    flog::info(EDITION_TITLE);
+    flog::info(EDITION_TITLE " - " EDITION_ORIGIN);
 
 #ifdef IS_MACOS_BUNDLE
     // If this is a MacOS .app, CD to the correct directory
@@ -583,9 +583,10 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["fullscreen"] = false;
     defConfig["theme"] = "Night blue amber"; // edition default (new installations, see below)
     // Built-in menus hidden by default (can be shown again in the Module Manager)
-    // Sources not supported by this edition: hidden from the source list (Module Manager)
-    defConfig["hiddenSources"] = json::array({ "Airspy HF+", "Audio", "Dragon Labs", "FobosSDR", "Harogic", "Hermes Lite 2", "Hermes", "HydraSDR", "KCSDR", "KiwiSDR", "Network", "Perseus", "RFNM", "RFspace", "SDDC", "SoapySDR" });
-    defConfig["hiddenMenus"] = json::array({ "VFO Color", "Debug", "FT8/FT4 Decoder", "Noise Reduction logmmse", "WebSDR View", "Rigctl Server", "Radio", "Frequency Manager", "Band Plan" });
+    // Sources hidden from the source list (Module Manager); every source module
+    // still shipped is supported by this edition
+    defConfig["hiddenSources"] = json::array();
+    defConfig["hiddenMenus"] = json::array({ "VFO Color", "Debug", "Radio", "Band Plan" });
 
     // Menu
     defConfig["menuElements"] = json::array();
@@ -595,14 +596,9 @@ int sdrpp_main(int argc, char* argv[]) {
         { "Radio", true },
         { "Recorder", false },
         { "Sinks", false },
-        { "Frequency Manager", false },
         { "VFO Color", false },
         { "Band Plan", false },
         { "Display", true },
-        { "WebSDR View", false },
-        { "Noise Reduction logmmse", false },
-        { "FT8/FT4 Decoder", false },
-        { "Rigctl Server", false },
         { "Module Manager", false },
     };
     for (auto& p : openState) {
@@ -626,17 +622,17 @@ int sdrpp_main(int argc, char* argv[]) {
     defConfig["menuElements"][4]["name"] = "Recorder";
     defConfig["menuElements"][4]["open"] = false;
 
-    defConfig["menuElements"][5]["name"] = "Frequency Manager";
+    defConfig["menuElements"][5]["name"] = "VFO Color";
     defConfig["menuElements"][5]["open"] = false;
 
-    defConfig["menuElements"][6]["name"] = "VFO Color";
+    defConfig["menuElements"][6]["name"] = "Band Plan";
     defConfig["menuElements"][6]["open"] = false;
 
-    defConfig["menuElements"][7]["name"] = "Band Plan";
-    defConfig["menuElements"][7]["open"] = false;
+    defConfig["menuElements"][7]["name"] = "Display";
+    defConfig["menuElements"][7]["open"] = true;
 
-    defConfig["menuElements"][8]["name"] = "Display";
-    defConfig["menuElements"][8]["open"] = true;
+    defConfig["menuElements"][8]["name"] = "Module Manager";
+    defConfig["menuElements"][8]["open"] = false;
 
 #ifdef __ANDROID__
     defConfig["menuWidth"] = 700;
@@ -648,85 +644,35 @@ int sdrpp_main(int argc, char* argv[]) {
     // Module instances
     defConfig["moduleInstances"]["Airspy Source"]["module"] = "airspy_source";
     defConfig["moduleInstances"]["Airspy Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["AirspyHF+ Source"]["module"] = "airspyhf_source";
-    defConfig["moduleInstances"]["AirspyHF+ Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Audio Source"]["module"] = "audio_source";
-    defConfig["moduleInstances"]["Audio Source"]["enabled"] = true;
     defConfig["moduleInstances"]["BladeRF Source"]["module"] = "bladerf_source";
     defConfig["moduleInstances"]["BladeRF Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Dragon Labs Source"]["module"] = "dragonlabs_source";
-    defConfig["moduleInstances"]["Dragon Labs Source"]["enabled"] = true;
     defConfig["moduleInstances"]["File Source"]["module"] = "file_source";
     defConfig["moduleInstances"]["File Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["FobosSDR Source"]["module"] = "fobossdr_source";
-    defConfig["moduleInstances"]["FobosSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["HackRF Source"]["module"] = "hackrf_source";
     defConfig["moduleInstances"]["HackRF Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Harogic Source"]["module"] = "harogic_source";
-    defConfig["moduleInstances"]["Harogic Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Hermes Source"]["module"] = "hermes_source";
-    defConfig["moduleInstances"]["Hermes Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["HydraSDR Source"]["module"] = "hydrasdr_source";
-    defConfig["moduleInstances"]["HydraSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["LimeSDR Source"]["module"] = "limesdr_source";
     defConfig["moduleInstances"]["LimeSDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["Network Source"]["module"] = "network_source";
-    defConfig["moduleInstances"]["Network Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["PerseusSDR Source"]["module"] = "perseus_source";
-    defConfig["moduleInstances"]["PerseusSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["PlutoSDR Source"]["module"] = "plutosdr_source";
     defConfig["moduleInstances"]["PlutoSDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RFNM Source"]["module"] = "rfnm_source";
-    defConfig["moduleInstances"]["RFNM Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RFspace Source"]["module"] = "rfspace_source";
-    defConfig["moduleInstances"]["RFspace Source"]["enabled"] = true;
     defConfig["moduleInstances"]["RTL-SDR Source"]["module"] = "rtl_sdr_source";
     defConfig["moduleInstances"]["RTL-SDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["RTL-TCP Source"]["module"] = "rtl_tcp_source";
-    defConfig["moduleInstances"]["RTL-TCP Source"]["enabled"] = true;
     defConfig["moduleInstances"]["SDRplay Source"]["module"] = "sdrplay_source";
     defConfig["moduleInstances"]["SDRplay Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["SDR++ Server Source"]["module"] = "sdrpp_server_source";
-    defConfig["moduleInstances"]["SDR++ Server Source"]["enabled"] = true;
     defConfig["moduleInstances"]["Spectran HTTP Source"]["module"] = "spectran_http_source";
     defConfig["moduleInstances"]["Spectran HTTP Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["SpyServer Source"]["module"] = "spyserver_source";
-    defConfig["moduleInstances"]["SpyServer Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["KiwiSDR Source"]["module"] = "kiwisdr_source";
-    defConfig["moduleInstances"]["KiwiSDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["PlutoSDR Source"]["module"] = "plutosdr_source";
-    defConfig["moduleInstances"]["PlutoSDR Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["HL2 Source"]["module"] = "hl2_source";
-    defConfig["moduleInstances"]["HL2 Source"]["enabled"] = true;
-    defConfig["moduleInstances"]["KiwiSDR Source"]["module"] = "kiwisdr_source";
-    defConfig["moduleInstances"]["KiwiSDR Source"]["enabled"] = true;
     defConfig["moduleInstances"]["USRP Source"]["module"] = "usrp_source";
     defConfig["moduleInstances"]["USRP Source"]["enabled"] = true;
 
     defConfig["moduleInstances"]["Audio Sink"] = "audio_sink";
-    defConfig["moduleInstances"]["Network Sink"] = "network_sink";
 
     defConfig["moduleInstances"]["Radio"]["module"] = "radio";
     defConfig["moduleInstances"]["Radio"]["enabled"] = false;   // HAM-TETRA: not needed for TETRA
 
-    defConfig["moduleInstances"]["Frequency Manager"] = "frequency_manager";
-    defConfig["moduleInstances"]["WebSDR View"]["module"] = "websdr_view";
-    defConfig["moduleInstances"]["WebSDR View"]["enabled"] = false;   // HAM-TETRA: not needed for TETRA
     defConfig["moduleInstances"]["Recorder"] = "recorder";
-    defConfig["moduleInstances"]["Rigctl Server"]["module"] = "rigctl_server";
-    defConfig["moduleInstances"]["Rigctl Server"]["enabled"] = false;
-    defConfig["moduleInstances"]["Noise Reduction logmmse"]["module"] = "noise_reduction_logmmse";
-    defConfig["moduleInstances"]["Noise Reduction logmmse"]["enabled"] = false;
-    defConfig["moduleInstances"]["FT8/FT4 Decoder"]["module"] = "ft8_decoder";
-    defConfig["moduleInstances"]["FT8/FT4 Decoder"]["enabled"] = false;
     defConfig["moduleInstances"]["VHF Digital Modes"]["module"] = "ch_extravhf_decoder";
     defConfig["moduleInstances"]["VHF Digital Modes"]["enabled"] = true;
     defConfig["moduleInstances"]["TETRA Analyzer"]["module"] = "ch_tetra_demodulator";
     defConfig["moduleInstances"]["TETRA Analyzer"]["enabled"] = true;
-    // defConfig["moduleInstances"]["Rigctl Client"] = "rigctl_client";
-    // TODO: Enable rigctl_client when ready
-    // defConfig["moduleInstances"]["Scanner"] = "scanner";
-    // TODO: Enable scanner when ready
 
 
     // Themes
@@ -983,6 +929,70 @@ int sdrpp_main(int argc, char* argv[]) {
             }
         }
     }
+    // v0.26.1: modules without use for a digital radio analyzer were removed
+    // (HF-only and exotic sources, network/MP3/PortAudio sinks, analogue TV,
+    // satellite, HF digimode and pager decoders, CAT control, Discord, ...).
+    // Their instances, menu entries and list entries are dropped from existing
+    // configurations, streams on a removed sink fall back to "Audio".
+    if (!core::configManager.conf.contains("aiaModuleCleanup1")) {
+        auto& c = core::configManager.conf;
+        static const char* goneModules[] = {
+            "airspyhf_source", "audio_source", "dragonlabs_source", "fobossdr_source", "harogic_source",
+            "hermes_source", "hl2_source", "hydrasdr_source", "kcsdr_source", "kiwisdr_source",
+            "network_source", "perseus_source", "rfnm_source", "rfspace_source", "rtl_tcp_source",
+            "sddc_source", "sdrpp_server_source", "soapy_source", "spectran_source", "spyserver_source",
+            "android_audio_sink", "macos_coreaudio_sink", "mpeg_adts_sink", "network_sink",
+            "new_portaudio_sink", "portaudio_sink",
+            "atv_decoder", "falcon9_decoder", "ft8_decoder", "kg_sstv_decoder", "meteor_demodulator",
+            "pager_decoder", "ryfi_decoder", "vor_receiver", "weather_sat_decoder",
+            "demo_module", "discord_integration", "frequency_manager", "iq_exporter",
+            "noise_reduction_logmmse", "reports_monitor", "rigctl_client", "rigctl_server", "scanner",
+            "scheduler", "tci_server", "websdr_view"
+        };
+        static const char* goneSinks[] = { "Network", "MPEGADTS Network", "New Audio", "CoreAudio" };
+        auto isGone = [](const std::string& mod) {
+            for (const char* g : goneModules) { if (mod == g) { return true; } }
+            return false;
+        };
+        std::vector<std::string> goneInstances;
+        if (c.contains("moduleInstances") && c["moduleInstances"].is_object()) {
+            for (auto it = c["moduleInstances"].begin(); it != c["moduleInstances"].end(); ++it) {
+                const json& inst = it.value();
+                std::string mod;
+                if (inst.is_string()) { mod = inst.get<std::string>(); }
+                else if (inst.is_object() && inst.contains("module") && inst["module"].is_string()) { mod = inst["module"].get<std::string>(); }
+                if (isGone(mod)) { goneInstances.push_back(it.key()); }
+            }
+            for (const auto& n : goneInstances) { c["moduleInstances"].erase(n); }
+        }
+        auto dropNames = [&](json& arr, const std::vector<std::string>& names, bool objects) {
+            if (!arr.is_array()) { return; }
+            json keep = json::array();
+            for (auto& e : arr) {
+                std::string n;
+                if (objects && e.is_object() && e.contains("name") && e["name"].is_string()) { n = e["name"].get<std::string>(); }
+                else if (!objects && e.is_string()) { n = e.get<std::string>(); }
+                bool gone = false;
+                for (const auto& g : names) { if (n == g) { gone = true; } }
+                if (!gone) { keep.push_back(e); }
+            }
+            arr = keep;
+        };
+        if (c.contains("menuElements")) { dropNames(c["menuElements"], goneInstances, true); }
+        if (c.contains("hiddenMenus")) { dropNames(c["hiddenMenus"], goneInstances, false); }
+        if (c.contains("hiddenSources")) {
+            // source list names of the removed sources (as written by hamTetraDefaults5)
+            dropNames(c["hiddenSources"], { "Airspy HF+", "Audio", "Dragon Labs", "FobosSDR", "Harogic", "Hermes Lite 2", "Hermes", "HydraSDR", "KCSDR", "KiwiSDR", "Network", "Perseus", "RFNM", "RFspace", "SDDC", "SoapySDR" }, false);
+        }
+        if (c.contains("streams") && c["streams"].is_object()) {
+            for (auto it = c["streams"].begin(); it != c["streams"].end(); ++it) {
+                json& st = it.value();
+                if (!st.is_object() || !st.contains("sink") || !st["sink"].is_string()) { continue; }
+                for (const char* g : goneSinks) { if (st["sink"] == g) { st["sink"] = "Audio"; } }
+            }
+        }
+        c["aiaModuleCleanup1"] = 1;
+    }
     // Theme "Professional 2" was renamed to "RoSc" (v0.12.1)
     if (core::configManager.conf.contains("theme") && core::configManager.conf["theme"].is_string() &&
         core::configManager.conf["theme"] == "Professional 2") {
@@ -1017,37 +1027,18 @@ int sdrpp_main(int argc, char* argv[]) {
     core::configManager.conf["modules"] = json::array();
 
     core::configManager.conf["modules"][modCount++] = "airspy_source.so";
-    core::configManager.conf["modules"][modCount++] = "airspyhf_source.so";
     core::configManager.conf["modules"][modCount++] = "hackrf_source.so";
-    core::configManager.conf["modules"][modCount++] = "hermes_source.so";
-    core::configManager.conf["modules"][modCount++] = "hydrasdr_source.so";
     core::configManager.conf["modules"][modCount++] = "plutosdr_source.so";
-    core::configManager.conf["modules"][modCount++] = "rfspace_source.so";
     core::configManager.conf["modules"][modCount++] = "rtl_sdr_source.so";
-    core::configManager.conf["modules"][modCount++] = "rtl_tcp_source.so";
-    core::configManager.conf["modules"][modCount++] = "sdrpp_server_source.so";
-    core::configManager.conf["modules"][modCount++] = "spyserver_source.so";
-    core::configManager.conf["modules"][modCount++] = "kiwisdr_source.so";
 
-    core::configManager.conf["modules"][modCount++] = "network_sink.so";
     core::configManager.conf["modules"][modCount++] = "audio_sink.so";
 
     core::configManager.conf["modules"][modCount++] = "m17_decoder.so";
-    core::configManager.conf["modules"][modCount++] = "meteor_demodulator.so";
     core::configManager.conf["modules"][modCount++] = "radio.so";
 
-    core::configManager.conf["modules"][modCount++] = "frequency_manager.so";
-    core::configManager.conf["modules"][modCount++] = "websdr_view.so";
     core::configManager.conf["modules"][modCount++] = "recorder.so";
-    core::configManager.conf["modules"][modCount++] = "rigctl_server.so";
-    core::configManager.conf["modules"][modCount++] = "scanner.so";
-    core::configManager.conf["modules"][modCount++] = "hl2_source.so";
-    core::configManager.conf["modules"][modCount++] = "websdr_view.so";
-    core::configManager.conf["modules"][modCount++] = "noise_reduction_logmmse.so";
-    core::configManager.conf["modules"][modCount++] = "ft8_decoder.so";
     core::configManager.conf["modules"][modCount++] = "ch_extravhf_decoder.so";
     core::configManager.conf["modules"][modCount++] = "ch_tetra_demodulator.so";
-    core::configManager.conf["modules"][modCount++] = "reports_monitor.so";
 #endif
 
     // Fix missing elements in config

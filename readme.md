@@ -53,6 +53,15 @@ One surface, like a measuring instrument (the **instrument view**, standard):
 - **Decoding** of TETRA downlinks (TMO): cell, network and neighbour cell
   information, calls, talkers, SDS, status, group attachments, speech audio.
   Station names from the RadioID database and talkgroup names, both on request.
+- **Direct mode (DMO, EN 300 396)**: decoding of DM calls and DM-SDS, speech
+  audio of unencrypted calls; switch TMO/DMO with one click in the status bar.
+- **DM transmitter measurements following EN 300 396-2**: vector error,
+  frequency error, time mask, adjacent channel power and switching transients
+  per transmitter over 200 bursts, with power class and output power.
+- **Audio quality** of the call being played: active speech level per ITU-T P.56
+  against the TETRA nominal level (TS 100 392-16), tonal balance against ITU-T
+  P.50, diagnosis and recommendations per talker.
+- **Overload warning**: a red bar whenever the SDR is overdriven.
 - **Measurements following ETSI EN 300 394-1** (most recent editions):
   modulation accuracy (vector error, residual carrier, 200 bursts), adjacent
   channel power with the limit tables, power and time mask of bursts,
@@ -217,9 +226,11 @@ Standort mit Entfernungsringen), auf Wunsch mit Kartenkacheln darunter
 (OpenStreetMap, TopPlusOpen, basemap.de, Sentinel-2-Satellitenbild);
 TopPlusOpen, basemap.de und Sentinel-2 lassen sich für Fahrten ohne Netz
 speichern. Die Karte lässt sich als PNG-Bild speichern und für Google Earth
-(KMZ/KML) sowie als HTML-Karte exportieren. Die bisherige Ansicht mit der
-Menüspalte bleibt unter Einstellungen → Anzeige & Bedienung → Klassische
-Ansicht erreichbar. Einstellungen einer früheren Version werden beim ersten
+(KMZ/KML) sowie als HTML-Karte exportieren. Neu in 0.26.1: Direktmodus (DMO)
+mit Sprache und DM-SDS, Messung der DM-Sender nach EN 300 396-2
+(Vektorfehler, Frequenzfehler, Zeitmaske, Nachbarkanalleistung,
+Schaltspitzen), Bewertung der Audioqualität (Sprachpegel nach ITU-T P.56) und
+eine rote Warnung bei Übersteuerung des SDR. Einstellungen einer früheren Version werden beim ersten
 Start automatisch übernommen. Download für Windows und Linux sowie die
 **deutsche Bedienungsanleitung (PDF)** auf der
 [Releases-Seite](https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer/releases/latest).

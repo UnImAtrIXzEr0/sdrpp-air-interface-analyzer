@@ -40,6 +40,8 @@ namespace dsp {
             void reset();
             void force_set_freq(float newf);
             float getFreq() { return pcl.freq; }
+            // from the DSP thread only (no lock: called inside process of the owning block)
+            void setFreqDsp(float f) { pcl.freq = f; }
 
             int process(int count, complex_t* in, complex_t* out);
 

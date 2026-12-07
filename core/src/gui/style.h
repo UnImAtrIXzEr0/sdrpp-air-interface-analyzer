@@ -19,9 +19,19 @@ namespace style {
     void beginDisabled();
     void endDisabled();
     void testtt();
+
+    // AIA: elements of the measuring surface for windows of the core
+    // section bar across the width (text left, optional note right)
+    void sectionBar(const char* text, const char* right = nullptr);
+    // header strip of a window without title bar: title, optional location,
+    // keys on the right (labels separated by '\0', list ended by "\0\0");
+    // returns the index of the pressed key or -1
+    int headerStrip(const char* title, const char* where, const char* keysZ);
 }
 
 namespace ImGui {
     void LeftLabel(const char* text);
+    void SetLeftLabelColumn(float w);   // AIA: 0 = label directly before the field
+    float GetLeftLabelColumn();
     void FillWidth();
 }

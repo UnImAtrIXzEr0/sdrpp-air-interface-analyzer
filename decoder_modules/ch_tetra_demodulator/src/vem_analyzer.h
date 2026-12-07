@@ -84,7 +84,7 @@ public:
     bool draw(const std::string& id, float width, bool& run, bool gainHeld, int freqRef) {
         bool changed = false;
         ImVec4 val = tc::val(), good = tc::good(), bad = tc::bad(), warn = tc::warn();
-        if (ImGui::Checkbox(("Modulation accuracy (TS 100 394-1, 10.1.3)##_vem_run_" + id).c_str(), &run)) { changed = true; }
+        if (tw::Toggle(("Modulation accuracy (TS 100 394-1, 10.1.3)##_vem_run_" + id).c_str(), &run)) { changed = true; }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Vector error per burst as in the conformance test: TETRA filter (root raised\n"
                               "cosine 0.35, 33 symbols), one frequency / phase / timing / amplitude /\n"

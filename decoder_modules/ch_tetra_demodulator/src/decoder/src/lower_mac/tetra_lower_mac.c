@@ -215,13 +215,22 @@ static void decode_voice_slot(struct tetra_mac_state *tms, const uint8_t *type4,
 	Decod_Tetra(parm, synth + 240);
 	Post_Process(synth + 240, (int16_t)240);
 
-	tms->voice_tn = t_phy_state.time.tn;
+	tms->voice_tn = tms->dmo_voice ? 0 : t_phy_state.time.tn;
 	/* statistics: full speech slots only (stolen slots are mostly call
 	 * set-up and release signalling) */
 	if (stolen == 0) {
 		if (bfi2) { tms->voice_bursts_bad++; } else { tms->voice_bursts_ok++; }
 	}
+	tms->voice_bfi[0] = bfi1;
+	tms->voice_bfi[1] = bfi2;
 	tms->put_voice_data(tms->put_voice_data_ctx, 480, synth);
+}
+
+void tetra_dmo_voice_slot(struct tetra_mac_state *tms, const uint8_t *type4, int stolen)
+{
+	tms->dmo_voice = 1;
+	decode_voice_slot(tms, type4, stolen);
+	tms->dmo_voice = 0;
 }
 
 /* incoming TP-SAP UNITDATA.ind  from PHY into lower MAC */

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstring>
 #include <unordered_map>
+#include <string>
 
 namespace tw {
     // right edge of the usable content area of the current window
@@ -437,9 +438,11 @@ namespace tw {
         ImGui::TextDisabled("%s", buf);
         f.done();
     }
+    inline bool Toggle(const char* label, bool* v, const char* offTxt, const char* onTxt);
+    inline float toggleWidth(const char* label);
     inline bool SameCheckbox(const char* label, bool* v) {
-        SameLineForCtrl(label, checkboxWidth(label));
-        return ImGui::Checkbox(label, v);
+        SameLineForCtrl(label, toggleWidth(label));
+        return Toggle(label, v, nullptr, nullptr);
     }
     inline bool SameSmallButton(const char* label) {
         SameLineForCtrl(label, smallButtonWidth(label));
@@ -504,6 +507,101 @@ namespace tw {
             if (sel) { ImGui::PopStyleColor(); }
         }
         ImGui::PopStyleVar();
+        return ch;
+    }
+
+    // Dialog rows "label | control | note" like the measurement table: the
+    // label column width of the current dialog page (0: no column, the label
+    // follows the control as with a checkbox)
+    inline float& formLabelW() { static float w = 0.0f; return w; }
+    // label colour of the measurement table (between text and disabled text)
+    inline ImVec4 labelColor() {
+        ImVec4 a = ImGui::GetStyleColorVec4(ImGuiCol_Text), b = ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
+        return ImVec4((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f, a.w);
+    }
+    // the label part of "text##id"
+    inline std::string visibleLabel(const char* label) {
+        const char* e = strstr(label, "##");
+        return e ? std::string(label, e - label) : std::string(label);
+    }
+    // label of a form row in the label column; the control follows on the same line
+    inline void RowLabel(const char* label) {
+        std::string l = visibleLabel(label);
+        if (formLabelW() <= 0.0f) { return; }
+        float x0 = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, labelColor());
+        ImGui::TextUnformatted(l.c_str());
+        ImGui::PopStyleColor();
+        // a label longer than the column (or after other items) pushes the control right
+        if (x0 + textWidth(l.c_str()) + ImGui::GetStyle().ItemSpacing.x <= formLabelW()) { ImGui::SameLine(formLabelW()); }
+        else { ImGui::SameLine(); }
+    }
+    // On/off switch for dialogs (instead of a checkbox): "Off | On" as joined
+    // keys; with a label column the label stands left of it, otherwise right
+    // texts of the two keys (the module sets them in the user's language)
+    inline const char*& toggleOffText() { static const char* t = "Off"; return t; }
+    inline const char*& toggleOnText() { static const char* t = "On"; return t; }
+    inline float toggleKeyWidth() {
+        return (std::max)(textWidth(toggleOffText()), textWidth(toggleOnText())) + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFontSize();
+    }
+    // for ImGui::CheckboxOverride: every checkbox of the program as a switch
+    inline bool CheckboxAsToggle(const char* label, bool* v) { return Toggle(label, v, nullptr, nullptr); }
+    // for ImGui::RadioButtonOverride: a choice as a key, filled when selected
+    inline bool RadioAsKey(const char* label, bool active) {
+        if (active) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+        bool r = ImGui::Button(label);
+        if (active) { ImGui::PopStyleColor(); }
+        return r;
+    }
+    // width of a switch with its label after it (no label column)
+    inline float toggleWidth(const char* label) {
+        return 2.0f * toggleKeyWidth() + 1.0f + ImGui::GetStyle().ItemSpacing.x + textWidth(label);
+    }
+    inline bool Toggle(const char* label, bool* v, const char* offTxt = nullptr, const char* onTxt = nullptr) {
+        if (!offTxt) { offTxt = toggleOffText(); }
+        if (!onTxt) { onTxt = toggleOnText(); }
+        // without a visible label (table cells): one key that shows the state
+        if (visibleLabel(label).empty()) {
+            ImGui::PushID(label);
+            bool on = *v;
+            if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+            bool r = ImGui::Button(on ? onTxt : offTxt, ImVec2(toggleKeyWidth(), 0));
+            if (on) { ImGui::PopStyleColor(); }
+            ImGui::PopID();
+            if (r) { *v = !*v; }
+            return r;
+        }
+        std::string l = visibleLabel(label);
+        bool col = formLabelW() > 0.0f;
+        RowLabel(label);
+        ImGui::PushID(label);
+        int i = *v ? 1 : 0;
+        char items[64];
+        int n1 = snprintf(items, sizeof(items) - 2, "%s", offTxt) + 1;
+        snprintf(items + n1, sizeof(items) - n1 - 1, "%s", onTxt);
+        items[n1 + strlen(onTxt) + 1] = 0;
+        // both keys as wide as the wider text, so that all switches line up
+        float kw = (std::max)(textWidth(offTxt), textWidth(onTxt)) + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetFontSize();
+        ImVec4 act = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
+        bool ch = false;
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(1.0f, ImGui::GetStyle().ItemSpacing.y));
+        for (int k = 0; k < 2; k++) {
+            if (k) { ImGui::SameLine(); }
+            bool sel = (i == k);
+            if (sel) { ImGui::PushStyleColor(ImGuiCol_Button, act); }
+            if (ImGui::Button(k ? onTxt : offTxt, ImVec2(kw, 0)) && !sel) { i = k; ch = true; }
+            if (sel) { ImGui::PopStyleColor(); }
+        }
+        ImGui::PopStyleVar();
+        (void)items;
+        ImGui::PopID();
+        if (ch) { *v = (i == 1); }
+        if (!col && !l.empty()) {
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(l.c_str());
+        }
         return ch;
     }
 

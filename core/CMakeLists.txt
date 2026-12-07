@@ -10,10 +10,7 @@ add_definitions(-DIS_MACOS_BUNDLE)
 endif (USE_BUNDLE_DEFAULTS)
 
 # Main code
-file(GLOB_RECURSE SRC "src/*.cpp" "src/*.c"
-        "../misc_modules/noise_reduction_logmmse/src/omlsa_mcra/*.cpp"
-        "../misc_modules/noise_reduction_logmmse/src/omlsa_mcra.cpp"
-        )
+file(GLOB_RECURSE SRC "src/*.cpp" "src/*.c")
 list(FILTER SRC EXCLUDE REGEX "sdrpp_ft8_mshv_main.cpp" )
 
 

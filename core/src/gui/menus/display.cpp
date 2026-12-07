@@ -185,7 +185,12 @@ namespace displaymenu {
         gui::menu.locked = core::configManager.conf["lockMenuOrder"];
 
         phoneLayout = core::configManager.conf["smallScreen"];
-        transcieverLayout = core::configManager.conf["transcieverLayout"];
+        // AIA: the SSB transceiver layout of SDR++ Brown replaced the analyzer view and
+        // could not be left from there; no longer offered, an old setting is reset
+        transcieverLayout = TRAL_NONE;
+        if (core::configManager.conf["transcieverLayout"] != 0) {
+            core::configManager.conf["transcieverLayout"] = 0;   // written with the next save
+        }
 
         fftHold = core::configManager.conf["fftHold"];
         fftHoldSpeed = core::configManager.conf["fftHoldSpeed"];
@@ -293,31 +298,15 @@ namespace displaymenu {
                 }
             }
         }
-        if (ImGui::RadioButton("Layout: default ##_sdrpp", transcieverLayout == TRAL_NONE)) {
-            core::configManager.acquire();
-            transcieverLayout = TRAL_NONE;
-            core::configManager.conf["transcieverLayout"] = transcieverLayout;
-            core::configManager.release(true);
-        }
-        ImGui::SameLine();
-        if (ImGui::RadioButton("SSB trx ##_sdrpp", transcieverLayout == TRAL_SSB_FIRST)) {
-            core::configManager.acquire();
-            transcieverLayout = TRAL_SSB_FIRST;
-            core::configManager.conf["transcieverLayout"] = transcieverLayout;
-            core::configManager.release(true);
-        }
-
         if (ImGui::Checkbox("Waterfall##_sdrpp", &showWaterfall)) {
             setWaterfallShown(showWaterfall);
         }
-        ImGui::SameLine();
         if (ImGui::Checkbox("FFT##_sdrpp", &showFFT)) {
             core::configManager.acquire();
             core::configManager.conf["showFFT"] = showFFT;
             core::configManager.release(true);
         }
-        ImGui::SameLine();
-        if (ImGui::Checkbox("Shadow##_sdrpp", &showFFTShadows)) {
+        if (ImGui::Checkbox("FFT shadow##_sdrpp", &showFFTShadows)) {
             core::configManager.acquire();
             core::configManager.conf["showFFTShadows"] = showFFTShadows;
             core::configManager.release(true);
@@ -381,12 +370,34 @@ namespace displaymenu {
             core::configManager.release(true);
         }
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Time constant of the spectrum averaging (0.05 ... 60 s)"); }
-        ImGui::Indent();
         {
+            // label in the label column, then the two keys and what they mean
             bool newPower = fftAvgPower;
+            ImGui::LeftLabel("Averaging of");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("What the spectrum averaging averages.\n"
+                                  "Power: the power - correct levels, use this for comparisons.\n"
+                                  "Log (dB): the dB values - noise reads about 2.5 dB too low.");
+            }
             if (ImGui::RadioButton("Power##_sdrpp_avg_pow", fftAvgPower)) { newPower = true; }
-            ImGui::SameLine();
+            ImGui::SameLine(0.0f, 1.0f);
             if (ImGui::RadioButton("Log (dB)##_sdrpp_avg_log", !fftAvgPower)) { newPower = false; }
+            {
+                // the note beside the keys: full when it fits, else short (no extra line: the page must fit
+                // a 1366 x 700 window); the whole explanation is in the tooltip of the label
+                const char* note = "power: correct levels; dB values: noise about 2.5 dB low";
+                const char* shortNote = "dB: noise about 2.5 dB low";
+                ImGui::SameLine();
+                float avail = ImGui::GetContentRegionAvail().x;
+                const char* t = ImGui::CalcTextSize(note).x <= avail ? note : (ImGui::CalcTextSize(shortNote).x <= avail ? shortNote : nullptr);
+                if (t) {
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextDisabled("%s", t);
+                }
+                else {
+                    ImGui::NewLine();
+                }
+            }
             if (newPower != fftAvgPower) {
                 fftAvgPower = newPower;
                 updateFFTSpeeds();
@@ -395,7 +406,6 @@ namespace displaymenu {
                 core::configManager.release(true);
             }
         }
-        ImGui::Unindent();
 
         if (ImGui::Checkbox("Max hold##_sdrpp", &fftHold)) {
             gui::waterfall.setFFTHold(fftHold);
