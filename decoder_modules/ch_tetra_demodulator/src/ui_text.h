@@ -806,7 +806,7 @@ namespace ui_text {
             { "entered freely, general hints only", "frei eingetragen, nur allgemeine Hinweise" },
             { "general hints only", "nur allgemeine Hinweise" },
             { "Talkers since start", "Sprecher seit Start" },
-            { "newest first, right-click: device type", "neueste oben, Rechtsklick: Gerätetyp" },
+            { "newest first, click: level per transmission, right-click: device type", "neueste oben, Klick: Pegel je Durchgang, Rechtsklick: Gerätetyp" },
             { "Diagnosis", "Diagnose" },
             { "Show diagnosis", "Diagnose anzeigen" },
             { "No transmission rated yet.", "Noch kein Durchgang bewertet." },

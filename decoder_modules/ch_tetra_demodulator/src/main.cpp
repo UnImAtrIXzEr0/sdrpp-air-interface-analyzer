@@ -8514,7 +8514,7 @@ private:
         ImGui::Spacing();
         // newest first, only talkers with rated speech, at most AQ_MAX_TALKERS rows (no jumping lines)
         static constexpr int AQ_MAX_TALKERS = 8;
-        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, right-click: device type"));
+        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, click: level per transmission, right-click: device type"));
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio."));
         }
@@ -8537,7 +8537,7 @@ private:
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
             for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
             ImGui::TableHeadersRow();
-            uint32_t sel = talker;   // the talker of the current / last transmission
+            uint32_t sel = aqLive.selected ? aqLive.selected : talker;
             for (const auto& kv : ts) {
                 // the running transmission counts in its talker's row already
                 TalkerStats s = kv.second;
@@ -8556,7 +8556,7 @@ private:
                 ImGui::TableNextColumn();
                 std::string nm = aqTalkerName(kv.first);
                 bool isSel = kv.first == sel;
-                if (ImGui::Selectable((nm + "##_aq_row_" + std::to_string(kv.first) + name).c_str(), isSel, ImGuiSelectableFlags_SpanAllColumns)) {}
+                if (ImGui::Selectable((nm + "##_aq_row_" + std::to_string(kv.first) + name).c_str(), isSel, ImGuiSelectableFlags_SpanAllColumns)) { aqLive.selected = kv.first; }
                 if (ImGui::BeginPopupContextItem((std::string("##_aq_ctx_") + std::to_string(kv.first) + name).c_str())) { aqTalkerMenu(kv.first); ImGui::EndPopup(); }
                 ImGui::TableNextColumn();
                 std::string dv = aqLive.device(kv.first);
@@ -8586,6 +8586,43 @@ private:
             ImGui::EndTable();
         }
 
+        // ---- level per transmission (only when there is room; no scroll bar for it) ----
+        {
+            uint32_t sel = aqLive.selected ? aqLive.selected : talker;
+            auto it = tsAll.find(sel);
+            float need = ImGui::GetFrameHeightWithSpacing() + em * 4.0f + (aqRecommend ? ImGui::GetFrameHeightWithSpacing() + 4.0f * ImGui::GetTextLineHeightWithSpacing() : 0.0f);
+            // the finished transmissions and the running one of this talker
+            std::deque<std::pair<double, double>> pts;
+            if (it != tsAll.end()) { pts = it->second.recent; }
+            if (live && sel == aqLive.curTalkerIssi() && !r.noSpeech && !std::isnan(r.levelDbm0)) {
+                pts.push_back({ r.levelDbm0, r.speechS });
+                while ((int)pts.size() > audio_quality::Live::RECENT) { pts.pop_front(); }
+            }
+            if (!pts.empty() && ImGui::GetContentRegionAvail().y >= need) {
+                ImGui::Spacing();
+                std::string t = std::string(ui_text::T("Level per transmission")) + " - " + aqTalkerName(sel);
+                instHeader(t.c_str(), w, ui_text::T("last 20 PTT, band = nominal range"));
+                float lx = ImGui::CalcTextSize("-40").x + em * 0.6f;
+                float x0 = ImGui::GetCursorScreenPos().x + lx, y0 = ImGui::GetCursorScreenPos().y + em * 0.3f;
+                float cw = w - lx - em * 0.5f, ch = em * 3.0f;
+                // -40 ... 0 dBm0
+                auto Y = [&](double d) { return y0 + (float)((0.0 - std::clamp(d, -40.0, 0.0)) / 40.0) * ch; };
+                ImVec4 nb = tc::good(); nb.w = 0.22f;
+                dl->AddRectFilled(ImVec2(x0, Y(NOMINAL_DBM0 + TOLERANCE_DB)), ImVec2(x0 + cw, Y(NOMINAL_DBM0 - TOLERANCE_DB)), ImGui::GetColorU32(nb));
+                dl->AddText(ImVec2(x0 - ImGui::CalcTextSize("-20").x - em * 0.3f, Y(-20) - em * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "-20");
+                dl->AddText(ImVec2(x0 - ImGui::CalcTextSize("-40").x - em * 0.3f, Y(-40) - em * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "-40");
+                float step = cw / audio_quality::Live::RECENT;
+                int i = 0;
+                for (const auto& pr : pts) {
+                    float cx = x0 + (i + 0.5f) * step;
+                    float yy = Y(pr.first);
+                    ImVec4 c = pr.second >= MIN_SPEECH_S_NORMATIVE ? tc::val() : tc::grey();
+                    dl->AddRectFilled(ImVec2(cx - step * 0.3f, yy - 2.5f), ImVec2(cx + step * 0.3f, yy + 2.5f), ImGui::GetColorU32(c));
+                    i++;
+                }
+                ImGui::Dummy(ImVec2(w, ch + em * 0.6f));
+            }
+        }
         // ---- diagnosis (at the bottom: its lines change live) ----
         if (aqRecommend && r.durationS > 0) {
             ImGui::Spacing();
