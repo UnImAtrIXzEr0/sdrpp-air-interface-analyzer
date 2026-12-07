@@ -112,7 +112,7 @@ namespace dmo {
         static constexpr int MARGIN = 48 * SPS;        // samples kept before/after a transmission
         static constexpr int MAX_SEG = (int)(0.5 * FS); // longest piece processed at once
         static constexpr int OVERLAP = 300 * SPS;      // overlap of long pieces (more than one burst)
-        static constexpr int Y_GUARD = 20;             // symbols kept before SN1 and after SNmax for the measurement
+        static constexpr int Y_GUARD = 26;             // symbols kept before SN1 and after SNmax for the measurement (time mask: t1 + 1 + 5, t3 + 5)
 
         void block(double p) {
             if (floorP < 0) { floorP = p; }

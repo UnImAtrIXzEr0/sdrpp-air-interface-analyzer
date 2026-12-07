@@ -929,7 +929,9 @@ def test_dmo():
     synthetic DM channel with DSB and DNB (call set-up, speech, stealing,
     DM-TX CEASED, DM-RELEASE, fragmented DM-SDS, end-to-end encrypted call)
     and a TMO burst - burst types, timing, carrier offset, CRCs, messages,
-    speech bits for the codec and SDS text."""
+    speech bits for the codec and SDS text; transmitter measurements
+    (dmo_vem.h, dmo_mask.h): vector error, frequency, SNR, time mask, adjacent
+    power and switching transients on bursts with known faults."""
     stats.test_start("test_dmo")
     import subprocess
     here = os.path.dirname(os.path.abspath(__file__))
@@ -964,7 +966,7 @@ def test_dmo():
         bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
         stats.test_fail("test_dmo", "; ".join(bad[:10]) or "failed")
         return False
-    stats.test_pass("test_dmo", "DM bursts, messages, speech bits and SDS text as sent; TMO burst rejected; vector error, frequency and SNR as generated")
+    stats.test_pass("test_dmo", "DM bursts, messages, speech bits and SDS text as sent; TMO burst rejected; vector error, frequency, SNR, time mask, ACP and transients as generated")
     return True
 
 

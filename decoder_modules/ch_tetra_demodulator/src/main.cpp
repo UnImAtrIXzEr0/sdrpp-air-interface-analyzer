@@ -311,6 +311,11 @@ public:
             hamMode = config.conf[name]["hamMode"];
         }
         if (config.conf[name].contains("dmoMode")) { dmoMode = std::clamp((int)config.conf[name]["dmoMode"], 0, 2); }
+        if (config.conf[name].contains("dmoClass45")) { dmoClass45 = config.conf[name]["dmoClass45"]; }
+        if (config.conf[name].contains("dmoPowerKnown")) { dmoPowerKnown = config.conf[name]["dmoPowerKnown"]; }
+        if (config.conf[name].contains("dmoPowerDbm") && config.conf[name]["dmoPowerDbm"].is_number()) {
+            dmoPowerDbm = std::clamp((float)config.conf[name]["dmoPowerDbm"], -30.0f, 50.0f);
+        }
         // stations list and name lookup: own switch since v0.26.0, before part of
         // the amateur radio mode (taken over from it on the first start)
         stationsOn = hamMode;
@@ -4769,13 +4774,14 @@ private:
                                         "Carrier error", "Symbol clock", "UL frequency error", "UL MS vs. BS", "Reference", "Level",
                                         "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
                                         "Modulation", "Frequency and clock", "Reception", "System",
-                                        "Mod. accuracy 6.6.1.2", "Mod. acc. (speech)", "Freq. error 7.4", "SNR", "Overdriven", "Not measurable" };
+                                        "Mod. accuracy 6.6.1.2", "Mod. acc. (speech)", "Freq. error 7.4", "SNR", "Overdriven", "Not measurable",
+                                        "Time mask 6.4.6", "ACP 6.4.3.2.1", "Transients 6.4.3.2.2", "Receiver floor" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
         b = ImGui::CalcTextSize("+1234 Hz | +2.345 ppm").x;   // longest value (value font)
         ImGui::PopFont();
-        const char* lims[] = { "-26 dB (5 %)", "10 / 30 %", "±0.2 ppm", ui_text::T("guide"), ui_text::T("indicative") };
+        const char* lims[] = { "-26 dB (5 %)", "10 / 30 %", "±0.2 ppm", ui_text::T("guide"), ui_text::T("indicative"), "-55/-70/-70", "+6 / +3 / -70" };
         c = 0.0f;
         for (const char* l : lims) { c = (std::max)(c, ImGui::CalcTextSize(l).x); }
     }
@@ -5338,6 +5344,65 @@ private:
     //    channel (tuned frequency on the 6.25 kHz raster) through the SDR reference,
     //    so only judged with an external or calibrated reference
     //  bursts with an input peak above -3 dBFS (receiver overdriven) are not judged
+    // DM transmitter under test: power class and transmit power (limits of EN 300 396-2 6.4.3.2 and 6.4.6)
+    void drawDmoTxSettings() {
+        instHeader(ui_text::T("DM transmitter under test"), ImGui::GetContentRegionAvail().x, "EN 300 396-2");
+        bool ch = false;
+        if (tw::Toggle(ui_text::L("Power class 4, 4L, 5 or 5L", "_inst_dmoc45_" + name).c_str(), &dmoClass45)) { ch = true; }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("DMO power class of the transmitter (EN 300 396-2 6.4.2): classes 4, 4L, 5 and 5L\n"
+                                               "have other limits for the adjacent power at 25 kHz (-55 instead of -60 dBc)\n"
+                                               "and for the switching transients (-45 instead of -50 dBc)."));
+        }
+        if (tw::Toggle(ui_text::L("Transmit power known", "_inst_dmopk_" + name).c_str(), &dmoPowerKnown)) { ch = true; }
+        if (dmoPowerKnown) {
+            tw::SameLineFor(90.0f * style::uiScale + tw::textWidth("dBm") + ImGui::GetStyle().ItemInnerSpacing.x);
+            ImGui::SetNextItemWidth(90.0f * style::uiScale);
+            if (ImGui::InputFloat(CONCAT("dBm##_inst_dmopw_", name), &dmoPowerDbm, 1.0f, 3.0f, "%.1f")) { dmoPowerDbm = std::clamp(dmoPowerDbm, -30.0f, 50.0f); ch = true; }
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Output power of the DM transmitter at its antenna (e.g. 12.6 dBm for 18 mW,\n"
+                                               "32.6 dBm for 1.8 W). EN 300 396-2 sets no requirement below -36 dBm for the\n"
+                                               "power outside the burst, the adjacent power and the switching transients;\n"
+                                               "over the air only this value converts that to dBc."));
+        }
+        if (ch) {
+            config.acquire();
+            config.conf[name]["dmoClass45"] = dmoClass45;
+            config.conf[name]["dmoPowerKnown"] = dmoPowerKnown;
+            config.conf[name]["dmoPowerDbm"] = dmoPowerDbm;
+            config.release(true);
+        }
+    }
+    // time mask, adjacent power and switching transients of one DM transmitter
+    void drawDmoMaskRows(const TetraDmoReceiver::Sender& sd, double channelHz) {
+        if (!sd.hasMask) { return; }
+        const dmo_mask::Result& r = sd.mask;
+        dmo_mask::Verdict v = dmo_mask::judge(r, channelHz, dmoClass45, false, dmoPowerKnown, dmoPowerDbm);
+        auto state = [](int verdict, bool rxLimited) { return verdict == 1 ? ST_OK : (verdict == 0 ? ST_BAD : (rxLimited ? ST_WARN : ST_NONE)); };
+        char lim[48];
+        const int nMask = (std::min)(r.nUp, r.nDn);
+        if (r.nUp > 0 && r.nDn > 0) {
+            if (nMask < dmo_mask::TARGET) { snprintf(lim, sizeof(lim), "%d/%d", nMask, dmo_mask::TARGET); }
+            else if (v.maskLimitedByRx) { snprintf(lim, sizeof(lim), "%s", ui_text::T("receiver")); }
+            else { snprintf(lim, sizeof(lim), "+6 / +3 / %.0f", v.lmin); }
+            measRow("Time mask 6.4.6", state(v.mask, v.maskLimitedByRx), lim, "%+.1f / %+.1f / %.0f dBc", r.t1, r.t3, (std::max)(r.before, r.after));
+        }
+        if (r.nAcp > 0) {
+            double a25 = (std::max)(r.acp[2], r.acp[3]), a50 = (std::max)(r.acp[1], r.acp[4]), a75 = (std::max)(r.acp[0], r.acp[5]);
+            if (r.nAcp < dmo_mask::TARGET) { snprintf(lim, sizeof(lim), "%d/%d", r.nAcp, dmo_mask::TARGET); }
+            else if (v.acpLimitedByRx) { snprintf(lim, sizeof(lim), "%s", ui_text::T("receiver")); }
+            else { snprintf(lim, sizeof(lim), "%.0f/%.0f/%.0f", v.acpLim[0], v.acpLim[1], v.acpLim[2]); }
+            measRow("ACP 6.4.3.2.1", state(v.acp, v.acpLimitedByRx), lim, "%.0f / %.0f / %.0f dBc", a25, a50, a75);
+        }
+        if (r.nTrUp + r.nTrDn > 0) {
+            const int nTr = (std::min)(r.nTrUp, r.nTrDn);
+            if (nTr < dmo_mask::TARGET) { snprintf(lim, sizeof(lim), "%d/%d", nTr, dmo_mask::TARGET); }
+            else { snprintf(lim, sizeof(lim), "%.0f dBc", v.trLim); }
+            measRow("Transients 6.4.3.2.2", state(v.transient, false), lim, "%.1f dBc", r.transient);
+        }
+        if (std::isfinite(r.floorDbc)) { measRow("Receiver floor", ST_NONE, "", "%.0f dBc", r.floorDbc); }
+    }
     void drawDmoMeasTable(float w) {
         TetraDmoReceiver::Snapshot sn = dmoRx.get();
         instHeader(ui_text::T("DM transmitters"), w, "EN 300 396-2");
@@ -5356,8 +5421,8 @@ private:
         const float rowH = style::valueFont->FontSize + 2.0f * ImGui::GetStyle().CellPadding.y;
         int shown = 0;
         for (const TetraDmoReceiver::Sender& sd : sn.senders) {
-            // a sender takes up to 6 rows; the others are only counted (the column never scrolls)
-            if (shown > 0 && ImGui::GetContentRegionAvail().y < 7.5f * rowH) { break; }
+            // a sender takes up to 10 rows; the others are only counted (the column never scrolls)
+            if (shown > 0 && ImGui::GetContentRegionAvail().y < 11.5f * rowH) { break; }
             shown++;
             std::string head = sd.ssi ? issiText(sd.ssi) : std::string(ui_text::T("sender not known"));
             measSection(head.c_str());
@@ -5379,6 +5444,7 @@ private:
                 bool low = sd.noiseVeMax > dmo_vem::NOISE_VE_HINT;
                 if (sd.nSnr > 0) { measRow("SNR", low ? ST_WARN : ST_NONE, low ? ui_text::T("too low") : "", "%.0f dB", sd.snrSum / sd.nSnr); }
             }
+            drawDmoMaskRows(sd, sn.channelHz);
             // not judged: input peak above -3 dBFS (receiver, not transmitter); not measurable:
             // decisions unlike the burst or not sure (noise, false match, gap in the I/Q stream)
             if (sd.overload > 0) { measRow("Overdriven", ST_WARN, "-3 dBFS", "%d %s", sd.overload, ui_text::T("bursts")); }
@@ -7239,6 +7305,7 @@ private:
                     config.acquire(); config.conf[name]["dmoMode"] = dmoMode; config.release(true);
                 }
                 ImGui::Spacing();
+                drawDmoTxSettings();
             }
             instHeader(ui_text::T("Decoder"), ImGui::GetContentRegionAvail().x);
             tw::TextDisabled("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off.");
@@ -8455,20 +8522,28 @@ private:
         static const char* srcs[4] = { "", "crc", "partial", "decisions" };
         if (fresh) {
             fprintf(f, "time;ssi;burst;channel_hz;freq_error_hz;rms_ve_pct;peak_ve_pct;peak_symbol;residual_carrier_pct;ideal_symbols;"
-                       "bit_errors;phase_adjust_deviation;snr_db;level_dbfs;peak_dbfs;overload;ve_judged;freq_ref\n");
+                       "bit_errors;phase_adjust_deviation;snr_db;level_dbfs;peak_dbfs;overload;ve_judged;freq_ref;"
+                       "acp_m75_dbc;acp_m50_dbc;acp_m25_dbc;acp_p25_dbc;acp_p50_dbc;acp_p75_dbc\n");
         }
         static const char* refs[3] = { "internal", "external", "calibrated" };
         for (const TetraDmoReceiver::BurstRow& r : rows) {
             const dmo_vem::Meas& m = r.m;
             bool judged = m.ok && !m.overload && m.src == dmo_vem::SRC_CRC;   // vector error judged against 6.6.1.2
             if (m.ok) {
-                fprintf(f, "%s;%u;%s;%.0f;%.1f;%.2f;%.2f;%d;%.2f;%s;%d;%d;%.1f;%.1f;%.1f;%d;%d;%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                // adjacent power of this burst (EN 300 396-2 6.4.3.2.1; the limits apply to the average over 200 bursts)
+                std::string acp;
+                for (int i = 0; i < 6; i++) {
+                    char b[16] = "";
+                    if (r.close.ok && r.close.ref > 0.0) { snprintf(b, sizeof(b), "%.1f", 10.0 * std::log10((std::max)(r.close.off[i], 1e-30) / r.close.ref)); }
+                    acp += std::string(";") + b;
+                }
+                fprintf(f, "%s;%u;%s;%.0f;%.1f;%.2f;%.2f;%d;%.2f;%s;%d;%d;%.1f;%.1f;%.1f;%d;%d;%s%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
                         r.channelHz, r.freqErr, 100.0 * m.fit.rmsVe, 100.0 * m.fit.peakVe, m.fit.peakSym + 1, 100.0 * m.fit.residualCarrier,
                         srcs[std::clamp((int)m.src, 0, 3)], m.bitErrors, m.paDeviations, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, judged ? 1 : 0,
-                        refs[std::clamp(freqRef, 0, 2)]);
+                        refs[std::clamp(freqRef, 0, 2)], acp.c_str());
             }
             else {
-                fprintf(f, "%s;%u;%s;%.0f;;;;;;;%d;;%.1f;%.1f;%.1f;%d;0;%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                fprintf(f, "%s;%u;%s;%.0f;;;;;;;%d;;%.1f;%.1f;%.1f;%d;0;%s;;;;;;\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
                         r.channelHz, m.bitErrors, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, refs[std::clamp(freqRef, 0, 2)]);
             }
         }
@@ -9925,6 +10000,11 @@ private:
     TetraVemAnalyzer vemAn;
     TetraDmoReceiver dmoRx;
     int dmoMode = 0;          // operating mode of the decoder: 0 Auto (TMO and DMO), 1 TMO only, 2 DMO
+    // DM transmitter under test (EN 300 396-2 6.4.3.2, 6.4.6): power class 4, 4L, 5 or 5L
+    // (other limits), transmit power at the antenna for the -36 dBm rule
+    bool dmoClass45 = false;
+    bool dmoPowerKnown = false;
+    float dmoPowerDbm = 12.6f;
     double dmoUnlockedT = 0.0;   // ImGui time when the decoder was last not locked (Auto mode pause)
     bool vemRun = true;
     bool chanRaster = true;   // 25 kHz channel boundaries around the TETRA channel in the spectrum
