@@ -4437,7 +4437,10 @@ private:
         int st = osmotetradecoder.getRxState();
         bool sym = symbolExtractor.sync;
         const char* wSync = longestT({ "Locked", "Searching", "No sync", "NETSYMS", "DM bursts" });
-        if (decoder_mode != 0) { statusItem("Sync", sym ? tc::good() : tc::bad(), sym ? "NETSYMS" : ui_text::T("No sync"), wSync); }
+        // no samples arriving (SDR stopped): live values grey or "--", the last cell stays grey
+        const bool live = m.valid && m.sdrActive;
+        if (!live) { statusItem("Sync", tc::grey(), "--", wSync); }
+        else if (decoder_mode != 0) { statusItem("Sync", sym ? tc::good() : tc::bad(), sym ? "NETSYMS" : ui_text::T("No sync"), wSync); }
         else if (dmoNow) {
             // direct mode: DM bursts in the last 2 s (a DM channel is idle between calls)
             if (dmoRx.recent(2.0)) { statusItem("Sync", tc::good(), ui_text::T("DM bursts"), wSync); }
@@ -4448,12 +4451,12 @@ private:
         else { statusItem("Sync", tc::bad(), ui_text::T("No sync"), wSync); }
         if (decoder_mode == 0 && dmoNow) {
             dmo::Status ds = dmoRx.status();
-            if (ds.mni) { snprintf(b, sizeof(b), "%03u-%u", ds.mni >> 14, ds.mni & 0x3fff); statusItem("MNI", tc::val(), b, "888-88888 CC 88"); }
+            if (ds.mni) { snprintf(b, sizeof(b), "%03u-%u", ds.mni >> 14, ds.mni & 0x3fff); statusItem("MNI", live ? tc::val() : tc::grey(), b, "888-88888 CC 88"); }
             else { statusItem("MNI", tc::grey(), "--", "888-88888 CC 88"); }
         }
         else if (decoder_mode == 0 && st == 2 && osmotetradecoder.getMcc() != 0) {
             snprintf(b, sizeof(b), "%03d-%d CC %d", osmotetradecoder.getMcc(), osmotetradecoder.getMnc(), osmotetradecoder.getCc());
-            statusItem("Cell", tc::val(), b, "888-88888 CC 88");
+            statusItem("Cell", live ? tc::val() : tc::grey(), b, "888-88888 CC 88");
         }
         else { statusItem("Cell", tc::grey(), "--", "888-88888 CC 88"); }
         snprintf(b, sizeof(b), "%.4f MHz", mainVfoFreq() / 1e6);
@@ -4462,17 +4465,18 @@ private:
         if (m.valid && m.sdrActive) { snprintf(b, sizeof(b), cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f)); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Level", m.valid && m.peakDbfs > -3.0f ? tc::bad() : tc::val(), b, cal ? "-188.8 dBm" : "-188.8 dBFS", true);
-        if (m.valid && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
+        if (live && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
         statusItem("MER", tc::val(), b, "88.8 dB", true);
-        if (m.absErrValid) { snprintf(b, sizeof(b), "%+.0f Hz", m.absErrHz); }
-        else if (m.valid && m.symSync) { snprintf(b, sizeof(b), "%+.0f Hz*", m.carrierOffsetHz); }
+        if (!live) { snprintf(b, sizeof(b), "--"); }
+        else if (m.absErrValid) { snprintf(b, sizeof(b), "%+.0f Hz", m.absErrHz); }
+        else if (m.symSync) { snprintf(b, sizeof(b), "%+.0f Hz*", m.carrierOffsetHz); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Freq. error", tc::val(), b, "+88888 Hz*", true);
         if (decoder_mode == 0) {
             uint32_t ok = 0, fail = 0;
             for (int i = 0; i < 4; i++) { ok += m.crcOk[i]; fail += m.crcFail[i]; }
             if (ok + fail > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * fail / (ok + fail)); } else { snprintf(b, sizeof(b), "--"); }
-            statusItem("CRC errors", tc::val(), b, "188.8 %", true);
+            statusItem("CRC errors", live ? tc::val() : tc::grey(), b, "188.8 %", true);
         }
         // right: what matters in this mode (GPS and radio are in the top bar, topItems)
         struct RightItem { const char* label; std::string value; ImVec4 col; int click; const char* tip; };
