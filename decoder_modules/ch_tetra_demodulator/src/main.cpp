@@ -61,6 +61,7 @@
 #include <version.h>
 #include "measurements.h"
 #include "audio_quality_live.h"
+#include "audio_calibration.h"
 #include "voice_recorder.h"
 #include "subscribers.h"
 #include "radioid.h"
@@ -677,6 +678,12 @@ public:
             else if (k == "voicegroups") { std::lock_guard<std::mutex> lk(voiceReqMtx); voiceGroupsReq = v; voiceGroupsReqSet = true; }
             else if (k == "burstpage") { burstSt.page = std::clamp(atoi(v.c_str()), 0, 2); }   // burst view: result page
             else if (k == "mapsdlg") { mapsDlgOpen = true; }
+            else if (k == "aqcal") {
+                // audio calibration wizard (tests): "aqcal open|issi <n>|device <t>|profile <p>|start|next|skip|repeat|sel <i>|redo <i>|save|csv|close|state"
+                if (v == "state") { return aqCalState(); }
+                std::lock_guard<std::mutex> lk(aqReqMtx);
+                aqReqs.push_back(v);
+            }
             else if (k == "gpsdlg") { gpsDlgOpen = true; }   // GPS receiver dialog (screenshots)
             else if (k == "sitedlg") { siteDlgOpen = true; }   // cell site dialog (screenshots)
             else if (k == "ping") { pingCfg.on = (v == "1"); pei.setPing(pingCfg); }
@@ -5271,6 +5278,8 @@ private:
                     if (softkey(instViewName(v), std::string("view") + std::to_string(v), (instView == v && instPage == 0) ? 1 : 0, nullptr, false)) { instView = v; instPage = 0; saveInstConfig(); }
                 }
             }
+            // calibration wizard: its own keys instead of the softkeys of the view
+            if (instView == IV_AUDIO && instPage == 0 && aqWiz.active()) { aqWizSoftkeys(); break; }
             softGroup("SOFTKEYS");
             // statistics, events, CSV log and report are those of the cell (TMO)
             if (softkey("Reset statistics", "reset")) { if (m17Op) { m17Rx.clear(); } else if (dmoOp) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
@@ -5308,6 +5317,7 @@ private:
                 break;
             case IV_AUDIO:
                 if (softkey("Clear talkers", "aqclear")) { aqLive.resetAll(); }
+                if (softkey("Calibrate", "aqcal")) { aqWizOpen(); }
                 break;
             case IV_M17MAP:
                 if (softkey("Fit map", "m17fit")) { m17Map.requestFit(); }
@@ -9542,6 +9552,13 @@ private:
                 if (e.contains("issi") && e.contains("type") && e["type"].is_string()) { aqLive.deviceOf[(uint32_t)e["issi"]] = e["type"].get<std::string>(); }
             }
         }
+        aqCals.clear();
+        if (a.contains("calibrations") && a["calibrations"].is_array()) {
+            for (auto& e : a["calibrations"]) {
+                audio_quality::Calibration c;
+                if (aqCalFromJson(e, c)) { aqCals.push_back(c); }
+            }
+        }
     }
     void saveAqConfig() {
         config.acquire();
@@ -9556,6 +9573,9 @@ private:
             json j; j["issi"] = d.first; j["type"] = d.second; arr.push_back(j);
         }
         a["devices"] = arr;
+        json cals = json::array();
+        for (const auto& c : aqCals) { cals.push_back(aqCalJson(c)); }
+        a["calibrations"] = cals;
         config.release(true);
     }
     // DMO transmitter measurements: one line per measured DM burst in <log>_dmo.csv
@@ -9615,6 +9635,8 @@ private:
             if (lp.size() > 4) { csv = lp.substr(0, lp.size() - 4) + "_audio_quality.csv"; }
         }
         aqLive.update(t, play.valid, play.ts, play.group, play.individual, play.talker, clear, csv);
+        aqCalRequests();
+        if (aqWiz.state == audio_quality::CalWizard::STEP) { aqWiz.onFinished(aqLive.finishedSeq(), aqLive.finishedTalker(), aqLive.finishedResult()); }
     }
     // a station as "ISSI call sign" or "ISSI" (call sign from the name lists)
     std::string issiText(uint32_t issi) {
@@ -9664,10 +9686,669 @@ private:
     }
 
     static constexpr int AQ_MAX_TALKERS = 8;
+    // ---------------- audio calibration (wizard in the view "Audio quality") ----------------
+    static constexpr size_t AQ_MAX_CALS = 100;
+    static std::string aqCalDate(time_t t) {
+        if (!t) { return "--"; }
+        struct tm lt;
+        isoLocalTm(t, lt);
+        char b[64];
+        snprintf(b, sizeof(b), "%02d.%02d.%04d %02d:%02d", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900, lt.tm_hour, lt.tm_min);
+        return b;
+    }
+    // reference of the live diagnosis: the calibration marked as reference, otherwise the newest
+    const audio_quality::Calibration* aqRefCal(uint32_t issi) const {
+        const audio_quality::Calibration* best = nullptr;
+        for (const auto& c : aqCals) {
+            if (c.issi != issi || !c.level(audio_quality::CAL_NORMAL)) { continue; }
+            if (c.ref) { return &c; }
+            if (!best || c.at > best->at) { best = &c; }
+        }
+        return best;
+    }
+    static json aqResJson(const audio_quality::TxResult& r) {
+        json j = json::object();
+        auto put = [&](const char* k, double v) { if (!std::isnan(v)) { j[k] = v; } };
+        put("dur", r.durationS); put("good", r.goodS); put("bad", r.badFramePct); put("speech", r.speechS);
+        j["noSpeech"] = r.noSpeech; j["normative"] = r.levelNormative; j["floor"] = r.nearCodecFloor;
+        put("dbov", r.levelDbov); put("dbm0", r.levelDbm0); put("dev", r.deviationDb); put("peak", r.peakDbov); put("crest", r.crestDb);
+        put("noise", r.noiseDbov); put("snr", r.snrDb); put("digsil", r.digitalSilencePct);
+        j["onsets"] = r.onsets; j["hard"] = r.hardOnsets;
+        put("overshoot", r.onsetOvershootDb); put("rise", r.pauseRiseDb); put("spread", r.levelSpreadDb); put("plosives", r.plosivesPerMin);
+        put("bass", r.bassDevDb); put("treble", r.trebleDevDb);
+        json bd = json::array();
+        for (double v : r.bandDevDb) { if (std::isnan(v)) { bd.push_back(nullptr); } else { bd.push_back(v); } }
+        j["bands"] = bd;
+        return j;
+    }
+    static audio_quality::TxResult aqResFromJson(const json& j) {
+        audio_quality::TxResult r;
+        auto get = [&](const char* k) { return (j.contains(k) && j[k].is_number()) ? j[k].get<double>() : NAN; };
+        auto flag = [&](const char* k) { return j.contains(k) && j[k].is_boolean() && j[k].get<bool>(); };
+        r.durationS = get("dur"); r.goodS = get("good"); r.badFramePct = get("bad"); r.speechS = get("speech");
+        r.noSpeech = flag("noSpeech"); r.levelNormative = flag("normative"); r.nearCodecFloor = flag("floor");
+        r.levelDbov = get("dbov"); r.levelDbm0 = get("dbm0"); r.deviationDb = get("dev"); r.peakDbov = get("peak"); r.crestDb = get("crest");
+        r.noiseDbov = get("noise"); r.snrDb = get("snr"); r.digitalSilencePct = get("digsil");
+        r.onsets = j.contains("onsets") && j["onsets"].is_number() ? j["onsets"].get<int>() : 0;
+        r.hardOnsets = j.contains("hard") && j["hard"].is_number() ? j["hard"].get<int>() : 0;
+        r.onsetOvershootDb = get("overshoot"); r.pauseRiseDb = get("rise"); r.levelSpreadDb = get("spread"); r.plosivesPerMin = get("plosives");
+        r.bassDevDb = get("bass"); r.trebleDevDb = get("treble");
+        for (int i = 0; i < audio_quality::TxResult::NBANDS; i++) {
+            r.bandDevDb[i] = (j.contains("bands") && j["bands"].is_array() && i < (int)j["bands"].size() && j["bands"][i].is_number()) ? j["bands"][i].get<double>() : NAN;
+        }
+        return r;
+    }
+    static json aqCalJson(const audio_quality::Calibration& c) {
+        json j;
+        j["issi"] = c.issi; j["device"] = c.device; j["profile"] = c.profile; j["at"] = (int64_t)c.at; j["ref"] = c.ref;
+        json st = json::array();
+        for (int i = 0; i < audio_quality::CAL_STEPS; i++) {
+            json s;
+            s["done"] = c.s[i].done; s["skipped"] = c.s[i].skipped; s["at"] = (int64_t)c.s[i].at;
+            if (c.s[i].done) { s["r"] = aqResJson(c.s[i].r); }
+            st.push_back(s);
+        }
+        j["steps"] = st;
+        return j;
+    }
+    static bool aqCalFromJson(const json& j, audio_quality::Calibration& c) {
+        if (!j.is_object() || !j.contains("issi") || !j["issi"].is_number() || !j.contains("steps") || !j["steps"].is_array()) { return false; }
+        c = audio_quality::Calibration();
+        c.issi = j["issi"].get<uint32_t>();
+        if (j.contains("device") && j["device"].is_string()) { c.device = j["device"].get<std::string>(); }
+        if (j.contains("profile") && j["profile"].is_string()) { c.profile = j["profile"].get<std::string>(); }
+        if (j.contains("at") && j["at"].is_number()) { c.at = (time_t)j["at"].get<int64_t>(); }
+        c.ref = j.contains("ref") && j["ref"].is_boolean() && j["ref"].get<bool>();
+        for (int i = 0; i < audio_quality::CAL_STEPS && i < (int)j["steps"].size(); i++) {
+            const json& s = j["steps"][i];
+            if (!s.is_object()) { continue; }
+            c.s[i].done = s.contains("done") && s["done"].is_boolean() && s["done"].get<bool>() && s.contains("r");
+            c.s[i].skipped = s.contains("skipped") && s["skipped"].is_boolean() && s["skipped"].get<bool>();
+            if (s.contains("at") && s["at"].is_number()) { c.s[i].at = (time_t)s["at"].get<int64_t>(); }
+            if (c.s[i].done) { c.s[i].r = aqResFromJson(s["r"]); }
+        }
+        return true;
+    }
+
+    void aqWizOpen() {
+        aqWiz.open(std::string());
+        aqWizSel = -1;
+        instMode = IM_MEASURE;
+        instView = IV_AUDIO;
+        instPage = 0;
+    }
+    void aqWizStart() {
+        // the rating must run: the wizard takes its transmissions
+        if (!aqLive.enabled()) { aqLive.setEnabled(true); saveAqConfig(); }
+        if (!aqWiz.autoIssi && aqWiz.cal.device.empty()) { aqWiz.cal.device = aqLive.device(aqWiz.issiEntered); }
+        aqWiz.begin(aqLive.finishedSeq());
+        aqWizSel = -1;
+    }
+    void aqWizSave() {
+        audio_quality::Calibration c = aqWiz.cal;
+        if (c.issi == 0) { return; }
+        if (c.device.empty()) { c.device = aqLive.device(c.issi); }
+        c.ref = true;
+        for (auto& o : aqCals) { if (o.issi == c.issi) { o.ref = false; } }
+        aqCals.push_back(c);
+        while (aqCals.size() > AQ_MAX_CALS) { aqCals.erase(aqCals.begin()); }
+        if (!c.device.empty()) { aqLive.deviceOf[c.issi] = c.device; }
+        saveAqConfig();
+        aqWiz.close();
+    }
+    void aqWizCsv() {
+        using namespace audio_quality;
+        const Calibration& c = aqWiz.cal;
+        std::string dir = logFolder.expandString(logFolder.path);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        struct tm lt;
+        isoLocalTm(c.at ? c.at : time(nullptr), lt);
+        char fn[96];
+        snprintf(fn, sizeof(fn), "audio_calibration_%u_%04d-%02d-%02d_%02d-%02d-%02d.csv", c.issi, lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+        std::string path = (std::filesystem::path(dir) / fn).string();
+        FILE* f = fopen(path.c_str(), "wb");
+        if (!f) { meas.addEvent("Audio calibration: " + path); return; }
+        std::string prof = c.profile;
+        for (char& ch : prof) { if (ch == ';' || ch == '\n' || ch == '\r') { ch = ' '; } }
+        fprintf(f, "step;profile;%s\n", Live::csvHeader().c_str());
+        for (int i = 0; i < CAL_STEPS; i++) {
+            if (!c.s[i].done) { continue; }
+            fprintf(f, "%s;%s;%s\n", calStepInfo(i).csvName, prof.c_str(), Live::csvLine(c.s[i].at, 0, 0, c.issi, c.device, c.s[i].r).c_str());
+        }
+        fclose(f);
+        setFileNotice("Calibration saved:", path);
+    }
+    // requests of "inst aqcal ..." (tests, screenshots), done in the GUI thread
+    void aqCalRequests() {
+        std::vector<std::string> rq;
+        {
+            std::lock_guard<std::mutex> lk(aqReqMtx);
+            rq.swap(aqReqs);
+        }
+        for (const std::string& q : rq) {
+            std::string k = q.substr(0, q.find(' '));
+            std::string v = q.find(' ') == std::string::npos ? "" : q.substr(q.find(' ') + 1);
+            if (k == "open") { aqWizOpen(); }
+            else if (k == "issi") { aqWiz.autoIssi = v.empty() || v == "auto"; aqWiz.issiEntered = (uint32_t)atol(v.c_str()); }
+            else if (k == "device") { aqWiz.cal.device = v; }
+            else if (k == "profile") { aqWiz.cal.profile = v; }
+            else if (k == "start") { aqWizStart(); }
+            else if (k == "next") { aqWiz.next(); }
+            else if (k == "skip") { aqWiz.skip(); }
+            else if (k == "repeat") { aqWiz.repeat(); }
+            else if (k == "sel") { aqWizSel = atoi(v.c_str()); }
+            else if (k == "redo") { aqWiz.repeatFromResult(atoi(v.c_str())); aqWizSel = -1; }
+            else if (k == "save") { aqWizSave(); }
+            else if (k == "csv") { aqWizCsv(); }
+            else if (k == "close") { aqWiz.close(); }
+        }
+    }
+    std::string aqCalState() {
+        char b[256];
+        snprintf(b, sizeof(b), "{\"state\": %d, \"step\": %d, \"issi\": %u, \"valid\": %s, \"saved\": %zu, \"status\": \"", (int)aqWiz.state, aqWiz.step, aqWiz.cal.issi,
+                 aqWiz.stepValid() ? "true" : "false", aqCals.size());
+        std::string st = aqWiz.status;
+        for (auto& c : st) { if (c == '"' || c == '\\' || (unsigned char)c < 0x20) { c = '_'; } }
+        return std::string(b) + st + "\"}";
+    }
+
+    void aqWizSoftkeys() {
+        using audio_quality::CalWizard;
+        using audio_quality::CAL_STEPS;
+        softGroup("CALIBRATION");
+        switch (aqWiz.state) {
+        case CalWizard::SETUP:
+            ImGui::BeginDisabled(!aqWiz.autoIssi && aqWiz.issiEntered == 0);
+            if (softkey("Start", "aqcstart", 1, nullptr, false)) { aqWizStart(); }
+            ImGui::EndDisabled();
+            softTip("Enter the ISSI or choose \"next talker\".");
+            if (softkey("Cancel", "aqccancel")) { aqWiz.close(); }
+            break;
+        case CalWizard::STEP: {
+            if (softkey("Cancel", "aqccancel")) { aqWiz.close(); }
+            ImGui::BeginDisabled(!aqWiz.cal.s[aqWiz.step].done && aqWiz.status.empty());
+            if (softkey("Repeat", "aqcrep")) { aqWiz.repeat(); }
+            ImGui::EndDisabled();
+            bool last = aqWiz.returnToResult || aqWiz.step == CAL_STEPS - 1;
+            ImGui::BeginDisabled(!aqWiz.stepValid());
+            if (softkey(last ? "Result" : "Next", "aqcnext", aqWiz.stepValid() ? 1 : 0, nullptr, false)) { aqWiz.next(); }
+            ImGui::EndDisabled();
+            softTip("Available once the step is valid.");
+            if (softkey("Skip", "aqcskip")) { aqWiz.skip(); }
+            break;
+        }
+        case CalWizard::RESULT:
+            ImGui::BeginDisabled(aqWiz.cal.issi == 0);
+            if (softkey("Save", "aqcsave", 1, nullptr, false)) { aqWizSave(); }
+            ImGui::EndDisabled();
+            if (softkey("Discard", "aqcdisc")) { aqWiz.close(); }
+            ImGui::BeginDisabled(aqWizSel < 0);
+            if (softkey("Repeat step", "aqcrstep")) { aqWiz.repeatFromResult(aqWizSel); aqWizSel = -1; }
+            ImGui::EndDisabled();
+            softTip("Click a step in the table first.");
+            ImGui::BeginDisabled(aqWiz.cal.issi == 0);
+            if (softkey("Save CSV", "aqccsv")) { aqWizCsv(); }
+            ImGui::EndDisabled();
+            break;
+        default: break;
+        }
+    }
+
+    static ImVec4 aqSevColor(int sev) {
+        return sev == 1 ? tc::good() : sev == 2 ? tc::warn() : sev == 3 ? tc::bad() : sev == 4 ? tc::val() : tc::grey();
+    }
+    // saved calibrations (issi 0: all), newest first; fresh: the unsaved one of the result page
+    void aqCalTable(uint32_t issi, float w, const audio_quality::Calibration* fresh) {
+        using namespace audio_quality;
+        std::vector<int> idx;
+        for (int i = (int)aqCals.size() - 1; i >= 0; i--) { if (!issi || aqCals[i].issi == issi) { idx.push_back(i); } }
+        if (idx.empty() && !fresh) {
+            ImGui::TextDisabled("%s", ui_text::T(issi ? "none for this ISSI yet" : "none yet"));
+            return;
+        }
+        int del = -1;
+        if (ImGui::BeginTable(CONCAT("##_aqw_cals_", name), 9, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg, ImVec2(w, 0))) {
+            ImGui::TableSetupColumn(ui_text::T("Date"));
+            ImGui::TableSetupColumn("ISSI");
+            ImGui::TableSetupColumn(ui_text::T("Profile"));
+            ImGui::TableSetupColumn(ui_text::T("Device"));
+            ImGui::TableSetupColumn(ui_text::T("normal dev."));
+            ImGui::TableSetupColumn(ui_text::T("Spread"));
+            ImGui::TableSetupColumn("AGC");
+            ImGui::TableSetupColumn(ui_text::T("Treble"));
+            ImGui::TableSetupColumn(ui_text::T("Reference"));
+            ImGui::TableHeadersRow();
+            auto row = [&](const Calibration& c, int i) {
+                CalEval e = evaluate(c);
+                const TxResult* n = c.level(CAL_NORMAL);
+                const Calibration* rc = aqRefCal(c.issi);
+                bool isRef = i >= 0 && rc == &aqCals[i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                std::string lbl = aqCalDate(c.at) + "##_aqw_cal_" + std::to_string(i) + name;
+                if (i < 0) { ImGui::TextColored(tc::val(), "%s", aqCalDate(c.at).c_str()); }
+                else if (ImGui::Selectable(lbl.c_str(), isRef, ImGuiSelectableFlags_SpanAllColumns)) {
+                    for (auto& o : aqCals) { if (o.issi == c.issi) { o.ref = false; } }
+                    aqCals[i].ref = true;
+                    saveAqConfig();
+                }
+                if (i >= 0 && ImGui::BeginPopupContextItem((std::string("##_aqw_calctx_") + std::to_string(i) + name).c_str())) {
+                    if (ImGui::MenuItem(ui_text::T("Use as reference"))) {
+                        for (auto& o : aqCals) { if (o.issi == c.issi) { o.ref = false; } }
+                        aqCals[i].ref = true;
+                        saveAqConfig();
+                    }
+                    if (ImGui::MenuItem(ui_text::T("Delete this calibration"))) { del = i; }
+                    ImGui::EndPopup();
+                }
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%u", c.issi);
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", c.profile.empty() ? "--" : c.profile.c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", c.device.empty() ? ui_text::T("general") : c.device.c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(n ? aqDevColor(n->deviationDb) : tc::grey(), "%s", n ? aqFmt(n->deviationDb, "%+.1f dB").c_str() : "--");
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", aqFmt(e.spreadDb, "%.1f dB").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", e.agc < 0 ? "--" : ui_text::T(e.agc ? "yes" : "no"));
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", n ? aqFmt(n->trebleDevDb, "%+.1f dB").c_str() : "--");
+                ImGui::TableNextColumn();
+                if (i < 0) { ImGui::TextColored(tc::good(), "%s", ui_text::T("new")); }
+                else { ImGui::TextColored(isRef ? tc::good() : tc::grey(), "%s", isRef ? ui_text::T("reference") : "--"); }
+            };
+            if (fresh) { row(*fresh, -1); }
+            for (int i : idx) { row(aqCals[i], i); }
+            ImGui::EndTable();
+        }
+        if (del >= 0) { aqCals.erase(aqCals.begin() + del); saveAqConfig(); }
+    }
+
+    void drawAqWizard(float w) {
+        using namespace audio_quality;
+        const CalWizard& z = aqWiz;
+        std::string who;
+        {
+            uint32_t is = z.cal.issi ? z.cal.issi : (z.autoIssi ? 0 : z.issiEntered);
+            std::string dv = (z.cal.device.empty() && is) ? aqLive.device(is) : z.cal.device;
+            who = is ? "ISSI " + aqTalkerName(is) : std::string(ui_text::T("ISSI: next talker"));
+            if (!dv.empty()) { who += " (" + dv + ")"; }
+            if (!z.cal.profile.empty()) { who += std::string("  ") + ui_text::T("profile") + " \"" + z.cal.profile + "\""; }
+        }
+        // the page scrolls inside only when it does not fit (small windows)
+        ImGui::BeginChild(CONCAT("##_aqw_", name), ImVec2(w, ImGui::GetContentRegionAvail().y), false);
+        float cw = ImGui::GetContentRegionAvail().x;
+        if (z.state == CalWizard::SETUP) { aqWizSetup(cw); }
+        else if (z.state == CalWizard::STEP) { aqWizStep(cw, who); }
+        else { aqWizResult(cw, who); }
+        ImGui::EndChild();
+    }
+
+    void aqWizSetup(float w) {
+        using namespace audio_quality;
+        CalWizard& z = aqWiz;
+        const float em = ImGui::GetFontSize();
+        char b[160];
+        snprintf(b, sizeof(b), ui_text::T("step %d of %d"), 0, (int)CAL_STEPS);
+        instHeader(ui_text::T("Audio calibration: setup"), w, b);
+        ImGui::Spacing();
+        if (!ImGui::BeginTable(CONCAT("##_aqw_setup_", name), 2, ImGuiTableFlags_SizingStretchSame)) { return; }
+        ImGui::TableNextColumn();
+        float lw = ImGui::GetContentRegionAvail().x;
+        float labW = em * 11.0f;
+        instHeader(ui_text::T("Radio"), lw);
+        auto label = [&](const char* t) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", ui_text::T(t));
+            ImGui::SameLine(labW);
+        };
+        auto note = [&](const std::string& t) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + labW);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + lw - labW);
+            ImGui::TextDisabled("%s", t.c_str());
+            ImGui::PopTextWrapPos();
+        };
+        label("ISSI");
+        if (ImGui::RadioButton(ui_text::L("Next talker", "_aqw_auto_" + name).c_str(), z.autoIssi)) { z.autoIssi = true; }
+        ImGui::SameLine();
+        if (ImGui::RadioButton(ui_text::L("Enter", "_aqw_man_" + name).c_str(), !z.autoIssi)) { z.autoIssi = false; }
+        if (z.autoIssi) { note(ui_text::T("taken from the first transmission with speech")); }
+        else {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + labW);
+            char ib[16];
+            snprintf(ib, sizeof(ib), "%s", z.issiEntered ? std::to_string(z.issiEntered).c_str() : "");
+            ImGui::SetNextItemWidth(em * 8.0f);
+            if (ImGui::InputTextWithHint(CONCAT("##_aqw_issi_", name), "ISSI", ib, sizeof(ib), ImGuiInputTextFlags_CharsDecimal)) {
+                long v = atol(ib);
+                z.issiEntered = (v > 0 && v < 0xFFFFFF) ? (uint32_t)v : 0;
+            }
+        }
+        label("Device type");
+        {
+            std::string cur = z.cal.device;
+            if (cur.empty() && !z.autoIssi && z.issiEntered) { cur = aqLive.device(z.issiEntered); }
+            char buf[40];
+            snprintf(buf, sizeof(buf), "%s", cur.c_str());
+            ImGui::SetNextItemWidth(em * 10.0f);
+            if (ImGui::InputText(CONCAT("##_aqw_dev_", name), buf, sizeof(buf))) { z.cal.device = buf; }
+            ImGui::SameLine(0, 0);
+            if (ImGui::BeginCombo(CONCAT("##_aqw_devl_", name), "", ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge)) {
+                if (ImGui::Selectable(ui_text::T("general"), cur.empty())) { z.cal.device.clear(); }
+                for (const auto& d : deviceTypes()) { if (ImGui::Selectable(d.name, cur == d.name)) { z.cal.device = d.name; } }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            int bs = deviceBasis(cur);
+            ImGui::TextColored(bs == BASIS_MEASURED ? tc::good() : bs == BASIS_MANUAL ? tc::warn() : tc::grey(), "%s", ui_text::T(aqBasisText(bs)));
+        }
+        label("Audio profile (name)");
+        {
+            char buf[40];
+            snprintf(buf, sizeof(buf), "%s", z.cal.profile.c_str());
+            ImGui::SetNextItemWidth(em * 10.0f);
+            if (ImGui::InputText(CONCAT("##_aqw_prof_", name), buf, sizeof(buf))) { z.cal.profile = buf; }
+        }
+        note(ui_text::T("free text, as in the codeplug; only to tell the calibrations apart"));
+        ImGui::Spacing();
+        instHeader(ui_text::T("Preparation"), lw);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + lw);
+        ImGui::TextUnformatted(ui_text::T("- Choose a talk group without network bridging (e.g. a local test group); the call must be unencrypted and is played by the analyzer."));
+        ImGui::TextUnformatted(ui_text::T("- Stable reception: a transmission with 5 % bad frames or more is not used."));
+        ImGui::TextUnformatted(ui_text::T("- Quiet room; microphone at the top of the radio, free, not covered."));
+        ImGui::TextUnformatted(ui_text::T("- Every step needs at least 10 s of speech (TS 100 392-16, 7.7.2), i.e. read for about 15-20 s."));
+        ImGui::TextUnformatted(ui_text::T("- Read the same text each time. About 4 minutes in total."));
+        ImGui::PopTextWrapPos();
+
+        ImGui::TableNextColumn();
+        float rw = ImGui::GetContentRegionAvail().x;
+        instHeader(ui_text::T("Procedure"), rw, ui_text::T("one PTT per step"));
+        if (ImGui::BeginTable(CONCAT("##_aqw_proc_", name), 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg, ImVec2(rw, 0))) {
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            for (int i = 0; i < CAL_STEPS; i++) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%d", i + 1);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(ui_text::T(calStepInfo(i).title));
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", calStepInfo(i).distance);
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        uint32_t fi = z.autoIssi ? 0 : z.issiEntered;
+        instHeader(ui_text::T(fi ? "Earlier calibrations of this radio" : "Saved calibrations"), rw, ui_text::T("click: reference, right-click: delete"));
+        aqCalTable(fi, rw, nullptr);
+        ImGui::Spacing();
+        instHeader(ui_text::T("Result"), rw);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + rw);
+        ImGui::TextUnformatted(ui_text::T("Level, drop with distance, loud and soft, pauses, background noise and tone. From them a recommendation in direction and dB (e.g. \"microphone gain about +7 dB\"). The program does not know the codeplug steps of a radio: choose the matching value in the programming software yourself. The calibration is saved per ISSI; the live diagnosis then also compares with it."));
+        ImGui::PopTextWrapPos();
+        ImGui::EndTable();
+    }
+
+    void aqWizStep(float w, const std::string& who) {
+        using namespace audio_quality;
+        CalWizard& z = aqWiz;
+        const float em = ImGui::GetFontSize();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        char b[256];
+        const int st = z.step;
+        snprintf(b, sizeof(b), ui_text::T("Audio calibration: step %d of %d"), st + 1, (int)CAL_STEPS);
+        instHeader(b, w, who.c_str());
+        ImGui::Spacing();
+        if (!ImGui::BeginTable(CONCAT("##_aqw_step_", name), 2, ImGuiTableFlags_SizingFixedFit)) { return; }
+        float lw = (std::min)(em * 21.0f, w * 0.32f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, lw);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextColumn();
+        // steps with their state
+        {
+            const bool live = aqLive.isActive();
+            for (int i = 0; i < CAL_STEPS; i++) {
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                float rh = ImGui::GetFrameHeight() * 1.2f;
+                bool cur = i == st;
+                dl->AddRectFilled(p, ImVec2(p.x + lw, p.y + rh), ImGui::GetColorU32(cur ? ImGuiCol_ButtonActive : ImGuiCol_FrameBg), 2.0f);
+                const CalStep& cs = z.cal.s[i];
+                ImVec4 nc = cs.done ? tc::good() : (cur ? tc::val() : tc::grey());
+                float ty = p.y + (rh - em) * 0.5f;
+                char nb[8]; snprintf(nb, sizeof(nb), "%d", i + 1);
+                dl->AddText(ImVec2(p.x + em * 0.5f, ty), ImGui::GetColorU32(nc), nb);
+                // the long title when it fits beside the value, otherwise the short one
+                const char* ttl = ui_text::T(calStepInfo(i).title);
+                if (em * 1.6f + ImGui::CalcTextSize(ttl).x + ImGui::CalcTextSize("-00.0 dBm0").x + em * 1.5f > lw) { ttl = ui_text::T(calStepInfo(i).shortTitle); }
+                dl->AddText(ImVec2(p.x + em * 1.6f, ty), ImGui::GetColorU32(ImGuiCol_Text), ttl);
+                std::string rt;
+                ImVec4 rc = tc::val();
+                if (cs.done) {
+                    if (i == CAL_SILENT) { rt = aqFmt(cs.r.digitalSilencePct, ui_text::T("%.0f %% silence")); }
+                    else { rt = aqFmt(cs.r.levelDbm0, "%.1f dBm0"); }
+                }
+                else if (cs.skipped) { rt = ui_text::T("skipped"); rc = tc::grey(); }
+                else if (cur) { rt = ui_text::T(live ? "running" : "waiting"); rc = tc::grey(); }
+                if (!rt.empty()) {
+                    float tw_ = ImGui::CalcTextSize(rt.c_str()).x;
+                    dl->AddText(ImVec2(p.x + lw - tw_ - em * 0.5f, ty), ImGui::GetColorU32(rc), rt.c_str());
+                }
+                ImGui::Dummy(ImVec2(lw, rh + 2.0f));
+            }
+            ImGui::Spacing();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + lw);
+            ImGui::TextDisabled("%s", ui_text::T("A step is valid with at least 10 s of speech, less than 5 % bad frames, the same ISSI and an unencrypted call. Then \"Next\" leads to the next step."));
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::TableNextColumn();
+        float cw = ImGui::GetContentRegionAvail().x;
+        const CalStepInfo& info = calStepInfo(st);
+        ImGui::PushFont(style::valueFont);
+        ImGui::TextUnformatted(ui_text::T(info.title));
+        ImGui::PopFont();
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cw);
+        ImGui::TextUnformatted(ui_text::T(info.instruction));
+        ImGui::PopTextWrapPos();
+        if (st != CAL_SILENT) {
+            // reading text in a box
+            ImGui::Spacing();
+            const char* txt = ui_text::T(calReadingText());
+            float wrapW = cw - em * 2.0f;
+            ImVec2 ts = ImGui::CalcTextSize(txt, nullptr, false, wrapW);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float bh = ts.y + em;
+            dl->AddRectFilled(p, ImVec2(p.x + cw, p.y + bh), ImGui::GetColorU32(ImGuiCol_FrameBg), 2.0f);
+            dl->AddRectFilled(p, ImVec2(p.x + 3.0f, p.y + bh), ImGui::GetColorU32(ImGuiCol_ButtonActive));
+            ImGui::SetCursorScreenPos(ImVec2(p.x + em, p.y + em * 0.5f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
+            ImGui::TextUnformatted(txt);
+            ImGui::PopTextWrapPos();
+            ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + bh));
+            ImGui::Dummy(ImVec2(cw, 2.0f));
+        }
+        ImGui::Spacing();
+        // the running transmission (if it is from the radio) or the last result of this step
+        const bool live = aqLive.isActive();
+        const uint32_t lt = aqLive.curTalkerIssi();
+        const bool ours = live && (z.cal.issi == 0 || lt == 0 || lt == z.cal.issi);
+        const TxResult* r = nullptr;
+        if (ours) { r = &aqLive.current(); }
+        else if (z.cal.s[st].done) { r = &z.cal.s[st].r; }
+        else if (!z.status.empty() && aqLive.finishedSeq() == z.seenSeq && (z.cal.issi == 0 || aqLive.finishedTalker() == z.cal.issi)) { r = &aqLive.finishedResult(); }
+        std::string right;
+        if (live) {
+            if (aqLive.curGroupSsi() && !aqLive.curIsIndividual()) { snprintf(b, sizeof(b), "%s  %s %u  ", tsText(aqLive.curTimeslot()).c_str(), ui_text::T("Group"), aqLive.curGroupSsi()); }
+            else { snprintf(b, sizeof(b), "%s  ", tsText(aqLive.curTimeslot()).c_str()); }
+            right = b;
+            right += playClock(aqLive.current().durationS);
+            snprintf(b, sizeof(b), "  BFI %.0f %%", aqLive.current().badFramePct);
+            right += b;
+        }
+        instHeader(ui_text::T("Recording"), cw, right.empty() ? nullptr : right.c_str());
+        {
+            std::string s;
+            ImVec4 c = tc::grey();
+            if (live && !ours) { snprintf(b, sizeof(b), ui_text::T("Transmission of %s: not used (another ISSI)."), aqTalkerName(lt).c_str()); s = b; }
+            else if (live) { s = ui_text::T("Recording"); c = tc::good(); }
+            else if (!z.status.empty()) { s = z.status; c = aqSevColor(z.statusSev == 4 ? 0 : z.statusSev); }
+            else if (z.cal.issi) { snprintf(b, sizeof(b), ui_text::T("Waiting for PTT of %s"), aqTalkerName(z.cal.issi).c_str()); s = b; }
+            else { s = ui_text::T("Waiting for PTT of the radio"); }
+            ImGui::TextColored(c, "%s", s.c_str());
+            // progress: speech (silent step: duration) against the 10 s needed
+            double have = r ? (st == CAL_SILENT ? r->durationS : r->speechS) : 0.0;
+            double need = st == CAL_SILENT ? 10.0 : MIN_SPEECH_S_NORMATIVE;
+            ImGui::SameLine();
+            snprintf(b, sizeof(b), ui_text::T(st == CAL_SILENT ? "%.1f s of %.0f s" : "speech %.1f s of %.0f s"), have, need);
+            ImGui::TextColored(tc::val(), "%s", b);
+            ImVec4 pc = have >= need ? tc::good() : tc::val();
+            pc.w = 0.8f;
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, pc);
+            ImGui::ProgressBar((float)std::clamp(have / need, 0.0, 1.0), ImVec2(cw, em * 0.7f), "");
+            ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+        const TxResult* n = z.cal.level(CAL_NORMAL);
+        std::string mt = ui_text::T("Active speech level (ITU-T P.56 method B), nominal -20 dBm0 +-4 dB (TS 100 392-16, 7.4)");
+        if (n && st != CAL_NORMAL) { mt += std::string("; ") + ui_text::T("cyan: step \"normal\""); }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + cw);
+        ImGui::TextDisabled("%s", mt.c_str());
+        ImGui::PopTextWrapPos();
+        {
+            double lvl = r ? r->levelDbm0 : NAN;
+            if (ours && std::isnan(lvl)) { double lv = aqLive.liveLevelDbov(); if (!std::isnan(lv)) { lvl = lv - DBM0_TO_DBOV; } }
+            aqMeter(cw, ours ? aqLive.lastFrameDbov() : NAN, lvl, (n && st != CAL_NORMAL) ? n->levelDbm0 : NAN);
+        }
+        if (ImGui::BeginTable(CONCAT("##_aqw_vals_", name), cw < em * 36.0f ? 2 : 4, ImGuiTableFlags_SizingStretchSame, ImVec2(cw, 0))) {
+            auto cell = [&](const char* lbl, const std::string& v, ImVec4 c, const std::string& extra = std::string(), ImVec4 ec = ImVec4()) {
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%s", ui_text::T(lbl));
+                ImGui::TextColored(c, "%s", v.c_str());
+                if (!extra.empty()) { ImGui::SameLine(); ImGui::TextColored(ec, "%s", extra.c_str()); }
+            };
+            bool ns = !r || r->noSpeech || std::isnan(r->levelDbm0);
+            cell("Level", ns ? std::string("--") : aqFmt(r->levelDbm0, "%.1f dBm0"), tc::val(), ns ? std::string() : aqFmt(r->deviationDb, "%+.1f dB"), aqDevColor(ns ? NAN : r->deviationDb));
+            cell("Against normal", (ns || !n || st == CAL_NORMAL) ? std::string("--") : aqFmt(r->levelDbm0 - n->levelDbm0, "%+.1f dB"), tc::val());
+            cell("Peak", r ? aqFmt(r->peakDbov, "%.1f dBov") : std::string("--"), tc::val());
+            cell("Pause noise", r ? aqFmt(r->noiseDbov, "%.0f dBov") : std::string("--"), tc::val());
+            ImGui::EndTable();
+        }
+        ImGui::EndTable();
+    }
+
+    void aqWizResult(float w, const std::string& who) {
+        using namespace audio_quality;
+        const Calibration& c = aqWiz.cal;
+        const float em = ImGui::GetFontSize();
+        std::string right = who + "  " + aqCalDate(c.at);
+        instHeader(ui_text::T("Audio calibration: result"), w, right.c_str());
+        if (ImGui::BeginTable(CONCAT("##_aqw_res_", name), 8, ImGuiTableFlags_SizingStretchProp, ImVec2(w, 0))) {
+            // short headings and step names in narrow windows
+            const bool narrow = w < em * 62.0f;
+            const char* hd[8] = { "Step", "Level dBm0", "Dev. nominal", "Peak dBov", "Noise dBov", "Speech to noise", "Silence in pauses", "Speech" };
+            const char* hs[8] = { "Step", "dBm0", "Dev.", "Peak", "Noise level", "S/N", "Silence", "Speech" };
+            for (int k = 0; k < 8; k++) { ImGui::TableSetupColumn(ui_text::T(narrow ? hs[k] : hd[k])); }
+            ImGui::TableHeadersRow();
+            for (int i = 0; i < CAL_STEPS; i++) {
+                const CalStep& s = c.s[i];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                std::string lbl = std::to_string(i + 1) + " " + ui_text::T(narrow ? calStepInfo(i).shortTitle : calStepInfo(i).title) + "##_aqw_rs_" + std::to_string(i) + name;
+                if (ImGui::Selectable(lbl.c_str(), aqWizSel == i, ImGuiSelectableFlags_SpanAllColumns)) { aqWizSel = aqWizSel == i ? -1 : i; }
+                if (!s.done) {
+                    ImGui::TableNextColumn();
+                    ImGui::TextDisabled("%s", ui_text::T(s.skipped ? "skipped" : "--"));
+                    for (int k = 0; k < 6; k++) { ImGui::TableNextColumn(); }
+                    continue;
+                }
+                const TxResult& r = s.r;
+                bool ns = r.noSpeech || std::isnan(r.levelDbm0);
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", ns ? "--" : aqFmt(r.levelDbm0, "%.1f").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(aqDevColor(ns ? NAN : r.deviationDb), "%s", ns ? "--" : aqFmt(r.deviationDb, "%+.1f").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", aqFmt(r.peakDbov, "%.1f").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", aqFmt(r.noiseDbov, "%.0f").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", aqFmt(r.snrDb, "%.0f dB").c_str());
+                ImGui::TableNextColumn(); ImGui::TextColored(tc::val(), "%s", aqFmt(r.digitalSilencePct, "%.0f %%").c_str());
+                ImGui::TableNextColumn();
+                if (i == CAL_SILENT) { ImGui::TextColored(tc::val(), "%s", aqFmt(r.durationS, ui_text::T("%.1f s PTT")).c_str()); }
+                else { ImGui::TextColored(tc::val(), "%s", aqFmt(r.speechS, "%.1f s").c_str()); }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
+        ImGui::TextDisabled("%s", ui_text::T("Click a step and \"Repeat step\" to measure it again. Silence in pauses: in the silent step the share of all frames."));
+        ImGui::PopTextWrapPos();
+        CalEval e = evaluate(c);
+        ImGui::Spacing();
+        instHeader(ui_text::T("Findings"), w, ui_text::T("limits: level from the norm, the rest empirical (measurements 06.12.2026)"));
+        if (ImGui::BeginTable(CONCAT("##_aqw_find_", name), 2, ImGuiTableFlags_SizingFixedFit, ImVec2(w, 0))) {
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, em * 13.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch);
+            for (const CalFinding& f : e.findings) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn(); ImGui::TextDisabled("%s", ui_text::T(f.label.c_str()));
+                ImGui::TableNextColumn();
+                ImGui::TextColored(aqSevColor(f.sev), "%s", f.value.c_str());
+                if (!f.note.empty()) {
+                    ImGui::SameLine();
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextDisabled("%s", f.note.c_str());
+                    ImGui::PopTextWrapPos();
+                }
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        {
+            int bs = deviceBasis(c.device);
+            std::string rr = c.device.empty() ? std::string(ui_text::T("device type: general")) : c.device + ": " + ui_text::T(aqBasisText(bs));
+            instHeader(ui_text::T("Recommendation"), w, rr.c_str());
+        }
+        for (const CalAdvice& a : e.advice) {
+            ImGui::TextColored(aqSevColor(a.sev), "%s", "*");
+            ImGui::SameLine();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - em * 1.5f);
+            ImGui::TextUnformatted(a.text.c_str());
+            if (!a.detail.empty()) { ImGui::TextDisabled("%s", a.detail.c_str()); }
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::Spacing();
+        std::string eh = c.issi ? std::string(ui_text::T("Earlier calibrations of")) + " " + aqTalkerName(c.issi) : std::string(ui_text::T("Saved calibrations"));
+        instHeader(eh.c_str(), w, ui_text::T("click: reference, right-click: delete"));
+        aqCalTable(c.issi ? c.issi : 0xFFFFFFFFu, w, &c);
+    }
+
+    // level meter -50 ... 0 dBm0: nominal range shaded, short-term level (last 30 ms frame, dBov)
+    // as fill, P.56 level as marker; ref: a second marker (calibration: the step "normal")
+    void aqMeter(float w, double st, double lvl, double ref) {
+        using namespace audio_quality;
+        const float em = ImGui::GetFontSize();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        float lblW = ImGui::CalcTextSize("dBm0").x + em;
+        float x0 = ImGui::GetCursorScreenPos().x + em * 1.2f, y0 = ImGui::GetCursorScreenPos().y + 2.0f;
+        float bw = (std::max)(em * 10.0f, w - lblW - em * 2.4f), bh = em * 1.6f;
+        auto X = [&](double dbm0) { return x0 + (float)((std::clamp(dbm0, -50.0, 0.0) + 50.0) / 50.0) * bw; };
+        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), ImGui::GetColorU32(ImGuiCol_FrameBg));
+        ImVec4 nb = tc::good(); nb.w = 0.22f;
+        dl->AddRectFilled(ImVec2(X(NOMINAL_DBM0 - TOLERANCE_DB), y0), ImVec2(X(NOMINAL_DBM0 + TOLERANCE_DB), y0 + bh), ImGui::GetColorU32(nb));
+        if (!std::isnan(st) && st > DIGITAL_SILENCE_DBOV) {
+            ImVec4 fc = tc::good(); fc.w = 0.75f;
+            dl->AddRectFilled(ImVec2(x0, y0 + bh * 0.28f), ImVec2(X(st - DBM0_TO_DBOV), y0 + bh * 0.72f), ImGui::GetColorU32(fc));
+        }
+        if (!std::isnan(ref)) {
+            float xr = X(ref);
+            dl->AddRectFilled(ImVec2(xr - 1.0f, y0 - 2.0f), ImVec2(xr + 1.0f, y0 + bh + 2.0f), ImGui::GetColorU32(tc::cyan()));
+        }
+        if (!std::isnan(lvl)) {
+            float xm = X(lvl);
+            dl->AddRectFilled(ImVec2(xm - 2.0f, y0 - 3.0f), ImVec2(xm + 2.0f, y0 + bh + 3.0f), ImGui::GetColorU32(tc::val()));
+        }
+        for (int v = -50; v <= 0; v += 10) {
+            char t[8]; snprintf(t, sizeof(t), "%d", v);
+            float tw_ = ImGui::CalcTextSize(t).x;
+            dl->AddLine(ImVec2(X(v), y0 + bh), ImVec2(X(v), y0 + bh + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled));
+            dl->AddText(ImVec2(X(v) - tw_ * 0.5f, y0 + bh + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), t);
+        }
+        dl->AddText(ImVec2(x0 + bw + em * 0.5f, y0 + (bh - em) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "dBm0");
+        ImGui::Dummy(ImVec2(w, bh + em + 8.0f));
+    }
     void drawAudioQuality(float w) {
         using namespace audio_quality;
         const float em = ImGui::GetFontSize();
         ImDrawList* dl = ImGui::GetWindowDrawList();
+        if (aqWiz.active()) { drawAqWizard(w); return; }
         if (!aqLive.enabled()) {
             ImGui::Spacing();
             tw::TextDisabled("%s", ui_text::T("The audio quality rating is off (Settings > Audio quality)."));
@@ -9703,34 +10384,9 @@ private:
         const char* meterText = ui_text::T("Active speech level (ITU-T P.56 method B) against the nominal -20 dBm0 +-4 dB (ETSI TS 100 392-16, 7.4)");
         if (!compact) { tw::TextDisabled("%s", meterText); }
         {
-            // bar -50 ... 0 dBm0, nominal range shaded, short-term level (last 30 ms frame) as fill,
-            // P.56 level of the transmission as marker
-            float lblW = ImGui::CalcTextSize("dBm0").x + em;
-            float x0 = ImGui::GetCursorScreenPos().x + em * 1.2f, y0 = ImGui::GetCursorScreenPos().y + 2.0f;
-            float bw = (std::max)(em * 10.0f, w - lblW - em * 2.4f), bh = em * 1.6f;
-            auto X = [&](double dbm0) { return x0 + (float)((std::clamp(dbm0, -50.0, 0.0) + 50.0) / 50.0) * bw; };
-            dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), ImGui::GetColorU32(ImGuiCol_FrameBg));
-            ImVec4 nb = tc::good(); nb.w = 0.22f;
-            dl->AddRectFilled(ImVec2(X(NOMINAL_DBM0 - TOLERANCE_DB), y0), ImVec2(X(NOMINAL_DBM0 + TOLERANCE_DB), y0 + bh), ImGui::GetColorU32(nb));
-            double st = aqLive.lastFrameDbov();
-            if (live && !std::isnan(st) && st > DIGITAL_SILENCE_DBOV) {
-                ImVec4 fc = tc::good(); fc.w = 0.75f;
-                dl->AddRectFilled(ImVec2(x0, y0 + bh * 0.28f), ImVec2(X(st - DBM0_TO_DBOV), y0 + bh * 0.72f), ImGui::GetColorU32(fc));
-            }
             double lvl = r.levelDbm0;
             if (live && std::isnan(lvl)) { double lv = aqLive.liveLevelDbov(); if (!std::isnan(lv)) { lvl = lv - DBM0_TO_DBOV; } }
-            if (!std::isnan(lvl)) {
-                float xm = X(lvl);
-                dl->AddRectFilled(ImVec2(xm - 2.0f, y0 - 3.0f), ImVec2(xm + 2.0f, y0 + bh + 3.0f), ImGui::GetColorU32(tc::val()));
-            }
-            for (int v = -50; v <= 0; v += 10) {
-                char t[8]; snprintf(t, sizeof(t), "%d", v);
-                float tw_ = ImGui::CalcTextSize(t).x;
-                dl->AddLine(ImVec2(X(v), y0 + bh), ImVec2(X(v), y0 + bh + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled));
-                dl->AddText(ImVec2(X(v) - tw_ * 0.5f, y0 + bh + 3.0f), ImGui::GetColorU32(ImGuiCol_TextDisabled), t);
-            }
-            dl->AddText(ImVec2(x0 + bw + em * 0.5f, y0 + (bh - em) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "dBm0");
-            ImGui::Dummy(ImVec2(w, bh + em + 8.0f));
+            aqMeter(w, live ? aqLive.lastFrameDbov() : NAN, lvl, NAN);
             if (compact && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", meterText); }
         }
         // values
@@ -9981,12 +10637,24 @@ private:
             std::string ddev = aqLive.device(dTalker);
             int basis = deviceBasis(ddev);
             std::string right = ddev.empty() ? std::string(ui_text::T("device type: general")) : ddev + ": " + ui_text::T(aqBasisText(basis));
+            // with a calibration of the talker: the level line against it, and the tone against it
+            const Calibration* rc = aqRefCal(dTalker);
+            if (rc) {
+                right += std::string("  ") + ui_text::T("reference: calibration") + (rc->profile.empty() ? "" : " \"" + rc->profile + "\"") + " " + aqCalDate(rc->at).substr(0, 10);
+            }
             std::string left = std::string(ui_text::T("Diagnosis")) + " " + aqTalkerName(dTalker);
             if (dAt) { struct tm lt; isoLocalTm(dAt, lt); char b[64]; snprintf(b, sizeof(b), ", %s %02d:%02d", ui_text::T("transmission of"), lt.tm_hour, lt.tm_min); left += b; }
             else if (live) { left += std::string(", ") + ui_text::T("running transmission"); }
             else { left += std::string(", ") + ui_text::T("last transmission"); }
             instHeader(left.c_str(), w, right.c_str());
             std::vector<Hint> hs = recommend(*dr, ddev);
+            if (rc) {
+                std::vector<Hint> ch = compareToCalibration(*dr, *rc);
+                if (!ch.empty()) {
+                    hs.erase(std::remove_if(hs.begin(), hs.end(), [](const Hint& x) { return x.topic == 1 && x.sev < 3; }), hs.end());
+                    hs.insert(hs.begin(), ch.begin(), ch.end());
+                }
+            }
             // the rest of the height; a scroll bar only inside, and only when the lines do not fit
             float dh = (std::max)(ImGui::GetTextLineHeightWithSpacing() * 2.0f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
             ImGui::BeginChild(CONCAT("##_aq_diag_", name), ImVec2(w, dh), false);
@@ -11308,6 +11976,11 @@ private:
     std::string logError;
     TetraMeasurements meas;
     audio_quality::Live aqLive;
+    audio_quality::CalWizard aqWiz;
+    std::vector<audio_quality::Calibration> aqCals;   // saved calibrations (config "audioQuality.calibrations")
+    int aqWizSel = -1;                                // step selected on the result page
+    std::mutex aqReqMtx;
+    std::vector<std::string> aqReqs;                  // "inst aqcal ..." requests
     bool aqRecommend = true, aqCsv = false;
     uint32_t aqAddIssi = 0;   // ISSI added in the settings (row shown before a type is entered)
     bool aqFocus = false;

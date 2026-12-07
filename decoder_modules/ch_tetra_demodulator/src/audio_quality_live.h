@@ -58,6 +58,7 @@ namespace audio_quality {
         int sev = 0;
         std::string text;     // English (key of ui_text), %-free, numbers already filled in
         std::string device;   // device hint below it (English key), empty if none
+        int topic = 0;        // 1: the level line (replaced by the comparison with a calibration)
     };
 
     // limits of the findings (own choice from the calibration recordings 06.12.2026,
@@ -109,8 +110,8 @@ namespace audio_quality {
     inline std::vector<Hint> recommend(const TxResult& r, const std::string& type) {
         std::vector<Hint> h;
         char b[256];
-        auto add = [&](int sev, const std::string& t, const char* finding) {
-            Hint x; x.sev = sev; x.text = t;
+        auto add = [&](int sev, const std::string& t, const char* finding, int topic = 0) {
+            Hint x; x.sev = sev; x.text = t; x.topic = topic;
             if (finding) { x.device = deviceHint(type, finding); }
             h.push_back(x);
         };
@@ -119,16 +120,16 @@ namespace audio_quality {
             add(3, b, nullptr);
         }
         if (r.noSpeech) { add(0, ui_text::T("No speech in this transmission."), nullptr); return h; }
-        if (r.nearCodecFloor) { add(3, ui_text::T("Level close to the codec floor: far too quiet, the values are unreliable."), "low"); }
+        if (r.nearCodecFloor) { add(3, ui_text::T("Level close to the codec floor: far too quiet, the values are unreliable."), "low", 1); }
         else if (r.deviationDb < -TOLERANCE_DB) {
             snprintf(b, sizeof(b), ui_text::T("Level %.1f dB below nominal: speak closer to the microphone (about 5 cm), towards it, or raise the microphone gain by about that much."), -r.deviationDb);
-            add(2, b, "low");
+            add(2, b, "low", 1);
         }
         else if (r.deviationDb > TOLERANCE_DB) {
             snprintf(b, sizeof(b), ui_text::T("Level %.1f dB above nominal: keep some distance, do not shout, or lower the microphone gain."), r.deviationDb);
-            add(2, b, "high");
+            add(2, b, "high", 1);
         }
-        else { add(1, ui_text::T("Level within the nominal range: distance and gain are fine."), nullptr); }
+        else { add(1, ui_text::T("Level within the nominal range: distance and gain are fine."), nullptr, 1); }
         // a share of the onsets, so that a long transmission is not flagged for a few cases
         if (r.hardOnsets >= 2 && r.hardOnsets >= LIM_HARD_ONSET_SHARE * r.onsets) {
             snprintf(b, sizeof(b), ui_text::T("%d of %d word starts straight out of digital silence (a muting in the radio cuts off soft starts): speak evenly and not too softly, after pressing PTT wait briefly; weaken a noise gate if it can be set."), r.hardOnsets, r.onsets);
@@ -284,6 +285,10 @@ namespace audio_quality {
         double lastFrameDbov() const { return active ? cur.lastFrameDbov() : NAN; }
 
         const std::map<uint32_t, TalkerStats>& talkers() const { return stats; }
+        // the last finished transmission (calibration wizard): counter, talker, result
+        uint64_t finishedSeq() const { return finSeq; }
+        uint32_t finishedTalker() const { return finTalker; }
+        const TxResult& finishedResult() const { return finResult; }
         uint32_t selected = 0;   // talker of the "level per transmission" strip (0: current / last)
         uint32_t lastTalker = 0;
 
@@ -366,6 +371,9 @@ namespace audio_quality {
                 s.lastRatedAt = s.last;
             }
             lastTalker = k;
+            finSeq++;
+            finTalker = k;
+            finResult = r;
             if (!csv.empty()) { writeCsv(r, k); }
             cur.reset();
         }
@@ -393,6 +401,9 @@ namespace audio_quality {
         TxResult curResult;
         std::map<uint32_t, TalkerStats> stats;
         std::string csv;
+        uint64_t finSeq = 0;
+        uint32_t finTalker = 0;
+        TxResult finResult;
     };
 
 }
