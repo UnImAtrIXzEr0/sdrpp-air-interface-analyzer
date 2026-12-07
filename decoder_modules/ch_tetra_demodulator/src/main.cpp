@@ -4435,11 +4435,15 @@ private:
     bool opDmo() { return decoder_mode == 0 && dmoShown(); }
     // standard M17 (M17 Protocol Specification) instead of TETRA on the VFO frequency
     bool opM17() { return decoder_mode == 0 && radioStd == 1; }
-    bool modeOffered(int m) { return !(opDmo() || opM17()) || m == IM_MONITOR || m == IM_MEASURE; }
-    bool viewOffered(int v) {
-        if (opM17()) { return v == IV_SPECTRUM || v == IV_M17MOD || v == IV_M17MAP; }
+    // operating mode for the keys: 0 TETRA TMO, 1 TETRA DMO, 2 M17
+    int opNow() { return opM17() ? 2 : opDmo() ? 1 : 0; }
+    bool modeOffered(int m) { return modeOffered(m, opNow()); }
+    bool viewOffered(int v) { return viewOffered(v, opNow()); }
+    bool modeOffered(int m, int op) { return op == 0 || m == IM_MONITOR || m == IM_MEASURE; }
+    bool viewOffered(int v, int op) {
+        if (op == 2) { return v == IV_SPECTRUM || v == IV_M17MOD || v == IV_M17MAP; }
         if (v == IV_M17MOD || v == IV_M17MAP) { return false; }
-        return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO;
+        return op == 0 || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO;
     }
     int viewsOffered() { int n = 0; for (int v = 0; v < IV_COUNT; v++) { if (viewOffered(v)) { n++; } } return n; }
 
@@ -4925,14 +4929,14 @@ private:
         static const char* keys[] = { "Monitor", "Measure", "Drive test", "Alignment", "Spectrum", "Constellation",
                                       "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality", "Clear talkers",
                                       "Reset statistics", "Events", "Start CSV log", "Stop CSV log", "Create report", "Open log...",
-                                      "Lock cell", "Unlock cell", "Export map", "Map as image", "Load drive...", "Back to live", "Cell site...", "Set reference", "Play anyway", "Cell details", "DMO details",
+                                      "Lock cell", "Unlock cell", "Export map", "Map as image", "Load drive...", "Back to live", "Cell site...", "Set reference", "Play anyway", "Cell details", "DMO details", "Calibrate",
                                       "RF / Gain", "Settings", "Limits: mobile station", "Limits: base station" };
         static const char* toggles[] = { "Mute encrypted", "Hide call control", "8 points (pi/4)", "Remove I/Q offset",
-                                         "Analysis", "Channel raster", "Overload check", "Ramp spectrum", "Delta to reference", "Hold" };
+                                         "Analysis", "Channel raster", "Overload check", "Ramp spectrum", "Delta to reference", "Hold",
+                                         "I/Q recording", "Audio recording" };
         float w = 0.0f;
         for (const char* k : keys) { w = (std::max)(w, ImGui::CalcTextSize(ui_text::T(k)).x); }
-        float st = (std::max)(ImGui::CalcTextSize((std::string(": ") + ui_text::T("ON")).c_str()).x,
-                              ImGui::CalcTextSize((std::string(": ") + ui_text::T("OFF")).c_str()).x);
+        float st = ImGui::GetStyle().ItemSpacing.x + softSwitchW();
         for (const char* k : toggles) { w = (std::max)(w, ImGui::CalcTextSize(ui_text::T(k)).x + st); }
         return w + 2.0f * ImGui::GetStyle().FramePadding.x + 2.0f * ImGui::GetStyle().WindowPadding.x;
     }
@@ -5161,27 +5165,57 @@ private:
         msgTick();
     }
 
-    // on: -1 plain key, 0/1 toggle (text ": ON/OFF" unless stateText is false; 1 = highlighted)
+    // on: -1 plain key, 0/1 toggle: an "Off | On" switch at the right end of the
+    // key like the switches of the dialogs (stateText false: no switch, 1 =
+    // filled, for the selected mode, view or page)
     bool softkey(const char* label, const std::string& id, int on = -1, const char* right = nullptr, bool stateText = true) {
+        softCount++;
+        if (softDry) { return false; }
         float w = ImGui::GetContentRegionAvail().x;
         float h = softH;
-        softCount++;
+        bool sw = on >= 0 && stateText;
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
-        if (on == 1) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
+        if (on == 1 && !sw) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
         std::string txt = std::string(ui_text::T(label));
-        if (on >= 0 && stateText) { txt += std::string(": ") + ui_text::T(on ? "ON" : "OFF"); }
         if (right) { txt += std::string("  ") + right; }
         bool r = ImGui::Button((txt + "###_sk_" + id + name).c_str(), ImVec2(w, h));
-        if (on == 1) { ImGui::PopStyleColor(); }
+        if (on == 1 && !sw) { ImGui::PopStyleColor(); }
         ImGui::PopStyleVar();
+        if (sw) { softSwitch(on == 1); }
         return r;
+    }
+    // width of the switch of a softkey ("Off | On", both cells as wide as the wider text)
+    float softSwitchW() const {
+        float cw = (std::max)(ImGui::CalcTextSize(tw::toggleOffText()).x, ImGui::CalcTextSize(tw::toggleOnText()).x) + ImGui::GetStyle().FramePadding.x;
+        return 2.0f * cw + 1.0f;
+    }
+    // switch drawn into the right end of the key before
+    void softSwitch(bool on) {
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        const ImGuiStyle& st = ImGui::GetStyle();
+        float cw = 0.5f * (softSwitchW() - 1.0f);
+        float ch = (std::min)(b.y - a.y - 2.0f * st.FramePadding.y * 0.5f, ImGui::GetTextLineHeight() + st.FramePadding.y);
+        float x0 = b.x - st.FramePadding.x - 2.0f * cw - 1.0f;
+        float y0 = 0.5f * (a.y + b.y - ch);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        bool dis = (ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0;
+        for (int k = 0; k < 2; k++) {
+            bool sel = (k == 1) == on;
+            ImVec2 p0(x0 + k * (cw + 1.0f), y0), p1(p0.x + cw, y0 + ch);
+            dl->AddRectFilled(p0, p1, ImGui::GetColorU32(sel ? ImGuiCol_ButtonActive : ImGuiCol_FrameBg, dis ? 0.5f : 1.0f), 2.0f);
+            const char* t = k ? tw::toggleOnText() : tw::toggleOffText();
+            ImVec2 ts = ImGui::CalcTextSize(t);
+            dl->AddText(ImVec2(p0.x + 0.5f * (cw - ts.x), p0.y + 0.5f * (ch - ts.y)), ImGui::GetColorU32(sel && !dis ? ImGuiCol_Text : ImGuiCol_TextDisabled), t);
+        }
     }
     // tooltip of the key before (also when it is disabled): why it cannot be used now
     void softTip(const char* why) {
+        if (softDry) { return; }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) { ImGui::SetTooltip("%s", ui_text::T(why)); }
     }
     void softGroup(const char* txt) {
         softGroups++;
+        if (softDry) { return; }
         ImGui::Spacing();
         ImGui::TextDisabled("%s", ui_text::T(txt));
     }
@@ -5208,147 +5242,214 @@ private:
         else if (!reportPath.empty()) { meas.addEvent(reportPath.substr(1)); }
     }
 
-    // key height: full height (34 px) when everything fits, otherwise lower down
-    // to the normal frame height so that the column never needs to scroll; the
-    // counts of keys and group headers come from the previous frame. If even the
-    // normal height is not enough, the views of Measure collapse into one key
-    // with a selection list (compact), like a submenu of an instrument.
+    // Key height: one height for every mode, view and operating mode, so that
+    // no key changes its size when the mode or view changes. The tallest column
+    // of all of them (dry runs that only count keys and group headings) must fit
+    // without scrolling: full height (34 px) when it does, otherwise lower down
+    // to the normal frame height. If even that is not enough, the views of
+    // Measure collapse into one key with a selection list (compact), like a
+    // submenu of an instrument. Recording and setup are fixed groups at the
+    // bottom of the column in every mode.
     float softGroupH() const { return ImGui::GetStyle().ItemSpacing.y * 2.0f + ImGui::GetTextLineHeight(); }
+    // order of the modes and views on the keys (the numbers in the config stay the same)
+    static constexpr int instModeOrder[IM_COUNT] = { IM_MONITOR, IM_MEASURE, IM_ALIGN, IM_DRIVE };
+    static constexpr int instViewOrder[IV_COUNT] = { IV_SPECTRUM, IV_CARR, IV_CONST, IV_TXA, IV_BURST, IV_MP, IV_AUDIO, IV_TREND, IV_M17MOD, IV_M17MAP };
     void drawSoftkeys() {
-        float hMax = (std::max)(ImGui::GetFrameHeight() * 1.45f, 34.0f * style::uiScale);
-        float hMin = ImGui::GetFrameHeight();
-        if (softCountPrev > 0) {
-            float sp = ImGui::GetStyle().ItemSpacing.y;
-            float avail = ImGui::GetContentRegionAvail().y - softGroupsPrev * softGroupH();
-            // key count with the full list of views (independent of the compact state)
-            int nFull = softCountPrev + ((softCompact && instMode == IM_MEASURE) ? viewsOffered() - 1 : 0);
-            softCompact = instMode == IM_MEASURE && nFull * (hMin + sp) > avail;
-            int n = softCompact ? nFull - (viewsOffered() - 1) : nFull;
-            // compact and still short (Burst view at 700 px): keys a little lower
-            // than the normal frame height rather than a scrolling column
-            float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
-            softH = std::clamp(avail / n - sp, (std::min)(hFloor, hMin), hMax);
-        }
-        else { softH = hMax; }
-        softCount = 0;
-        softGroups = 0;
+        const float hMax = (std::max)(ImGui::GetFrameHeight() * 1.45f, 34.0f * style::uiScale);
+        const float hMin = ImGui::GetFrameHeight();
+        const float sp = ImGui::GetStyle().ItemSpacing.y;
         if (decoder_mode != 0 && instPage == 1) { instPage = 0; }   // no cell data without the built-in decoder
         // a mode or view the operating mode does not offer: back to Monitor / Spectrum (not saved)
         // dmoOp: no cell (TETRA DMO or M17): the keys of the cell are left out
-        const bool m17Op = opM17();
-        const bool dmoOp = opDmo() || m17Op;
+        const int op = opNow();
+        const bool dmoOp = op != 0;
         if (!modeOffered(instMode)) { instMode = IM_MONITOR; instPage = 0; }
         if (!viewOffered(instView)) { instView = IV_SPECTRUM; }
         if (dmoOp && instPage == 2) { instPage = 0; }
-        const char* detKey = m17Op ? "M17 transmissions" : dmoOp ? "DMO details" : "Cell details";
-        softGroup("MODE");
-        for (int i = 0; i < IM_COUNT; i++) {
-            if (!modeOffered(i)) { continue; }
-            bool act = instMode == i;
-            if (softkey(instModeName(i), std::string("mode") + std::to_string(i), act ? 1 : 0, nullptr, false)) { setInstMode(i); }
+        // tallest column of all modes and views of both operating modes (TMO and
+        // DMO), with the full list of views and compact
+        float avail = ImGui::GetContentRegionAvail().y;
+        float hFull = hMax, hCompact = hMax;
+        {
+            const int sMode = instMode, sView = instView, sPage = instPage;
+            const bool sCompact = softCompact;
+            instPage = 0;
+            softDry = true;
+            for (int d = 0; d < 3; d++) {
+                for (int m = 0; m < IM_COUNT; m++) {
+                    if (!modeOffered(m, d)) { continue; }
+                    for (int v = 0; v < IV_COUNT; v++) {
+                        if (!viewOffered(v, d) || (m != IM_MEASURE && v != IV_SPECTRUM)) { continue; }
+                        for (int c = 0; c < 2; c++) {
+                            softCompact = c == 1;
+                            softCount = 0;
+                            softGroups = 0;
+                            softColumn(m, v, d);
+                            softBottom(m, d != 0);
+                            float h = (avail - softGroups * softGroupH()) / (std::max)(softCount, 1) - sp;
+                            if (c == 0) { hFull = (std::min)(hFull, h); }
+                            else { hCompact = (std::min)(hCompact, h); }
+                        }
+                    }
+                }
+            }
+            softDry = false;
+            instMode = sMode;
+            instView = sView;
+            instPage = sPage;
+            softCompact = sCompact;
         }
-        softGroup(instMode == IM_MEASURE ? "VIEW" : instMode == IM_DRIVE ? "DRIVE" : "SOFTKEYS");
-        bool logging = meas.isLogging();
-        switch (instMode) {
+        softCompact = hFull < hMin;
+        // compact and still short (Burst view at 700 px): keys a little lower
+        // than the normal frame height rather than a scrolling column
+        float hFloor = softCompact ? ImGui::GetTextLineHeight() + 2.0f * style::uiScale : hMin;
+        softH = std::clamp(softCompact ? hCompact : hFull, (std::min)(hFloor, hMin), hMax);
+        softCount = 0;
+        softGroups = 0;
+        softColumn(instMode, instView, op);
+        // fixed groups at the bottom of the column: their height from a dry run
+        int n0 = softCount, g0 = softGroups;
+        softDry = true;
+        softBottom(instMode, dmoOp);
+        softDry = false;
+        int nb = softCount - n0, gb = softGroups - g0;
+        softCount = n0;
+        softGroups = g0;
+        float y = ImGui::GetWindowContentRegionMax().y - gb * softGroupH() - nb * (softH + sp) + sp;
+        if (y > ImGui::GetCursorPosY()) { ImGui::SetCursorPosY(y); }
+        softBottom(instMode, dmoOp);
+    }
+    // key of a page of the main area (cell / DMO details, events): a second click goes back to the view
+    void softPageKey(const char* label, const char* id, int page) {
+        if (softkey(label, id, instPage == page ? 1 : 0, nullptr, false)) { instPage = instPage == page ? 0 : page; }
+    }
+    // disabled keys with a tooltip that says why (nothing in dry runs)
+    void softDisBegin(bool d) { if (d && !softDry) { style::beginDisabled(); } }
+    void softDisEnd(bool d, const char* why) { if (d && !softDry) { style::endDisabled(); softTip(why); } }
+    // upper part of the column: mode, then the groups of the mode (and view)
+    void softColumn(int m, int v, int op) {
+        // dmo: no cell (TETRA DMO or M17), the keys of the cell are left out
+        const bool dmo = op != 0;
+        const char* detKey = op == 2 ? "M17 transmissions" : dmo ? "DMO details" : "Cell details";
+        softGroup("MODE");
+        for (int k = 0; k < IM_COUNT; k++) {
+            int i = instModeOrder[k];
+            if (!modeOffered(i, op)) { continue; }
+            if (softkey(instModeName(i), std::string("mode") + std::to_string(i), m == i ? 1 : 0, nullptr, false)) { setInstMode(i); }
+        }
+        switch (m) {
         case IM_MONITOR:
             // DMO: encrypted calls are never played (DM-MAC), no call control of a cell
-            if (!dmoOp && softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
-            if (!dmoOp && listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
-            if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
-            if (!dmoOp && stationsOn && decoder_mode == 0) {
-                if (softkey("Hide call control", "hidecc", trafficHideControl ? 1 : 0)) { trafficHideControl = !trafficHideControl; }
+            if (!dmo) {
+                softGroup("PLAYBACK");
+                if (softkey("Mute encrypted", "muteenc", listenMuteEnc ? 1 : 0)) { listenMuteEnc = !listenMuteEnc; saveListen(); }
+                if (listenUnknownMask && softkey("Play anyway", "playany")) { listenPlayAnyway(); }
+                if (stationsOn && decoder_mode == 0) {
+                    if (softkey("Hide call control", "hidecc", trafficHideControl ? 1 : 0)) { trafficHideControl = !trafficHideControl; }
+                }
+            }
+            if (decoder_mode == 0) {
+                softGroup("DISPLAY");
+                softPageKey(detKey, "celldet", 1);
+                if (!dmo) { softPageKey("Events", "events", 2); }
             }
             break;
         case IM_MEASURE:
+            // views and the pages of the main area (cell / DMO details, events) in one group
+            softGroup("VIEW");
             if (softCompact) {
-                std::string lbl = std::string(ui_text::T("View:")) + " " + ui_text::T(instViewName(instView)) + "  >";
-                if (softkey(lbl.c_str(), "viewsel", -1, nullptr, false)) { ImGui::OpenPopup(CONCAT("##_sk_viewsel_pop_", name)); }
-                ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
-                if (ImGui::BeginPopup(CONCAT("##_sk_viewsel_pop_", name))) {
-                    for (int v = 0; v < IV_COUNT; v++) {
-                        if (!viewOffered(v)) { continue; }
-                        if (ImGui::Selectable(ui_text::T(instViewName(v)), instView == v && instPage == 0)) { instView = v; instPage = 0; saveInstConfig(); }
+                const char* cur = instPage == 1 ? detKey : instPage == 2 ? "Events" : instViewName(v);
+                std::string lbl = std::string(ui_text::T("View:")) + " " + ui_text::T(cur) + "  >";
+                if (softkey(lbl.c_str(), "viewsel", -1, nullptr, false) && !softDry) { ImGui::OpenPopup(CONCAT("##_sk_viewsel_pop_", name)); }
+                if (!softDry) {
+                    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y));
+                    if (ImGui::BeginPopup(CONCAT("##_sk_viewsel_pop_", name))) {
+                        for (int k = 0; k < IV_COUNT; k++) {
+                            int i = instViewOrder[k];
+                            if (!viewOffered(i, op)) { continue; }
+                            if (ImGui::Selectable(ui_text::T(instViewName(i)), v == i && instPage == 0)) { instView = i; instPage = 0; saveInstConfig(); }
+                        }
+                        if (decoder_mode == 0) {
+                            ImGui::Separator();
+                            if (ImGui::Selectable(ui_text::T(detKey), instPage == 1)) { instPage = 1; }
+                            if (!dmo && ImGui::Selectable(ui_text::T("Events"), instPage == 2)) { instPage = 2; }
+                        }
+                        ImGui::EndPopup();
                     }
-                    ImGui::EndPopup();
                 }
             }
             else {
-                for (int v = 0; v < IV_COUNT; v++) {
-                    if (!viewOffered(v)) { continue; }
-                    if (softkey(instViewName(v), std::string("view") + std::to_string(v), (instView == v && instPage == 0) ? 1 : 0, nullptr, false)) { instView = v; instPage = 0; saveInstConfig(); }
+                for (int k = 0; k < IV_COUNT; k++) {
+                    int i = instViewOrder[k];
+                    if (!viewOffered(i, op)) { continue; }
+                    if (softkey(instViewName(i), std::string("view") + std::to_string(i), (v == i && instPage == 0) ? 1 : 0, nullptr, false)) { instView = i; instPage = 0; saveInstConfig(); }
+                }
+                if (decoder_mode == 0) {
+                    softPageKey(detKey, "celldet", 1);
+                    if (!dmo) { softPageKey("Events", "events", 2); }
                 }
             }
-            // calibration wizard: its own keys instead of the softkeys of the view
-            if (instView == IV_AUDIO && instPage == 0 && aqWiz.active()) { aqWizSoftkeys(); break; }
-            softGroup("SOFTKEYS");
-            // statistics, events, CSV log and report are those of the cell (TMO)
-            if (softkey("Reset statistics", "reset")) { if (m17Op) { m17Rx.clear(); } else if (dmoOp) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
-            if (!dmoOp && softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
-            if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
-            switch (instView) {
-            case IV_CONST:
-                if (softkey("8 points (pi/4)", "c8", constellation8 ? 1 : 0)) { constellation8 = !constellation8; config.acquire(); config.conf[name]["constellation8"] = constellation8; config.release(true); }
-                if (softkey("Remove I/Q offset", "iqoff", compOriginOffset ? 1 : 0)) {
-                    compOriginOffset = !compOriginOffset;
-                    config.acquire();
-                    config.conf[name]["compOriginOffset"] = compOriginOffset;
-                    config.release(true);
-                }
-                break;
-            case IV_TXA:
-                if (softkey("Analysis", "txarun", txaRun ? 1 : 0)) { txaRun = !txaRun; saveTxaConfig(); }
-                if (softkey("Channel raster", "raster", chanRaster ? 1 : 0)) {
-                    chanRaster = !chanRaster;
-                    config.acquire();
-                    config.conf[name]["chanRaster"] = chanRaster;
-                    config.release(true);
-                }
-                break;
-            case IV_BURST:
-                if (softkey("Analysis", "burstrun", burstRun ? 1 : 0)) { burstRun = !burstRun; saveBurstConfig(); }
-                if (softkey("Overload check", "ovl", burstSt.overloadCheck ? 1 : 0)) { burstSt.overloadCheck = !burstSt.overloadCheck; burstAn.reset(); saveBurstConfig(); }
-                if (softkey("Ramp spectrum", "ramp", burstSt.transients ? 1 : 0)) { burstSt.transients = !burstSt.transients; burstAn.reset(); saveBurstConfig(); }
-                break;
-            case IV_MP:
-                if (softkey("Analysis", "mprun", mpRun ? 1 : 0)) { mpRun = !mpRun; saveMpConfig(); }
-                break;
-            case IV_TREND:
-                if (softkey("Open log...", "openlog")) { trendFile.openDialog(); }
-                break;
-            case IV_AUDIO:
-                if (softkey("Clear talkers", "aqclear")) { aqLive.resetAll(); }
-                if (softkey("Calibrate", "aqcal")) { aqWizOpen(); }
-                break;
-            case IV_M17MAP:
-                if (softkey("Fit map", "m17fit")) { m17Map.requestFit(); }
-                break;
-            default: break;
-            }
-            if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+            // calibration wizard: its own keys instead of those of the measurement
+            if (!softDry && v == IV_AUDIO && instPage == 0 && aqWiz.active()) { aqWizSoftkeys(); break; }
             {
-                std::string rt = iqRecText();
-                if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
+                int c0 = softCount;
+                softGroup("MEASUREMENT");
+                // statistics of the cell (TMO), of the DM channel (DMO) or of the M17 transmissions
+                if (softkey("Reset statistics", "reset")) { if (op == 2) { m17Rx.clear(); } else if (dmo) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
+                switch (v) {
+                case IV_CONST:
+                    if (softkey("8 points (pi/4)", "c8", constellation8 ? 1 : 0)) { constellation8 = !constellation8; config.acquire(); config.conf[name]["constellation8"] = constellation8; config.release(true); }
+                    if (softkey("Remove I/Q offset", "iqoff", compOriginOffset ? 1 : 0)) {
+                        compOriginOffset = !compOriginOffset;
+                        config.acquire();
+                        config.conf[name]["compOriginOffset"] = compOriginOffset;
+                        config.release(true);
+                    }
+                    break;
+                case IV_TXA:
+                    if (softkey("Analysis", "txarun", txaRun ? 1 : 0)) { txaRun = !txaRun; saveTxaConfig(); }
+                    if (softkey("Channel raster", "raster", chanRaster ? 1 : 0)) {
+                        chanRaster = !chanRaster;
+                        config.acquire();
+                        config.conf[name]["chanRaster"] = chanRaster;
+                        config.release(true);
+                    }
+                    break;
+                case IV_BURST:
+                    if (softkey("Analysis", "burstrun", burstRun ? 1 : 0)) { burstRun = !burstRun; saveBurstConfig(); }
+                    if (softkey("Overload check", "ovl", burstSt.overloadCheck ? 1 : 0)) { burstSt.overloadCheck = !burstSt.overloadCheck; burstAn.reset(); saveBurstConfig(); }
+                    if (softkey("Ramp spectrum", "ramp", burstSt.transients ? 1 : 0)) { burstSt.transients = !burstSt.transients; burstAn.reset(); saveBurstConfig(); }
+                    break;
+                case IV_MP:
+                    if (softkey("Analysis", "mprun", mpRun ? 1 : 0)) { mpRun = !mpRun; saveMpConfig(); }
+                    break;
+                case IV_TREND:
+                    if (softkey("Open log...", "openlog")) { trendFile.openDialog(); }
+                    break;
+                case IV_AUDIO:
+                    if (softkey("Clear talkers", "aqclear")) { aqLive.resetAll(); }
+                    if (softkey("Calibrate", "aqcal")) { aqWizOpen(); }
+                    // room for the keys of the calibration wizard (at most four)
+                    if (softDry) { softCount = (std::max)(softCount, c0 + 4); }
+                    break;
+                case IV_M17MAP:
+                    if (softkey("Fit map", "m17fit")) { m17Map.requestFit(); }
+                    break;
+                default: break;
+                }
             }
-            if (!dmoOp && softkey("Create report", "report")) { instReport(); }
             break;
         case IM_DRIVE: {
-            // DRIVE: recording and cell lock (live only); a loaded drive offers the way back to live instead
-            if (driveLoaded) {
-                if (softkey("Back to live", "live")) { closeDrive(); }
-            }
-            else {
-                if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
-                {
-                    std::string vt = voiceRecText();
-                    if (softkey("Audio recording", "voicerec", voiceRecOn ? 1 : 0, vt.empty() ? nullptr : vt.c_str())) { voiceRecOn = !voiceRecOn; saveVoiceRec(); }
-                }
+            // CELL: lock (live only) and the site of the cell for the map
+            softGroup("CELL");
+            if (!driveLoaded) {
                 TetraMeasurements::CellLock lock = meas.getCellLock();
                 bool decLocked = osmotetradecoder.getRxState() == 2 && osmotetradecoder.getMcc() != 0;
                 if (lock.active) {
                     if (softkey("Unlock cell", "lock")) { lock.active = false; meas.setCellLock(lock); }
                 }
                 else {
-                    if (!decLocked) { style::beginDisabled(); }
+                    softDisBegin(!decLocked);
                     if (softkey("Lock cell", "lock")) {
                         lock.active = true;
                         lock.mcc = osmotetradecoder.getMcc();
@@ -5357,28 +5458,31 @@ private:
                         lock.dlFreq = osmotetradecoder.getDlFreq();
                         meas.setCellLock(lock);
                     }
-                    if (!decLocked) { style::endDisabled(); softTip("only when the decoder is locked to a cell"); }
+                    softDisEnd(!decLocked, "only when the decoder is locked to a cell");
                 }
             }
+            if (softkey("Cell site...", "sitedlg")) { siteDlgOpen = true; }
+            // EVALUATION: loaded drives and the map
+            softGroup("EVALUATION");
+            if (driveLoaded) {
+                if (softkey("Back to live", "live")) { closeDrive(); }
+            }
             if (softkey("Load drive...", "loaddrive")) { driveFile.openDialog(); }
-            if (softkey("Create report", "report")) { instReport(); }
-            // MAP: everything that works on the map
-            softGroup("MAP");
             std::string logPath = driveLoaded ? driveLoadedPath : meas.getLogPath();
             bool busy = mapExport.busy();
             bool canExport = !logPath.empty() && !busy;
-            if (!canExport) { style::beginDisabled(); }
+            softDisBegin(!canExport);
             if (softkey("Export map", "map")) {
                 startMapExport(logPath);
             }
-            if (!canExport) { style::endDisabled(); softTip(busy ? "while a map export is running" : "only with a CSV log or a loaded drive"); }
-            if (busy) { style::beginDisabled(); }
+            softDisEnd(!canExport, busy ? "while a map export is running" : "only with a CSV log or a loaded drive");
+            softDisBegin(busy);
             if (softkey("Map as image", "mapimg")) { saveMapImage(); }
-            if (busy) { style::endDisabled(); softTip("while a map export is running"); }
-            if (softkey("Cell site...", "sitedlg")) { siteDlgOpen = true; }
+            softDisEnd(busy, "while a map export is running");
             break;
         }
         case IM_ALIGN:
+            softGroup("ALIGNMENT");
             if (softkey("Set reference", "ref", -1)) { alignSetReference(); }
             if (softkey("Delta to reference", "delta", alignDelta ? 1 : 0)) { alignDelta = !alignDelta; }
             if (softkey("Hold", "hold", alignHold ? 1 : 0)) { alignHold = !alignHold; if (alignHold) { alignHoldSnap = meas.get(); } }
@@ -5386,14 +5490,33 @@ private:
             break;
         default: break;
         }
-        // own group SETUP with RF / Gain and the settings at the bottom of the column
-        float y = ImGui::GetWindowContentRegionMax().y - softGroupH() - 2.0f * softH - ImGui::GetStyle().ItemSpacing.y;
-        if (y > ImGui::GetCursorPosY()) { ImGui::SetCursorPosY(y); }
+    }
+    // lower part of the column, the same in every mode: RECORDING (they run in
+    // every mode, so they can be stopped in every mode) and SETUP
+    void softBottom(int m, bool dmo) {
+        softGroup("RECORDING");
+        bool logging = meas.isLogging();
+        // a loaded drive: a running log can be stopped, a new one not started
+        bool noStart = m == IM_DRIVE && driveLoaded && !logging;
+        softDisBegin(noStart);
+        if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
+        softDisEnd(noStart, "not while a drive is loaded");
+        if (m == IM_DRIVE) {
+            bool noVoice = driveLoaded && !voiceRecOn;
+            std::string vt = softDry ? std::string() : voiceRecText();
+            softDisBegin(noVoice);
+            if (softkey("Audio recording", "voicerec", voiceRecOn ? 1 : 0, vt.empty() ? nullptr : vt.c_str())) { voiceRecOn = !voiceRecOn; saveVoiceRec(); }
+            softDisEnd(noVoice, "not while a drive is loaded");
+        }
+        {
+            std::string rt = softDry ? std::string() : iqRecText();
+            if (softkey("I/Q recording", "iqrec", iqRec.recording ? 1 : 0, rt.empty() ? nullptr : rt.c_str())) { iqRecToggle(); }
+        }
+        // the report is that of the cell (TMO)
+        if (!dmo && softkey("Create report", "report")) { instReport(); }
         softGroup("SETUP");
         if (softkey("RF / Gain", "rf", rfOpen ? 1 : 0, nullptr, false)) { rfOpen = !rfOpen; }
         if (softkey("Settings", "settings")) { settingsOpen = true; }
-        softCountPrev = softCount;
-        softGroupsPrev = softGroups;
     }
 
     // ---- content of the side panel per mode ----
@@ -11811,7 +11934,8 @@ private:
     // trends view: height of the note and timeslot table below the panels, shown in the last frame
     float trTsH = 0.0f;
     bool trTsShown = true;
-    int softCount = 0, softGroups = 0, softCountPrev = 0, softGroupsPrev = 0;
+    int softCount = 0, softGroups = 0;
+    bool softDry = false;   // dry run of the softkey column: only count keys and group headings
     int hamTable[8][16];
     std::string hamTableStatus;
     TetraSubscriberTable subscribers;
