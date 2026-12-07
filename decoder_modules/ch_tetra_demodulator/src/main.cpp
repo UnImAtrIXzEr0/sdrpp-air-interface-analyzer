@@ -10501,9 +10501,10 @@ private:
         });
         // more talkers than rows: the older ones below, reachable with the scroll bar of the table
         // fixed height for the header and AQ_MAX_TALKERS rows: a new talker does not move the lines below
-        // on small windows fewer rows (at least 3), so that the diagnosis keeps its lines
+        // on small windows fewer rows (down to one, the others behind the scroll bar of the table),
+        // so that the diagnosis keeps its lines and the view needs no scroll bar (1366x700)
         const float tblTop = ImGui::GetCursorPosY();
-        const int tblRows = std::clamp((int)std::floor((ImGui::GetContentRegionAvail().y - diagReserve) / rowH) - 1, 3, AQ_MAX_TALKERS);
+        const int tblRows = std::clamp((int)std::floor((ImGui::GetContentRegionAvail().y - diagReserve) / rowH) - 1, 1, AQ_MAX_TALKERS);
         const float tblH = (tblRows + 1) * rowH;
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
         else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0.0f, tblH))) {
