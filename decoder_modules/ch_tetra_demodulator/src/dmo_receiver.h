@@ -79,6 +79,8 @@ public:
         std::vector<Sender> senders;   // measured DM transmitters, most recent first
         double channelHz = 0.0;        // channel the frequency error refers to
         double tunedHz = 0.0;          // tuned frequency (TETRA VFO)
+        double lastOverloadT = -1e9;   // steady clock (s) of the last burst with an input peak above -3 dBFS
+        double lastOverloadPeak = -200.0;
     };
     // channel raster: TETRA carriers are on 25 kHz with offsets of 0, +-6.25 or
     // +12.5 kHz, so the nominal channel is the tuned frequency on the 6.25 kHz grid
@@ -145,6 +147,13 @@ public:
         return snap;
     }
 
+    // last DM burst above -3 dBFS (steady clock seconds) and its peak
+    double lastOverload(double& peak) {
+        std::lock_guard<std::mutex> lck(resMtx);
+        peak = snap.lastOverloadPeak;
+        return snap.lastOverloadT;
+    }
+
     // MAC status only (without the logs)
     dmo::Status status() {
         std::lock_guard<std::mutex> lck(resMtx);
@@ -194,6 +203,12 @@ private:
             // only a burst that decodes (CRC of DSB / STCH / SCH/F) or carries traffic of a
             // call set up by such a burst counts as DM burst: a preamble match alone also
             // happens on other signals (TMO uplink, noise) and must not switch Auto to DMO
+            if (b.peakDbfs > dmo_vem::OVERLOAD_DBFS) {
+                // receiver overdriven by a DM burst (decoded or not): for the overload warning
+                std::lock_guard<std::mutex> lck(resMtx);
+                snap.lastOverloadT = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                snap.lastOverloadPeak = b.peakDbfs;
+            }
             auto good = [&]() { const dmo::Status& s = mac.status(); return s.dsbOk + s.stchOk + s.schfOk + s.tch; };
             uint64_t before = good();
             mac.burst(b);

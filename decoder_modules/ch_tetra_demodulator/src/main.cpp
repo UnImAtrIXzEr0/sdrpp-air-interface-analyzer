@@ -4395,6 +4395,26 @@ private:
         for (const char* t : l) { float w = ImGui::CalcTextSize(ui_text::T(t)).x; if (w > bw) { bw = w; best = ui_text::T(t); } }
         return best;
     }
+    // SDR overload in any mode: whole-band ADC peak (band monitor, last second), peak
+    // at the TETRA demodulator input, or a DM burst above -3 dBFS; held for 3 s so a
+    // short overload (one burst) is seen. pk: highest of the peaks that caused it.
+    double ovlUntil = -1.0;
+    float ovlPeak = -200.0f;
+    bool sdrOverload(const TetraMeasSnapshot& m, float& pk) {
+        double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        float p = -200.0f;
+        if (bandRes.valid && !std::isnan(bandRes.peakDbfs)) { p = (std::max)(p, bandRes.peakDbfs); }
+        if (m.valid && m.sdrActive) { p = (std::max)(p, m.peakDbfs); }
+        double dPk = -200.0;
+        if (now - dmoRx.lastOverload(dPk) <= 1.0) { p = (std::max)(p, (float)dPk); }
+        if (p > -3.0f) {
+            if (now > ovlUntil) { ovlPeak = p; }
+            else { ovlPeak = (std::max)(ovlPeak, p); }
+            ovlUntil = now + 3.0;
+        }
+        pk = ovlPeak;
+        return now <= ovlUntil;
+    }
     void drawStatusBar() {
         // tooltips of the frequency display (core widget) in the language of the analyzer
         gui::freqSelect.unitTip = ui_text::T("Enter the frequency (MHz)\nDouble click on the digits or key F");
@@ -4434,6 +4454,27 @@ private:
         }
         TetraMeasSnapshot m = meas.get();
         char b[96];
+        // SDR overloaded (whole band, TETRA channel or DM bursts): a red bar over the
+        // rest of the row instead of the measured values, which are not valid then
+        float ovlPk = 0.0f;
+        if (sdrOverload(m, ovlPk)) {
+            ImGui::SameLine(0.0f, 12.0f * k);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float h = ImGui::GetFrameHeight();
+            float x1 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+            char t[192];
+            snprintf(t, sizeof(t), "%s  (%s %+.1f dBFS)", ui_text::T("SDR OVERLOADED - reduce the gain - measured values not valid"), ui_text::T("peak"), ovlPk);
+            ImGui::Dummy(ImVec2((std::max)(10.0f, x1 - p.x), h));
+            ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(x1, p.y + h), IM_COL32(200, 0, 0, 255), 3.0f);
+            ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 10.0f * k, p.y + 0.5f * (h - ImGui::GetFontSize())), IM_COL32(255, 255, 255, 255), t);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ui_text::T("A signal drives the ADC of the SDR to full scale (peak above -3 dBFS),\n"
+                                                   "in the TETRA channel or anywhere in the received band. The receiver then\n"
+                                                   "distorts: level, MER, vector error and spectrum are not valid.\n"
+                                                   "Reduce the gain (RF / Gain) or add an attenuator in front of the SDR."));
+            }
+            return;
+        }
         // sync / decoder
         int st = osmotetradecoder.getRxState();
         bool sym = symbolExtractor.sync;
@@ -4648,7 +4689,7 @@ private:
         ImVec4 col = tc::grey();
         double tol = 3.0 * m.inputRateUncPpm + 50.0;
         if (alarmSt.enabled && alarms.any()) { msg = std::string(ui_text::T("ALARM")) + ": " + alarms.activeText(); col = tc::bad(); }
-        else if (m.valid && m.peakDbfs > -3.0f) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
+        else if (float pk = 0.0f; sdrOverload(m, pk)) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
         else if (m.inputRate > 0.0 && m.inputRatePpm < -tol) { msg = ui_text::T("Samples lost (USB / CPU)"); col = tc::bad(); }
         // direct mode: no cell expected, the limits of the cell measurements do not apply
         else if (dmoOp && !dmoRx.recent(2.0)) { msg = ui_text::T("Direct mode: no DM bursts on this frequency"); col = tc::warn(); }
