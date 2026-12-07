@@ -58,13 +58,13 @@ namespace dmo_vem {
         int paDeviations = 0;   // phase adjustment pair sent unlike 9.4.3.3.5
     };
 
-    // rx: decided bits BN 1..470; scr, scr2: DM colour codes a DNB may be
+    // rx: decided bits BN 1..470; scr, scrAlt: DM colour codes a DNB may be
     // scrambled with (dmo::colourCode; call and DM-SDS fragment, 0 = not known)
-    inline Ideal idealBits(dmo::BurstType type, const uint8_t* rx, uint32_t scr, uint32_t scr2 = 0) {
+    inline Ideal idealBits(dmo::BurstType type, const uint8_t* rx, uint32_t scr, uint32_t scrAlt = 0) {
         Ideal r;
         auto recode = [&](const uint8_t* in, int K, int a, int t2, int t1, uint8_t* out) {
             if (scr && etsi_vem::recodeBlock(in, K, a, t2, t1, scr, out)) { return true; }
-            return scr2 && scr2 != scr && etsi_vem::recodeBlock(in, K, a, t2, t1, scr2, out);
+            return scrAlt && scrAlt != scr && etsi_vem::recodeBlock(in, K, a, t2, t1, scrAlt, out);
         };
         memcpy(r.bits, rx, dmo::BURST_BITS);
         int blocks = 0, okBlocks = 0;
@@ -134,9 +134,9 @@ namespace dmo_vem {
         const char* why = "";
     };
 
-    // b: burst from dmo::BurstReceiver (with its filtered samples); scr, scr2: DM
+    // b: burst from dmo::BurstReceiver (with its filtered samples); scr, scrAlt: DM
     // colour codes for DNBs (0: not known)
-    inline Meas measure(const dmo::Burst& b, uint32_t scr, uint32_t scr2 = 0) {
+    inline Meas measure(const dmo::Burst& b, uint32_t scr, uint32_t scrAlt = 0) {
         Meas m;
         m.type = b.type;
         const std::vector<std::complex<float>>& y = b.y;
@@ -154,7 +154,7 @@ namespace dmo_vem {
         }
         uint8_t rx[dmo::BURST_BITS];
         etsi_ul_vem::decideBits(y, t1, NSYM, false, rx);
-        Ideal id = idealBits(b.type, rx, scr, scr2);
+        Ideal id = idealBits(b.type, rx, scr, scrAlt);
         std::vector<std::complex<double>> S = etsi_ul_vem::idealSymbols(id.bits, NSYM, false);
         m.fit = etsi_ul_vem::fitBurst(y, t1, S);
         if (!m.fit.ok) { m.why = "fit"; return m; }
