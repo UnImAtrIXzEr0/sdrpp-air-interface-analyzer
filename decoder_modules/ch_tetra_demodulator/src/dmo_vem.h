@@ -128,6 +128,7 @@ namespace dmo_vem {
         int paDeviations = 0;
         etsi_vem::Fit fit;     // rmsVe, peakVe (peakSym: 0 = SN1), residualCarrier
         double freqHz = NAN;   // carrier vs. the tuned frequency of the tap
+        double t1 = NAN;       // fitted symbol time of SN1 in dmo::Burst::y (samples)
         double snrDb = NAN;    // symbol power vs. the receiver noise (dmo::Burst)
         double noiseVe = NAN;  // share of the receiver noise in the vector error, 10^(-SNR/20)
         bool overload = false; // input peak above OVERLOAD_DBFS: the receiver, not the transmitter, may cause the errors
@@ -152,6 +153,7 @@ namespace dmo_vem {
             }
             t1 = etsi_vem::golden([&](double t) { return etsi_ul_vem::stepCost(y, t, NSYM); }, bt - 0.6, bt + 0.6, 16);
         }
+        m.t1 = t1;
         uint8_t rx[dmo::BURST_BITS];
         etsi_ul_vem::decideBits(y, t1, NSYM, false, rx);
         Ideal id = idealBits(b.type, rx, scr, scrAlt);

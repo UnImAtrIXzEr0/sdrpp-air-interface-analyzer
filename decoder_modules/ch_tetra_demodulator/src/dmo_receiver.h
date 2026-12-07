@@ -1,7 +1,9 @@
 #pragma once
 // TETRA direct mode (DMO) receiver in the program: own subscription to the
-// analysis tap at the TETRA VFO (144 kS/s, DSP only), burst receiver
-// (dmo_rx.h) and DM-MAC (dmo_mac.h) in a worker thread. Speech slots go to
+// analysis tap at the TETRA VFO (288 kS/s, DSP only; decimated to 144 kS/s in
+// the worker), burst receiver (dmo_rx.h) and DM-MAC (dmo_mac.h) in a worker
+// thread; transmitter measurements dmo_vem.h (144 kS/s) and dmo_mask.h (time
+// mask from 144 kS/s, adjacent power and switching transients from 288 kS/s). Speech slots go to
 // the built-in decoder, which runs the EN 300 395-2 codec in its own thread
 // (one codec state, see osmotetra_dec.h); calls, messages and DM-SDS are kept
 // for the GUI.
@@ -23,10 +25,13 @@
 #include "analysis_tap.h"
 #include "dmo_mac.h"
 #include "dmo_vem.h"
+#include "dmo_mask.h"
+#include "analysis_tap_dsp.h"
 
 class TetraDmoReceiver {
 public:
     static constexpr double FS = dmo::FS;
+    static constexpr double FS2 = 2.0 * dmo::FS;   // input of the tap
 
     struct LogEntry {
         time_t wall = 0;
@@ -59,6 +64,8 @@ public:
         int rejected = 0;           // bursts not measured: decisions unlike the burst
         dmo_vem::Meas lastMeas;     // last measured burst
         double lastFreqErr = 0.0;
+        bool hasMask = false;       // time mask, adjacent power, switching transients (EN 300 396-2 6.4.6, 6.4.3.2)
+        dmo_mask::Result mask;
     };
     // a measured burst for the per-burst CSV (taken by the GUI thread)
     struct BurstRow {
@@ -68,6 +75,7 @@ public:
         double freqErr = 0.0;       // vs. the channel
         double channelHz = 0.0;
         double levelDb = 0.0, peakDbfs = 0.0;
+        dmo_mask::Close close;      // adjacent power of this burst (ok = false: not measured)
     };
     struct Snapshot {
         bool running = false;
@@ -175,7 +183,7 @@ private:
             std::lock_guard<std::mutex> lck(inMtx);
             in.clear();
         }
-        if (!tap->subscribe(this, true, handler, off)) { return; }
+        if (!tap->subscribe(this, false, handler, off)) { return; }
         {
             std::lock_guard<std::mutex> lck(cvMtx);
             stopFlag = false;
@@ -192,13 +200,23 @@ private:
         if (_this->paused.load()) { return; }
         std::lock_guard<std::mutex> lck(_this->inMtx);
         // the worker takes the samples every 20 ms; more than 2 s backlog: drop (worker stalled)
-        if (_this->in.size() > (size_t)(2.0 * FS)) { return; }
+        if (_this->in.size() > (size_t)(2.0 * FS2)) { _this->gapReq.store(true); return; }
         _this->in.insert(_this->in.end(), data, data + count);
     }
 
     void work() {
         dmo::BurstReceiver rx;
         dmo::Mac mac;
+        tetra_tap::Decim2 dec;
+        dmo_mask::Tracker mask;
+        // time mask / emissions results of the transmitters with a new burst (under resMtx)
+        auto updateMask = [&]() {
+            for (uint32_t k : mask.takeFinished()) {
+                for (Sender& x : snap.senders) {
+                    if (x.ssi == k) { x.mask = mask.result(k); x.hasMask = true; }
+                }
+            }
+        };
         rx.setCallback([&](const dmo::Burst& b) {
             // only a burst that decodes (CRC of DSB / STCH / SCH/F) or carries traffic of a
             // call set up by such a burst counts as DM burst: a preamble match alone also
@@ -212,13 +230,25 @@ private:
             auto good = [&]() { const dmo::Status& s = mac.status(); return s.dsbOk + s.stchOk + s.schfOk + s.tch; };
             uint64_t before = good();
             mac.burst(b);
-            if (good() == before) { return; }
+            if (good() == before) {
+                // not a DM burst for the measurement, but a neighbour of the others (time mask)
+                mask.burst(b.sn1, b.y, b.t1, NAN, b.freqHz, false, 0);
+                std::lock_guard<std::mutex> lck(resMtx);
+                updateMask();
+                return;
+            }
             // modulation accuracy and frequency error (EN 300 396-2 6.6.1.2, 7.4)
             dmo_vem::Meas m = dmo_vem::measure(b, mac.trafficColourCode(), mac.fragmentColourCode());
             const uint32_t ssi = mac.status().burstSrc;
+            // time mask, adjacent power, switching transients (EN 300 396-2 6.4.6, 6.4.3.2):
+            // measured bursts of a known transmitter that do not overdrive the receiver
+            const bool forMask = m.ok && !m.overload && ssi != 0;
+            mask.burst(b.sn1, b.y, forMask ? m.t1 : b.t1, std::isfinite(b.snrDb) ? std::pow(10.0, -b.snrDb / 10.0) : NAN,
+                       forMask ? m.freqHz : b.freqHz, forMask, ssi);
             const double tf = tuned.load(), ch = channelOf(tf);
             const double err = tf + m.freqHz - ch;
             std::lock_guard<std::mutex> lck(resMtx);
+            updateMask();
             snap.lastBurst = time(nullptr);
             snap.tunedHz = tf;
             snap.channelHz = ch;
@@ -266,6 +296,7 @@ private:
                 r.channelHz = ch;
                 r.levelDb = b.levelDb;
                 r.peakDbfs = b.peakDbfs;
+                r.close = mask.lastClose();
                 rows.push_back(r);
             }
         });
@@ -292,19 +323,27 @@ private:
             snap.log.push_back(le);
             while (snap.log.size() > 100) { snap.log.pop_front(); }
         });
-        std::vector<std::complex<float>> x;
+        std::vector<std::complex<float>> x, half;
         while (true) {
             {
                 std::unique_lock<std::mutex> lck(cvMtx);
                 if (cv.wait_for(lck, std::chrono::milliseconds(20), [this] { return stopFlag; })) { return; }
             }
-            if (resetReq.exchange(false)) { rx.reset(); mac.reset(); }
+            if (resetReq.exchange(false)) { rx.reset(); mac.reset(); dec.reset(); mask.reset(rx.samples()); }
+            if (gapReq.exchange(false)) {   // samples dropped (worker too slow): the stream has a gap
+                rx.reset();
+                dec.reset();
+                mask.gap(rx.samples());
+            }
             if (rxResetReq.exchange(false)) {   // after a pause: the samples are not contiguous
                 rx.reset();
+                dec.reset();
+                mask.gap(rx.samples());
                 std::lock_guard<std::mutex> lck(inMtx);
                 in.clear();
             }
             if (clearMeasReq.exchange(false)) {
+                mask.clearResults();
                 std::lock_guard<std::mutex> lck(resMtx);
                 snap.senders.clear();
             }
@@ -319,8 +358,16 @@ private:
                 x.swap(in);
                 in.clear();
             }
-            if (!x.empty()) { rx.process(x.data(), (int)x.size()); }
+            if (!x.empty()) {
+                // 288 kS/s kept for the emissions close to the carrier, 144 kS/s to the burst receiver
+                mask.feed288(x.data(), (int)x.size());
+                half.clear();
+                dec.process(x.data(), (int)x.size(), half);
+                if (!half.empty()) { rx.process(half.data(), (int)half.size()); }
+                mask.poll(rx.samples());
+            }
             std::lock_guard<std::mutex> lck(resMtx);
+            updateMask();
             snap.st = mac.status();
             snap.noiseDb = rx.noiseFloorDb();
             snap.running = true;
@@ -337,7 +384,7 @@ private:
     std::mutex cvMtx;
     std::condition_variable cv;
     bool stopFlag = false;
-    std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false }, clearMeasReq{ false }, wantRows{ false };
+    std::atomic<bool> resetReq{ false }, clearReq{ false }, rxResetReq{ false }, paused{ false }, clearMeasReq{ false }, wantRows{ false }, gapReq{ false };
     std::atomic<double> tuned{ 0.0 };
     std::vector<BurstRow> rows;      // measured bursts for the CSV (under resMtx)
     std::mutex resMtx;

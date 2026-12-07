@@ -10,7 +10,8 @@
 // Checks burst types, timing and carrier offset, CRCs, messages, call start and
 // end, the type-4 speech bits handed to the codec and the SDS text; the
 // transmitter measurement (dmo_vem.h): vector error, frequency, residual carrier
-// and SNR as generated.
+// and SNR as generated; the time mask, adjacent power and switching transients
+// (dmo_mask.h) on a train of DSBs at 288 kS/s with known faults added.
 //
 // Build and run (from the repository root):
 //   D=decoder_modules/ch_tetra_demodulator/src
@@ -26,6 +27,8 @@
 #include <vector>
 #include "dmo_mac.h"
 #include "dmo_vem.h"
+#include "dmo_mask.h"
+#include "analysis_tap_dsp.h"
 
 using cf = std::complex<float>;
 
@@ -410,6 +413,102 @@ int main() {
         snprintf(msg, sizeof(msg), "DSB 900 Hz, C0 8 %%: frequency %.2f Hz, residual carrier %.4f, RMS %.4f (CRC-checked: %d)",
                  m.freqHz, m.fit.residualCarrier, m.fit.rmsVe, m.src == dmo_vem::SRC_CRC);
         CHECK(m.ok && m.src == dmo_vem::SRC_CRC && std::fabs(m.freqHz - 900.0) < 1.0 && std::fabs(m.fit.residualCarrier - 0.08) < 0.01, msg);
+    }
+
+
+    // time mask, adjacent power, switching transients (dmo_mask.h): 230 DSBs at
+    // 288 kS/s every 4 timeslots (TETRA filter: the ramps are the filter tails), the
+    // first two in consecutive slots; the receiver path of the program (decimation
+    // to 144 kS/s, burst receiver, fit, tracker). Faults added in a second run: a
+    // carrier pulse +10 dB in t1, a tone at +50 kHz -40 dB during the bursts, a
+    // tone at -25 kHz -30 dB over t3; powers before the filter, relative to the burst.
+    {
+        Bits hh = schH(false, GROUP, MS_A, dmo::MSG_SETUP);
+        callElems(hh, false, true);
+        hh.fill(124);
+        const std::vector<uint8_t> b = dsb(schS(1, 2, 0), hh);
+        const int S2 = 2 * SPS, n = 235, NB = 230, gap = 4 * 255;
+        const std::vector<float> h2 = etsi_vem::tetraFilter(etsi_vem::FILTER_SYM, S2);
+        auto run = [&](int faults, dmo_mask::Result& res, int& nMeas) {
+            const size_t lead = 2000 * S2;
+            std::vector<uint64_t> sn0s;
+            uint64_t t0 = lead;
+            for (int k = 0; k < NB; k++) { sn0s.push_back(t0); t0 += (uint64_t)(k == 0 ? 255 : gap) * S2; }
+            std::vector<cf> imp((size_t)(t0 + 2000 * S2), cf(0.0f, 0.0f));
+            for (int k = 0; k < NB; k++) {
+                int ph = (k * 3) % 8;
+                for (int j = 0; j <= n; j++) {
+                    if (j > 0) { ph = (ph + etsi_vem::dibitPhase(b[2 * j - 2], b[2 * j - 1]) + 8) % 8; }
+                    imp[(size_t)sn0s[(size_t)k] + (size_t)j * S2] = std::polar((float)S2, (float)(ph * etsi_vem::PI_D / 4.0));
+                }
+            }
+            std::vector<cf> x = etsi_vem::filterCentred(imp, h2);
+            double pb = 0.0;
+            for (int i = 0; i < n * S2; i++) { pb += std::norm(x[(size_t)sn0s[5] + (size_t)i]); }
+            pb /= n * S2;
+            if (faults) {
+                const float aPulse = (float)std::sqrt(pb * 10.0), aAcp = (float)std::sqrt(pb * 1e-4), aTr = (float)std::sqrt(pb * 1e-3);
+                for (int k = 2; k < NB; k++) {
+                    const size_t s0 = (size_t)sn0s[(size_t)k], sm = s0 + (size_t)n * S2;
+                    if (faults == 1) { for (size_t i = s0 - 12 * S2; i < s0 - 8 * S2; i++) { x[i] += cf(aPulse, 0.0f); } }
+                    if (faults == 2) { for (size_t i = s0; i <= sm; i++) { x[i] += std::polar(aAcp, (float)(2.0 * etsi_vem::PI_D * 50000.0 * (double)i / 288000.0)); } }
+                    if (faults == 3) { for (size_t i = sm + 2 * S2; i < sm + 12 * S2; i++) { x[i] += std::polar(aTr, (float)(-2.0 * etsi_vem::PI_D * 25000.0 * (double)i / 288000.0)); } }
+                }
+            }
+            // receiver noise about 60 dB below the burst
+            std::normal_distribution<double> g(0.0, std::sqrt(pb * 1e-6 / 2.0));
+            for (auto& v : x) { v += cf((float)g(rng), (float)g(rng)); }
+            dmo::BurstReceiver r;
+            tetra_tap::Decim2 dec;
+            dmo_mask::Tracker tr;
+            nMeas = 0;
+            r.setCallback([&](const dmo::Burst& bu) {
+                dmo_vem::Meas m = dmo_vem::measure(bu, 0);
+                double nrel = std::isfinite(bu.snrDb) ? std::pow(10.0, -bu.snrDb / 10.0) : NAN;
+                if (m.ok) { nMeas++; }
+                tr.burst(bu.sn1, bu.y, m.ok ? m.t1 : bu.t1, nrel, m.ok ? m.freqHz : bu.freqHz, m.ok, MS_A);
+            });
+            std::vector<cf> half;
+            for (size_t i = 0; i < x.size(); i += 5760) {
+                const int c = (int)std::min<size_t>(5760, x.size() - i);
+                tr.feed288(&x[i], c);
+                half.clear();
+                dec.process(&x[i], c, half);
+                r.process(half.data(), (int)half.size());
+                tr.poll(r.samples());
+            }
+            tr.poll(~0ull >> 1);
+            res = tr.result(MS_A);
+        };
+        dmo_mask::Result a, f1, f2, f3;
+        int na = 0, nf = 0;
+        run(0, a, na);
+        run(1, f1, nf);
+        run(2, f2, nf);
+        run(3, f3, nf);
+        // 18 mW (12.55 dBm): Lmin -48.6 dBc (-36 dBm); without the power: -70 dBc, then the
+        // receiver floor (noise 60 dB below the burst) is too close to judge it
+        dmo_mask::Verdict va = dmo_mask::judge(a, 433.45e6, true, false, true, 12.55);
+        dmo_mask::Verdict va0 = dmo_mask::judge(a, 433.45e6, true, false, false, 0.0);
+        dmo_mask::Verdict v1 = dmo_mask::judge(f1, 433.45e6, true, false, true, 12.55);
+        dmo_mask::Verdict v2 = dmo_mask::judge(f2, 433.45e6, true, false, true, 12.55);
+        dmo_mask::Verdict v3 = dmo_mask::judge(f3, 433.45e6, true, false, true, 12.55);
+        snprintf(msg, sizeof(msg), "time mask: %d bursts measured, ramp-up %d / ramp-down %d averaged (the 200 newest; the consecutive pair once each)", na, a.nUp, a.nDn);
+        CHECK(na == NB && a.nUp == 200 && a.nDn == 200, msg);
+        snprintf(msg, sizeof(msg), "clean: t1 %.1f, t3 %.1f, before %.1f, after %.1f dBc, floor %.1f dBc: within the mask (Lmin %.1f dBc at 18 mW)",
+                 a.t1, a.t3, a.before, a.after, a.floorDbc, va.lmin);
+        CHECK(va.mask == 1 && a.t1 < 1.0 && a.t3 < 1.0 && a.before < -60.0 && a.after < -60.0 && std::fabs(va.lmin + 48.55) < 0.1, msg);
+        CHECK(va0.mask == -1 && va0.maskLimitedByRx, "clean, transmit power not known: Lmin -70 dBc not judged (receiver floor within 10 dB)");
+        snprintf(msg, sizeof(msg), "clean: ACP %.1f %.1f %.1f | %.1f %.1f %.1f dBc, transients %.1f dBc: within the limits",
+                 a.acp[0], a.acp[1], a.acp[2], a.acp[3], a.acp[4], a.acp[5], a.transient);
+        CHECK(va.acp == 1 && va.transient == 1 && a.acp[2] < -55.0 && a.acp[3] < -55.0, msg);
+        snprintf(msg, sizeof(msg), "pulse +10 dB in t1: t1 %.1f dBc (9 .. 11.5), outside the mask", f1.t1);
+        CHECK(v1.mask == 0 && f1.t1 > 9.0 && f1.t1 < 11.5, msg);
+        snprintf(msg, sizeof(msg), "tone +50 kHz -40 dB: ACP +50 kHz %.1f dBc (-41 .. -39), -25 / +25 kHz %.1f / %.1f dBc; outside the limit",
+                 f2.acp[4], f2.acp[2], f2.acp[3]);
+        CHECK(v2.acp == 0 && f2.acp[4] > -41.0 && f2.acp[4] < -39.0 && f2.acp[2] < -55.0, msg);
+        snprintf(msg, sizeof(msg), "tone -25 kHz -30 dB over t3: transient peak %.1f dBc (-31 .. -29), outside -45 dBc", f3.transient);
+        CHECK(v3.transient == 0 && f3.transient > -31.0 && f3.transient < -29.0, msg);
     }
 
     // MAC counters
