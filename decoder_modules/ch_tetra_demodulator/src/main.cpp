@@ -4535,10 +4535,27 @@ private:
     }
     // ---- top bar: GPS receiver and radio, in every mode; a click opens the GPS
     // dialog / the messages (without messenger the settings page of the radio) ----
-    struct TopItem { std::string label, value; ImVec4 col; int click; };
+    // dot: 0 none, 1 steady, 2 pulsing (data flowing); widest: the field keeps this width
+    struct TopItem { std::string label, value; ImVec4 col; int click; int dot = 0; std::string widest; };
     std::vector<TopItem> topItems() {
         std::vector<TopItem> v;
         char b[64];
+        // SDR: running only when samples really arrive (not just the play state)
+        {
+            TetraMeasSnapshot m = meas.get();
+            bool play = gui::mainWindow.sdrIsRunning();
+            double sr = sigpath::iqFrontEnd.getSampleRate();
+            double tol = 3.0 * m.inputRateUncPpm + 50.0;
+            bool loss = m.inputRate > 0.0 && m.inputRatePpm < -tol;
+            bool over = m.valid && m.sdrActive && (m.peakDbfs > -3.0f || (bandRes.valid && bandRes.peakDbfs > -3.0f));
+            std::string widest = std::string(ui_text::T("running")) + " 99.99 MS/s";
+            if (!play) { v.push_back({ "SDR", ui_text::T("stopped"), tc::grey(), 4, 1, widest }); }
+            else if (!(m.valid && m.sdrActive)) { v.push_back({ "SDR", ui_text::T("no data"), tc::bad(), 4, 1, widest }); }
+            else if (loss) { v.push_back({ "SDR", ui_text::T("samples lost"), tc::bad(), 4, 2, widest }); }
+            else if (over) { v.push_back({ "SDR", ui_text::T("overload"), tc::bad(), 4, 2, widest }); }
+            else { snprintf(b, sizeof(b), "%s %.2f MS/s", ui_text::T("running"), sr / 1e6); v.push_back({ "SDR", b, tc::good(), 4, 2, widest }); }
+            if (iqRec.recording) { v.push_back({ "REC", ui_text::T("I/Q"), tc::bad(), 5, 2, "" }); }
+        }
         // only for hardware that is connected and answers: GPS mouse with NMEA data
         // or the radio as position source; the radio when it answers on the PEI
         PeiState p = pei.get();
@@ -4563,7 +4580,9 @@ private:
     }
     float topItemW(const TopItem& it) {
         float pad = ImGui::GetStyle().FramePadding.x;
-        return ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + ImGui::CalcTextSize(it.value.c_str()).x + 2.0f * pad;
+        float vw = (std::max)(ImGui::CalcTextSize(it.value.c_str()).x, ImGui::CalcTextSize(it.widest.c_str()).x);
+        float dw = it.dot ? ImGui::GetFontSize() * 0.9f : 0.0f;
+        return dw + ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + vw + 2.0f * pad;
     }
     float topItemsWidth() {
         if (!enabled || !instUi) { return 0.0f; }   // the dialogs they open belong to the instrument view
@@ -4588,16 +4607,26 @@ private:
             dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
             float ty = p.y + 0.5f * (h - ImGui::GetTextLineHeight());
             float x = p.x + ImGui::GetStyle().FramePadding.x;
+            if (it.dot) {
+                // pulses once a second while data flows, steady otherwise
+                ImVec4 c = it.col;
+                if (it.dot == 2) { double ph = std::fmod(ImGui::GetTime(), 1.0); c.w = (float)(0.35 + 0.65 * (0.5 + 0.5 * std::cos(2.0 * 3.14159265 * ph))); }
+                float r = ImGui::GetFontSize() * 0.28f;
+                dl->AddCircleFilled(ImVec2(x + r, p.y + 0.5f * h), r, ImGui::GetColorU32(c), 16);
+                x += ImGui::GetFontSize() * 0.9f;
+            }
             dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_TextDisabled), it.label.c_str());
             x += ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f;
             dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(it.col), it.value.c_str());
             if (hov) {
-                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : "Settings: TETRA radio";
+                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : it.click == 4 ? "SDR: running only while samples arrive; red on sample loss or ADC overload. Click: SDR settings" : it.click == 5 ? "I/Q recording running" : "Settings: TETRA radio";
                 ImGui::SetTooltip("%s", ui_text::T(tip));
             }
             if (click) {
                 if (it.click == 1) { gpsDlgOpen = true; }
                 else if (it.click == 3) { msgOpen = true; }
+                else if (it.click == 4) { settingsOpen = true; settingsPage = 2; }
+                else if (it.click == 5) { }
                 else { settingsOpen = true; settingsPage = 13; }
             }
         }
