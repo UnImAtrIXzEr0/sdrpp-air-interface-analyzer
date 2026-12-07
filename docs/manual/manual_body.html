@@ -18,7 +18,7 @@
   <div class="l2"><a href="#s4-2">Empfehlungen je SDR-Typ</a></div>
   <div class="l2"><a href="#s4-3">Kalibrieren</a> · <a href="#s4-4">Pegel</a></div>
   <div class="l1"><a href="#s5">5 TETRA Analyzer: Grundbedienung</a></div>
-  <div class="l2"><a href="#s5-2">Audioqualität des gehörten Gesprächs</a></div>
+  <div class="l2"><a href="#s5-2">Audioqualität des gehörten Gesprächs</a> · <a href="#s5-3">Direktmodus (DMO)</a></div>
   <div class="l1"><a href="#s6">6 Messwerte</a></div>
   <div class="l1"><a href="#s7">7 Netz, Zelle und Duplex-Tabellen</a></div>
   <div class="l1"><a href="#s8">8 Stationen und Verkehr</a></div>
@@ -194,7 +194,7 @@ sdrpp</pre></li>
 <p>Jedes Feld der Statuszeile hat eine feste Breite – die seines längsten möglichen Textes –, damit nichts springt, wenn sich ein Wert ändert. Zahlen stehen rechtsbündig.</p>
 <table>
 <tr><th style="width:24%">Feld</th><th>Inhalt</th></tr>
-<tr><td>TETRA</td><td>Kennzeichen der Anwendung.</td></tr>
+<tr><td>TETRA TMO / TETRA DMO</td><td>Betriebsart: Bündelfunk mit Zelle (TMO) oder Direktmodus (DMO). Ein Klick schaltet zwischen TMO und DMO um; <span class="ui">Auto</span> gibt es nur in den Einstellungen (<a href="#s5-3">5.3</a>). Im Direktmodus zeigt <span class="ui">Sync</span> <b>DM-Bursts</b> und die MNI.</td></tr>
 <tr><td>Sync</td><td><b>Eingerastet</b> (Locked, grün): Decoder hat die Zelle. <b>Suche</b> (Searching, gelb): Symboltakt gefunden, Rahmenstruktur noch nicht. <b>Kein Sync</b> (No sync, rot). Mit NETSYMS: <b>NETSYMS</b> (grün), solange der Demodulator Symbole liefert.</td></tr>
 <tr><td>Zelle (Cell)</td><td>MCC-MNC und Farbcode, z. B. <code>901-9999 CC 1</code>; „--“ ohne eingerastete Zelle.</td></tr>
 <tr><td>DL</td><td>Frequenz des TETRA-VFO in MHz.</td></tr>
@@ -208,6 +208,7 @@ sdrpp</pre></li>
 <p>Die <b>Meldezeile</b> zeigt links immer nur eine Meldung, die wichtigste zuerst:</p>
 <ol>
   <li><b>ALARM:</b> mit den aktiven Alarmen (rot), wenn die Alarmüberwachung eingeschaltet ist (<a href="#s14">Kapitel 14</a>).</li>
+  <li><b>SDR ÜBERSTEUERT – Verstärkung verringern – Messwerte ungültig</b>: roter Balken anstelle der zweiten Statuszeile, in jedem Modus. Er erscheint, sobald die Wandlerspitze im empfangenen Band, die Spitze im TETRA-Kanal oder die Spitze eines DM-Bursts über −3 dBFS liegt, und bleibt 3 s stehen. Abhilfe: Verstärkung senken oder ein Dämpfungsglied vor das SDR setzen.</li>
   <li><b>ADC-Übersteuerung - Verstärkung verringern</b> (rot): Wandlerspitze über −3 dBFS.</li>
   <li><b>Abtastwerte verloren (USB / CPU)</b> (rot): Es kommen weniger Abtastwerte an, als die Abtastrate verspricht.</li>
   <li><b>Keine Zelle: Decoder nicht eingerastet</b> (gelb).</li>
@@ -301,7 +302,7 @@ sdrpp</pre></li>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Applikation TETRA (Application TETRA)</td></tr>
 <tr><td><span class="ui">Duplex-Tabellen</span> (Duplex tables)</td><td>Oben die Wahl der Duplex-Tabelle <span class="ui">Duplex-Tabelle:</span> (Duplex table:) <span class="ui">ETSI</span> | <span class="ui">Amateur radio</span> (<a href="#s5">Kapitel 5</a>), darunter die Tabellen; bearbeiten lassen sie sich mit der Tabelle Amateurfunk (<a href="#s7">Kapitel 7</a>).</td></tr>
 <tr><td><span class="ui">Namenslisten</span> (Name lists)</td><td>Kästchen <span class="ui">Stationsliste und Namenssuche</span> (Stations list and name lookup; nur in eigenen Netzen oder Amateurfunknetzen), darunter Stand der Namenslisten, <span class="ui">Download name lists</span> und <span class="ui">Reload files</span> (<a href="#s8">Kapitel 8</a>). Nur mit gesetztem Kästchen und dem eingebauten Decoder; fehlen die Listen, steht über dem Stationsstreifen <span class="ui">Keine Namenslisten - Einstellungen -&gt; Namenslisten</span>.</td></tr>
-<tr><td><span class="ui">Decoder / NETSYMS</span></td><td>Umschaltung <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span> und die NETSYMS-Einstellungen (<a href="#s5">Kapitel 5</a>).</td></tr>
+<tr><td><span class="ui">Decoder / NETSYMS</span></td><td>Umschaltung <span class="ui">Built-in decoder</span> | <span class="ui">NETSYMS over UDP</span> und die NETSYMS-Einstellungen (<a href="#s5">Kapitel 5</a>); <span class="ui">Betriebsart</span> Auto | nur TMO | DMO (<a href="#s5-3">5.3</a>); <span class="ui">DM-Sender im Test</span>: Leistungsklasse und Sendeleistung für die Grenzwerte der DM-Sender (<a href="#s12-dmo">Kapitel 12</a>).</td></tr>
 <tr><td colspan="2" style="font-weight:600;color:#5a6774">Erweitert (Advanced)</td></tr>
 <tr><td><span class="ui">Module</span> (Modules)</td><td><span class="ui">Modulverwaltung</span> (Module manager) und <span class="ui">Weitere Module</span>: jedes weitere Modul aufklappbar mit dem Kästchen <span class="ui">Aktiv</span> (Enabled) und seinen Einstellungen.</td></tr>
 </table>
@@ -464,6 +465,20 @@ sdrpp</pre></li>
 <p>Die Tabelle fasst je ISSI alle bewerteten Durchgänge zusammen: Gerät, <span class="ui">Letzte Gruppe</span> (Information), Zahl der Durchgänge, Sprachdauer, Pegel und Abweichung (über die Sprachzeit gemittelt), Höhen, Stille, Einsätze und Zeit des letzten Durchgangs. Der laufende Durchgang ist eingerechnet. Der neueste Sprecher steht oben; die Tabelle hat eine feste Höhe von acht Zeilen (bei kleinen Fenstern weniger, mindestens drei), ältere Sprecher sind darunter mit dem Scrollbalken erreichbar; Sprecher ohne bewertete Sprache erscheinen nicht. Ein Klick auf eine Zeile zeigt darunter den Pegel je Durchgang dieses Sprechers (die letzten 20, Sprecher in der Überschrift), sofern genug Platz ist, und unten die Diagnose seines letzten Durchgangs mit Sprache (Überschrift mit Sprecher und Uhrzeit). Ein Klick auf die Zeile des gerade sprechenden Teilnehmers schaltet die Diagnose zurück auf den laufenden Durchgang; ein Rechtsklick ordnet den Gerätetyp zu. Der Softkey <span class="ui">Sprecher löschen</span> (Clear talkers) leert die Tabelle.</p>
 <h3>Einstellungen</h3>
 <p><span class="ui">Einstellungen</span> → <span class="ui">Audioqualität</span>: <span class="ui">Audioqualität bewerten</span>, <span class="ui">Diagnose anzeigen</span>, <span class="ui">CSV-Protokoll je Durchgang</span> (während der CSV-Log läuft, eine Zeile je Durchgang in <code>&lt;Log&gt;_audio_quality.csv</code>, <a href="#s19-2">Anhang 19.2</a>) und die Tabelle der Gerätetypen. Der Gerätetyp ist frei eintragbar oder aus der Liste wählbar; <span class="ui">ISSI hinzufügen</span> legt eine Zeile für eine noch nicht gehörte ISSI an.</p>
+
+<h2 id="s5-3">Direktmodus (DMO)</h2>
+<p>Funkgeräte im Direktmodus (DMO, EN 300 396) sprechen ohne Zelle direkt miteinander. Das Programm empfängt diese Aussendungen auf der Frequenz des TETRA-VFO, dekodiert die Signalisierung (DMAC-SYNC, DM-SETUP, DM-TX-CEASED, DM-SDS) und spielt unverschlüsselte Sprache (DM-1) ab. Verschlüsselte Rufe (DM-2-A/B/C) werden nur angezeigt.</p>
+<h3>Betriebsart</h3>
+<p>Unter <span class="ui">Einstellungen</span> → <span class="ui">Decoder / NETSYMS</span> → <span class="ui">Betriebsart</span>:</p>
+<ul>
+  <li><span class="ui">Auto</span>: Der Direktmodus-Empfänger läuft, solange der Decoder auf keine Zelle eingerastet ist; die DMO-Ansicht erscheint, sobald DM-Bursts kommen.</li>
+  <li><span class="ui">nur TMO</span>: nur Zellen, der Direktmodus-Empfänger ist aus.</li>
+  <li><span class="ui">DMO</span>: Die DMO-Ansicht wird immer gezeigt, der Empfänger läuft immer.</li>
+</ul>
+<p>Schneller geht es über das Kennzeichen <b>TETRA TMO</b> / <b>TETRA DMO</b> links in der Statuszeile: ein Klick schaltet zwischen TMO und DMO um.</p>
+<h3>Anzeige</h3>
+<p>Im Direktmodus zeigt <span class="ui">Sync</span> <b>DM-Bursts</b> und die MNI. Im Monitor steht in der Inhaltsspalte der Block <b>Direktmodus (DMO)</b>: Kanal (frei, Sprache, Signalisierung), laufender Ruf mit Sender, Ziel, Rufart und Verschlüsselung, die letzte DM-SDS und die Liste <b>Rufe und Meldungen</b>. <span class="ui">Playing</span> nennt den Sprecher. Die Audioqualität (<a href="#s5-2">5.2</a>) wird auch für DMO-Sprache bewertet. Im Direktmodus gibt es die Modi <span class="ui">Monitor</span> und <span class="ui">Messen</span> mit den Ansichten Spektrum, TX-Analyse und Audioqualität; die Messungen der DM-Sender stehen in <a href="#s12-dmo">Kapitel 12</a>.</p>
+<div class="box"><b class="t">Abstimmen</b>Den TETRA-VFO auf den DMO-Kanal legen, das SDR etwa 100 kHz daneben. Während einer Messung oder Aufnahme nicht umstimmen.</div>
 
 <!-- ============================================================ -->
 <h1 id="s6" class="pb"><span class="num">6</span>Messwerte</h1>
@@ -731,6 +746,21 @@ sdrpp</pre></li>
 <h3>Modulationsgenauigkeit und Frequenzfehler der Uplink-Bursts</h3>
 <p>Ist unter <span class="ui">Zeitmaske einstellen</span> → <span class="ui">Station</span> „Mobile station (uplink)“ gewählt, misst die Burst-Analyse zusätzlich jeden Uplink-Burst wie TS 100 394-1 10.1.3 und 10.2.1: TETRA-Filter, Modell aus TS 100 392-2 6.6.1.2 mit Symbolzeitpunkt, Frequenz, Restträger C0 und Amplitude C1 je Burst. Eine Amplitudenänderung über den Burst wird nicht ausgeglichen, sie zählt zum Vektorfehler. Burst-Art und Lage werden an der Trainingssequenz erkannt (normaler Uplink-Burst mit Trainingssequenz 1 oder 2, Steuer-Burst). Die idealen Symbole S(k) stammen aus den dekodierten Blöcken: Ist die Zelle bekannt, werden die Blöcke mit Prüfsumme neu kodiert („CRC-checked“); bei Sprache oder fehlerhaften Blöcken stammen sie aus den Symbolentscheidungen.</p>
 <p>Angezeigt wird über die letzten 200 Bursts, in drei getrennten Gruppen: <b>NUB TS1, S(k) CRC-checked</b> – nur hier gibt es ein Urteil gegen die Grenzen aus 7.3.1.2 (RMS &lt; 10 % in jedem Burst, Spitze &lt; 30 % in jedem Symbol, Restträger &lt; 5 %), denn die Norm misst normale Uplink-Bursts mit Trainingssequenz 1 (10.1.1); <b>NUB TS1, S(k) from decisions</b> – Richtwert, weil eine falsche Entscheidung einen Teil des Fehlers verdeckt; <b>Other bursts (TS2, CB)</b> – von 10.1.1 nicht erfasst, ohne Urteil. Normbezug: <a href="#n-mod-ul">Modulationsgenauigkeit des Endgeräts</a> und <a href="#n-freq">Trägerfrequenzfehler</a> im Anhang. Der Frequenzfehler df (10.2.1) gilt für jeden Burst, Grenze für ein Endgerät ±100 Hz (7.3.2.2); er wird nur mit externer oder kalibrierter Referenz gegen die Grenze geprüft. Wird der Downlink der Zelle gleichzeitig dekodiert, zeigt <span class="ui">MS vs. BS</span> den Fehler des Endgeräts gegenüber der Basisstation: Der Fehler des Downlinks wird auf die Uplink-Frequenz umgerechnet und abgezogen, damit fällt der Fehler des SDR heraus.</p>
+
+<h3 id="s12-dmo">DM-Sender (Direktmodus) messen</h3>
+<p>Im Direktmodus misst das Programm jeden empfangenen DM-Burst und zeigt im Modus <span class="ui">Messen</span> in der Inhaltsspalte die Tabelle <b>DM-Sender</b>, je Sender (ISSI) über die letzten 200 Bursts:</p>
+<table>
+<tr><th style="width:26%">Zeile</th><th>Inhalt</th><th style="width:18%">Grenze</th></tr>
+<tr><td><span class="ui">Mod.-Genauigk. 6.6.1.2</span></td><td>Vektorfehler RMS / Spitze aus Synchronisations- und Signalisierungs-Bursts, deren ideale Symbole aus den mit CRC geprüften Blöcken neu kodiert sind. Sprach-Bursts (ideale Symbole aus den Entscheidungen) stehen getrennt als Richtwert <span class="ui">Mod.-Gen. (Sprache)</span>.</td><td>10 % / 30 %</td></tr>
+<tr><td><span class="ui">Frequenzfehler 7.4</span></td><td>Mittel und größter Betrag gegen die eingestellte Frequenz auf dem 6,25-kHz-Raster. Bewertet nur mit externer 10-MHz-Referenz oder manuell kalibriertem SDR, sonst Richtwert.</td><td>±1,0 kHz</td></tr>
+<tr><td><span class="ui">Rauschabstand</span></td><td>Abstand Burst zu Rauschen. Liegt die Burstspitze über −3 dBFS, steht <b>Übersteuert</b> und der Burst wird nicht bewertet.</td><td>–</td></tr>
+<tr><td><span class="ui">Zeitmaske 6.4.6</span></td><td>t1 / t3 / Leistung außerhalb des Bursts in dBc, gemittelt über 200 Bursts. Bis dahin steht n/200.</td><td>+6 / +3 dBc; −70 dBc oder −36 dBm</td></tr>
+<tr><td><span class="ui">ACP 6.4.3.2.1</span></td><td>Nachbarkanalleistung bei ±25, ±50 und ±75 kHz über den Nutzteil des Bursts.</td><td>siehe <a href="#n-dmo">Normbezug</a></td></tr>
+<tr><td><span class="ui">Schaltspitzen 6.4.3.2.2</span></td><td>Höchstwert (Max Hold) bei ±25 kHz während der Rampen t1 und t3.</td><td>−45 dBc (Klasse 4/4L/5/5L), sonst −50 dBc</td></tr>
+<tr><td><span class="ui">Empfängerrauschen</span></td><td>Messgrenze des Empfängers in dBc. Werte weniger als 10 dB darüber werden nicht bewertet und zeigen <b>Empfänger</b>: Der Sender kann besser sein.</td><td>–</td></tr>
+</table>
+<p>Unter <span class="ui">Einstellungen</span> → <span class="ui">Decoder / NETSYMS</span> → <span class="ui">DM-Sender im Test</span> die Leistungsklasse (<span class="ui">Leistungsklasse 4, 4L, 5 oder 5L</span>) und, wenn bekannt, die Sendeleistung des Prüflings in dBm eintragen (18 mW = 12,6 dBm). Die Norm verlangt außerhalb des Bursts, im Nachbarkanal und bei den Schaltspitzen nichts unter −36 dBm; erst mit der Sendeleistung kann das Programm diese Grenze in dBc umrechnen. Ohne Angabe gelten die strengeren reinen dBc-Grenzen.</p>
+<p>Aufbau: Prüfling mit kleinster Leistung (Testbetrieb), Dämpfungsglied vor dem SDR, so dass die Bursts etwa −20 dBFS Spitze erreichen; die rote Übersteuerungswarnung darf nicht erscheinen. Bei laufendem CSV-Log schreibt das Programm je Burst eine Zeile in <code>&lt;log&gt;_dmo.csv</code> (<a href="#s19-2">19.2</a>).</p>
 
 <!-- ============================================================ -->
 <h1 id="s13"><span class="num">13</span>Mehrwegeempfang</h1>
@@ -1153,6 +1183,17 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>bass_db</code>, <code>treble_db</code>, <code>band_100_hz</code> … <code>band_3150_hz</code></td><td>Bässe, Höhen und die Terzbänder relativ zum Langzeitspektrum nach ITU-T P.50</td></tr>
 </table>
 
+<p><code>_dmo.csv</code> (DM-Sender, <a href="#s12-dmo">Kapitel 12</a>) – eine Zeile je gemessenem DM-Burst, nur im Direktmodus mit laufendem CSV-Log:</p>
+<table class="plain">
+<tr><th style="width:36%">Spalten</th><th>Inhalt</th></tr>
+<tr><td><code>time</code>, <code>ssi</code>, <code>burst</code>, <code>channel_hz</code></td><td>Zeit, Sender-ISSI, Burst-Art (DSB, DNB1, DNB2), eingestellte Kanalfrequenz</td></tr>
+<tr><td><code>freq_error_hz</code>, <code>freq_ref</code></td><td>Frequenzfehler gegen den Kanal; Referenz <code>internal</code>, <code>external</code> oder <code>calibrated</code></td></tr>
+<tr><td><code>rms_ve_pct</code>, <code>peak_ve_pct</code>, <code>peak_symbol</code>, <code>residual_carrier_pct</code></td><td>Vektorfehler RMS und Spitze, Symbol der Spitze, Restträger</td></tr>
+<tr><td><code>ideal_symbols</code>, <code>bit_errors</code>, <code>phase_adjust_deviation</code>, <code>ve_judged</code></td><td>Herkunft der idealen Symbole (<code>crc</code>, <code>partial</code>, <code>decisions</code>), Bitfehler gegen die neu kodierten Blöcke, Abweichung der Phasenausgleichsbits, 1 = gegen 6.6.1.2 bewertet</td></tr>
+<tr><td><code>snr_db</code>, <code>level_dbfs</code>, <code>peak_dbfs</code>, <code>overload</code></td><td>Rauschabstand, Pegel und Spitze des Bursts, 1 = übersteuert</td></tr>
+<tr><td><code>acp_m75_dbc</code> … <code>acp_p75_dbc</code></td><td>Nachbarkanalleistung dieses Bursts bei −75 … +75 kHz (die Grenzen gelten für das Mittel über 200 Bursts)</td></tr>
+</table>
+
 <h2 id="s19-5">Messverfahren und Normbezug</h2>
 <p>Für jede Messgröße steht hier, worauf sie sich stützt: Norm, Abschnitt und Seite, eine kurze Erklärung, was die Norm verlangt, wie das Programm misst und wo es vom Prüfverfahren abweicht. Die Texte geben die Normen sinngemäß wieder; maßgeblich ist immer das Original. Die Prüfverfahren der Norm setzen ein Messsystem mit Kabelanschluss und ein Gerät im Testbetrieb voraus. Das Programm misst dagegen am laufenden Netz über die Luft mit einem SDR. Auch eine Messung „nach Prüfverfahren“ ist deshalb keine Konformitätsprüfung.</p>
 <table class="plain">
@@ -1162,6 +1203,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td>[N3]</td><td>ETSI TS 100 392-7 V4.2.1 (2026-04): TETRA V+D, Teil 7: Sicherheit (nur für die Anzeige der Verschlüsselung, keine Messgröße)</td></tr>
 <tr><td>[N4]</td><td>ETSI TS 100 392-16 V1.2.1: TETRA V+D, Teil 16: Netzleistungsmerkmale, Abschnitt 7.4 Sendepegel (nur für die Audioqualität)</td></tr>
 <tr><td>[N5]</td><td>ITU-T P.56 (12/2011): Objektive Messung des aktiven Sprachpegels; ITU-T P.50 (09/1999): Kunstsprache, Langzeitspektrum (nur für die Audioqualität)</td></tr>
+<tr><td>[N6]</td><td>ETSI EN 300 396-2 V1.4.1: TETRA Direktmodus (DMO), Teil 2: Funkaspekte; EN 300 396-3 V1.4.1: Teil 3: Mobilstation zu Mobilstation, Luftschnittstellenprotokoll (nur für den Direktmodus)</td></tr>
 </table>
 <p>„S.“ ist die Seite im ETSI-PDF. Die harmonisierten Normen EN 300 394-1 und EN 300 392-2 sind ältere Ausgaben derselben Teile. Einordnung: <span class="grade g1">Prüfverfahren</span> gemessen wie in der Norm beschrieben (Abweichungen genannt) · <span class="grade g2">Normgrenze, vereinfacht</span> Grenzwert aus der Norm, Messung vereinfacht, daher nur Richtwert · <span class="grade g3">ohne Normbezug</span> eigene Hilfsgröße.</p>
 
@@ -1257,6 +1299,15 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td>Norm</td><td>Kein Messverfahren in der Norm. Bezug: Trainingssequenzen [N2] 9.4.4.3.2 (S. 168); Ausbreitungsmodelle für Empfängerprüfungen [N2] 6.8.3 mit Tabelle 6.60 (S. 119–120).</td></tr>
 <tr><td>Kurz erklärt</td><td>Das Programm schätzt aus der bekannten Trainingssequenz die Kanalimpulsantwort. Die Norm nutzt für ihre Empfängerprüfungen Modelle mit Echos, etwa ein Hügelland-Modell mit einem Echo nach 15 µs und ein Entzerrer-Prüfmodell mit Echos bis 99,3 µs. Daran lässt sich ablesen, welche Echos ein Empfänger noch verkraften soll.</td></tr>
 <tr><td>Einordnung</td><td><span class="grade g3">ohne Normbezug</span></td></tr>
+</table>
+
+<table class="norm" id="n-dmo">
+<tr><th colspan="2">DM-Sender (Direktmodus)</th></tr>
+<tr><td>Im Programm</td><td>Tabelle <span class="ui">DM-Sender</span> (<a href="#s12-dmo">Kapitel 12</a>), <code>_dmo.csv</code></td></tr>
+<tr><td>Norm</td><td>Vektorfehler [N6] 6.6.1.2 (S. 25/26); Trägerfrequenz [N6] 7.4 (S. 34); Zeitmaske [N6] 6.4.6, Bild 7 und Tabelle 6 (S. 22), Messverfahren [N1] F.6.2.2 (S. 174); Nachbarkanalleistung [N6] 6.4.3.2.1, Tabellen 3a/3b (S. 19); Schaltspitzen [N6] 6.4.3.2.2 (S. 19/20).</td></tr>
+<tr><td>Grenze</td><td>Vektorfehler RMS &lt; 10 %, Spitze &lt; 30 %; Frequenz ±1,0 kHz; Zeitmaske t1 (16 Symbole vor dem ersten Nutzsymbol) ≤ +6 dBc, t3 (15 Symbole nach dem letzten) ≤ +3 dBc, außerhalb −70 dBc oder −36 dBm; Nachbarkanal unter 700 MHz bei 25 / 50 / 75 kHz −60 / −70 / −70 dBc (Klasse 4, 4L, 5, 5L: −55 / −70 / −70), über 700 MHz −55 / −65 / −65 dBc (Klasse 1: −55 / −70 / −70); Schaltspitzen −50 dBc (Klasse 4, 4L, 5, 5L: −45 dBc); jeweils nicht strenger als −36 dBm.</td></tr>
+<tr><td>So misst das Programm</td><td>Burst-Empfänger mit Präambel-Erkennung, Anpassung an das Modell aus 6.6.1.2 je Burst. Leistung über der Zeit nach dem TETRA-Filter, 0 dB = mittlere Leistung im Nutzteil, Mittel über 200 Bursts; eine Rampe neben einem anderen Burst zählt nicht (die Maske gilt dann nur am ersten Anfang und letzten Ende).</td></tr>
+<tr><td>Abweichungen</td><td>Über die Luft statt im Prüfaufbau; Werte nahe am Empfängerrauschen werden nicht bewertet. Ohne eingetragene Sendeleistung entfällt die −36-dBm-Regel.</td></tr>
 </table>
 
 <h3>Weitere Größen ohne Normbezug</h3>
