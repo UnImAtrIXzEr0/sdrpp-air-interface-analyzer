@@ -7930,6 +7930,19 @@ private:
     static double nz(float v) { return std::isnan(v) ? -999.0 : (double)v; }   // JSON has no NaN
 
     void extraLoops() {
+        // the user retuned (SDR centre or VFO moved, not an AFC step): the carrier loops of
+        // the demodulator start again from 0 Hz. Otherwise the FLL keeps the offset it
+        // wandered to on the old frequency (on noise up to its limit of +-18 kHz) and has
+        // to pull in from there on the new carrier, which can end in a lock kHz off the carrier
+        if (vfo) {
+            double c = gui::waterfall.getCenterFrequency(), o = vfo->getOffset();
+            bool afcStep = afcAnchorValid && std::fabs(o - afcLastSet) <= 1.0;
+            if (std::fabs(c - tunedCenter) > 0.5 || (std::fabs(o - tunedOffset) > 0.5 && !afcStep)) {
+                if (tunedCenter != 0.0 && enabled) { mainDemodulator.reset(); }
+            }
+            tunedCenter = c;
+            tunedOffset = o;
+        }
         if (reportReq.exchange(false)) {
             std::string r = makeReport();
             std::lock_guard<std::mutex> lck(reportMtx);
@@ -9614,6 +9627,7 @@ private:
     bool compOriginOffset = true;    // edition default: display without I/Q offset
     bool afcEnabled = true;     // edition default
     bool afcAnchorValid = false;
+    double tunedCenter = 0.0, tunedOffset = 0.0;   // last tuning seen by extraLoops (retune: demodulator reset)
     double afcAnchor = 0.0, afcLastSet = 0.0;
     std::string afcStatus;
     std::chrono::steady_clock::time_point afcLastStep;

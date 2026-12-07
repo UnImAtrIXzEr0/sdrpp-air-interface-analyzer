@@ -130,15 +130,16 @@ namespace LoadingScreen {
         radialGlow(dl, ImVec2(p0.x + sz.x * 0.5f, p0.y + sz.y * 0.5f - 60.0f * s), (std::min)(460.0f * s, sz.x * 0.5f), IM_COL32(27, 76, 122, 90));
 
         // Footer: origin and authors
-        const char* foot = "SDR++ by Alexandre Rouma (ON5RYZ)  -  SDR++Brown by sannysanoff  -  Air Interface Analyzer by Dennis, DB2OE";
+        const char* foot = "Air Interface Analyzer by Dennis, DB2OE  -  based on SDR++ and SDR++Brown (GPL-3.0)";
         ImVec2 fs = textSize(tiny, foot);
         float fy = p1.y - fs.y - 22.0f * s;
         float ruleY = fy - 14.0f * s;
 
         // Centre block: logo, label, name, tagline
-        const char* label = "SDR++ EDITION";
+        const char* label = "DIGITAL RADIO ANALYZER";
         const char* name = "Air Interface Analyzer";
-        std::string tag = std::string("Digital radio measurement receiver   \xC2\xB7   Version ") + EDITION_VERSION + "   \xC2\xB7   experimental beta";
+        std::string tag = std::string("Digital radio measurement receiver   \xC2\xB7   Version ") + EDITION_VERSION;
+        if (EDITION_HAS_STAGE) { tag += std::string("   \xC2\xB7   ") + EDITION_STAGE; }
         ImVec2 sl = textSize(tiny, label);
         ImVec2 sn = textSize(big, name);
         ImVec2 st = textSize(base, tag.c_str());
