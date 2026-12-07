@@ -4484,7 +4484,10 @@ private:
         int st = osmotetradecoder.getRxState();
         bool sym = symbolExtractor.sync;
         const char* wSync = longestT({ "Locked", "Searching", "No sync", "NETSYMS", "DM bursts" });
-        if (decoder_mode != 0) { statusItem("Sync", sym ? tc::good() : tc::bad(), sym ? "NETSYMS" : ui_text::T("No sync"), wSync); }
+        // no samples arriving (SDR stopped): live values grey or "--", the last cell stays grey
+        const bool live = m.valid && m.sdrActive;
+        if (!live) { statusItem("Sync", tc::grey(), "--", wSync); }
+        else if (decoder_mode != 0) { statusItem("Sync", sym ? tc::good() : tc::bad(), sym ? "NETSYMS" : ui_text::T("No sync"), wSync); }
         else if (dmoNow) {
             // direct mode: DM bursts in the last 2 s (a DM channel is idle between calls)
             if (dmoRx.recent(2.0)) { statusItem("Sync", tc::good(), ui_text::T("DM bursts"), wSync); }
@@ -4495,12 +4498,12 @@ private:
         else { statusItem("Sync", tc::bad(), ui_text::T("No sync"), wSync); }
         if (decoder_mode == 0 && dmoNow) {
             dmo::Status ds = dmoRx.status();
-            if (ds.mni) { snprintf(b, sizeof(b), "%03u-%u", ds.mni >> 14, ds.mni & 0x3fff); statusItem("MNI", tc::val(), b, "888-88888 CC 88"); }
+            if (ds.mni) { snprintf(b, sizeof(b), "%03u-%u", ds.mni >> 14, ds.mni & 0x3fff); statusItem("MNI", live ? tc::val() : tc::grey(), b, "888-88888 CC 88"); }
             else { statusItem("MNI", tc::grey(), "--", "888-88888 CC 88"); }
         }
         else if (decoder_mode == 0 && st == 2 && osmotetradecoder.getMcc() != 0) {
             snprintf(b, sizeof(b), "%03d-%d CC %d", osmotetradecoder.getMcc(), osmotetradecoder.getMnc(), osmotetradecoder.getCc());
-            statusItem("Cell", tc::val(), b, "888-88888 CC 88");
+            statusItem("Cell", live ? tc::val() : tc::grey(), b, "888-88888 CC 88");
         }
         else { statusItem("Cell", tc::grey(), "--", "888-88888 CC 88"); }
         snprintf(b, sizeof(b), "%.4f MHz", mainVfoFreq() / 1e6);
@@ -4509,17 +4512,18 @@ private:
         if (m.valid && m.sdrActive) { snprintf(b, sizeof(b), cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f)); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Level", m.valid && m.peakDbfs > -3.0f ? tc::bad() : tc::val(), b, cal ? "-188.8 dBm" : "-188.8 dBFS", true);
-        if (m.valid && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
+        if (live && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
         statusItem("MER", tc::val(), b, "88.8 dB", true);
-        if (m.absErrValid) { snprintf(b, sizeof(b), "%+.0f Hz", m.absErrHz); }
-        else if (m.valid && m.symSync) { snprintf(b, sizeof(b), "%+.0f Hz*", m.carrierOffsetHz); }
+        if (!live) { snprintf(b, sizeof(b), "--"); }
+        else if (m.absErrValid) { snprintf(b, sizeof(b), "%+.0f Hz", m.absErrHz); }
+        else if (m.symSync) { snprintf(b, sizeof(b), "%+.0f Hz*", m.carrierOffsetHz); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Freq. error", tc::val(), b, "+88888 Hz*", true);
         if (decoder_mode == 0) {
             uint32_t ok = 0, fail = 0;
             for (int i = 0; i < 4; i++) { ok += m.crcOk[i]; fail += m.crcFail[i]; }
             if (ok + fail > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * fail / (ok + fail)); } else { snprintf(b, sizeof(b), "--"); }
-            statusItem("CRC errors", tc::val(), b, "188.8 %", true);
+            statusItem("CRC errors", live ? tc::val() : tc::grey(), b, "188.8 %", true);
         }
         // right: what matters in this mode (GPS and radio are in the top bar, topItems)
         struct RightItem { const char* label; std::string value; ImVec4 col; int click; const char* tip; };
@@ -4582,10 +4586,27 @@ private:
     }
     // ---- top bar: GPS receiver and radio, in every mode; a click opens the GPS
     // dialog / the messages (without messenger the settings page of the radio) ----
-    struct TopItem { std::string label, value; ImVec4 col; int click; };
+    // dot: 0 none, 1 steady, 2 pulsing (data flowing); widest: the field keeps this width
+    struct TopItem { std::string label, value; ImVec4 col; int click; int dot = 0; std::string widest; };
     std::vector<TopItem> topItems() {
         std::vector<TopItem> v;
         char b[64];
+        // SDR: running only when samples really arrive (not just the play state)
+        {
+            TetraMeasSnapshot m = meas.get();
+            bool play = gui::mainWindow.sdrIsRunning();
+            double sr = sigpath::iqFrontEnd.getSampleRate();
+            double tol = 3.0 * m.inputRateUncPpm + 50.0;
+            bool loss = m.inputRate > 0.0 && m.inputRatePpm < -tol;
+            bool over = m.valid && m.sdrActive && (m.peakDbfs > -3.0f || (bandRes.valid && bandRes.peakDbfs > -3.0f));
+            std::string widest = std::string(ui_text::T("running")) + " 99.99 MS/s";
+            if (!play) { v.push_back({ "SDR", ui_text::T("stopped"), tc::grey(), 4, 1, widest }); }
+            else if (!(m.valid && m.sdrActive)) { v.push_back({ "SDR", ui_text::T("no data"), tc::bad(), 4, 1, widest }); }
+            else if (loss) { v.push_back({ "SDR", ui_text::T("samples lost"), tc::bad(), 4, 2, widest }); }
+            else if (over) { v.push_back({ "SDR", ui_text::T("overload"), tc::bad(), 4, 2, widest }); }
+            else { snprintf(b, sizeof(b), "%s %.2f MS/s", ui_text::T("running"), sr / 1e6); v.push_back({ "SDR", b, tc::good(), 4, 2, widest }); }
+            if (iqRec.recording) { v.push_back({ "REC", ui_text::T("I/Q"), tc::bad(), 5, 2, "" }); }
+        }
         // only for hardware that is connected and answers: GPS mouse with NMEA data
         // or the radio as position source; the radio when it answers on the PEI
         PeiState p = pei.get();
@@ -4610,7 +4631,9 @@ private:
     }
     float topItemW(const TopItem& it) {
         float pad = ImGui::GetStyle().FramePadding.x;
-        return ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + ImGui::CalcTextSize(it.value.c_str()).x + 2.0f * pad;
+        float vw = (std::max)(ImGui::CalcTextSize(it.value.c_str()).x, ImGui::CalcTextSize(it.widest.c_str()).x);
+        float dw = it.dot ? ImGui::GetFontSize() * 0.9f : 0.0f;
+        return dw + ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f + vw + 2.0f * pad;
     }
     float topItemsWidth() {
         if (!enabled || !instUi) { return 0.0f; }   // the dialogs they open belong to the instrument view
@@ -4635,16 +4658,26 @@ private:
             dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_Button), ImGui::GetStyle().FrameRounding);
             float ty = p.y + 0.5f * (h - ImGui::GetTextLineHeight());
             float x = p.x + ImGui::GetStyle().FramePadding.x;
+            if (it.dot) {
+                // pulses once a second while data flows, steady otherwise
+                ImVec4 c = it.col;
+                if (it.dot == 2) { double ph = std::fmod(ImGui::GetTime(), 1.0); c.w = (float)(0.35 + 0.65 * (0.5 + 0.5 * std::cos(2.0 * 3.14159265 * ph))); }
+                float r = ImGui::GetFontSize() * 0.28f;
+                dl->AddCircleFilled(ImVec2(x + r, p.y + 0.5f * h), r, ImGui::GetColorU32(c), 16);
+                x += ImGui::GetFontSize() * 0.9f;
+            }
             dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(ImGuiCol_TextDisabled), it.label.c_str());
             x += ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f;
             dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(it.col), it.value.c_str());
             if (hov) {
-                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : "Settings: TETRA radio";
+                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : it.click == 4 ? "SDR: running only while samples arrive; red on sample loss or ADC overload. Click: SDR settings" : it.click == 5 ? "I/Q recording running" : "Settings: TETRA radio";
                 ImGui::SetTooltip("%s", ui_text::T(tip));
             }
             if (click) {
                 if (it.click == 1) { gpsDlgOpen = true; }
                 else if (it.click == 3) { msgOpen = true; }
+                else if (it.click == 4) { settingsOpen = true; settingsPage = 2; }
+                else if (it.click == 5) { }
                 else { settingsOpen = true; settingsPage = 13; }
             }
         }
