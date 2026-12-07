@@ -8510,38 +8510,34 @@ private:
             ImGui::TextDisabled("%s", tr.c_str());
         }
 
-        // ---- recommendation ----
-        if (aqRecommend && r.durationS > 0) {
-            ImGui::Spacing();
-            int basis = deviceBasis(dev);
-            std::string right = dev.empty() ? std::string(ui_text::T("device type: general")) : dev + ": " + ui_text::T(aqBasisText(basis));
-            instHeader(ui_text::T("Recommendation"), w, right.c_str());
-            std::vector<Hint> hs = recommend(r, dev);
-            for (const Hint& hnt : hs) {
-                ImVec4 c = hnt.sev == 1 ? tc::good() : hnt.sev == 2 ? tc::warn() : hnt.sev == 3 ? tc::bad() : tc::grey();
-                ImGui::TextColored(c, "%s", "*");
-                ImGui::SameLine();
-                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - em * 1.5f);
-                ImGui::TextWrapped("%s", ui_text::T(hnt.text.c_str()));
-                if (!hnt.device.empty()) {
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-                    ImGui::TextWrapped("%s", ui_text::T(hnt.device.c_str()));
-                    ImGui::PopStyleColor();
-                }
-                ImGui::PopTextWrapPos();
-            }
-        }
-
         // ---- talkers ----
         ImGui::Spacing();
-        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("click: level per transmission, right-click: device type"));
-        const auto& ts = aqLive.talkers();
+        // newest first, only talkers with rated speech, at most AQ_MAX_TALKERS rows (no jumping lines)
+        static constexpr int AQ_MAX_TALKERS = 8;
+        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, right-click: device type"));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio."));
+        }
+        const auto& tsAll = aqLive.talkers();
+        std::vector<std::pair<uint32_t, TalkerStats>> ts;
+        for (const auto& kv : tsAll) {
+            bool isLive = live && kv.first == aqLive.curTalkerIssi();
+            bool liveSpeech = isLive && !r.noSpeech && !std::isnan(r.levelDbm0);
+            if (kv.second.speechS > 0 || liveSpeech) { ts.push_back(kv); }
+        }
+        std::sort(ts.begin(), ts.end(), [&](const auto& a, const auto& b) {
+            bool la = a.second.live || (live && a.first == aqLive.curTalkerIssi());
+            bool lb = b.second.live || (live && b.first == aqLive.curTalkerIssi());
+            if (la != lb) { return la; }
+            return a.second.last > b.second.last;
+        });
+        if ((int)ts.size() > AQ_MAX_TALKERS) { ts.resize(AQ_MAX_TALKERS); }
         if (ts.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission rated yet.")); }
         else if (ImGui::BeginTable(CONCAT("##_aq_talk_", name), 11, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
             const char* hd[11] = { "ISSI", "Device", "Last group", "PTT", "Speech", "Level", "Dev.", "Treble", "Silence", "Onsets", "Last" };
             for (int i = 0; i < 11; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i]), i < 2 ? ImGuiTableColumnFlags_WidthStretch : ImGuiTableColumnFlags_WidthFixed); }
             ImGui::TableHeadersRow();
-            uint32_t sel = aqLive.selected ? aqLive.selected : talker;
+            uint32_t sel = talker;   // the talker of the current / last transmission
             for (const auto& kv : ts) {
                 // the running transmission counts in its talker's row already
                 TalkerStats s = kv.second;
@@ -8560,7 +8556,7 @@ private:
                 ImGui::TableNextColumn();
                 std::string nm = aqTalkerName(kv.first);
                 bool isSel = kv.first == sel;
-                if (ImGui::Selectable((nm + "##_aq_row_" + std::to_string(kv.first) + name).c_str(), isSel, ImGuiSelectableFlags_SpanAllColumns)) { aqLive.selected = kv.first; }
+                if (ImGui::Selectable((nm + "##_aq_row_" + std::to_string(kv.first) + name).c_str(), isSel, ImGuiSelectableFlags_SpanAllColumns)) {}
                 if (ImGui::BeginPopupContextItem((std::string("##_aq_ctx_") + std::to_string(kv.first) + name).c_str())) { aqTalkerMenu(kv.first); ImGui::EndPopup(); }
                 ImGui::TableNextColumn();
                 std::string dv = aqLive.device(kv.first);
@@ -8590,39 +8586,28 @@ private:
             ImGui::EndTable();
         }
 
-        // ---- level per transmission ----
-        {
-            uint32_t sel = aqLive.selected ? aqLive.selected : talker;
-            auto it = ts.find(sel);
-            if (it != ts.end() && !it->second.recent.empty()) {
-                ImGui::Spacing();
-                std::string t = std::string(ui_text::T("Level per transmission")) + " - " + aqTalkerName(sel);
-                instHeader(t.c_str(), w, ui_text::T("last 20 PTT, band = nominal range"));
-                float lx = ImGui::CalcTextSize("-40").x + em * 0.6f;
-                float x0 = ImGui::GetCursorScreenPos().x + lx, y0 = ImGui::GetCursorScreenPos().y + em * 0.3f;
-                float cw = w - lx - em * 0.5f, ch = em * 3.0f;
-                // -40 ... 0 dBm0
-                auto Y = [&](double d) { return y0 + (float)((0.0 - std::clamp(d, -40.0, 0.0)) / 40.0) * ch; };
-                ImVec4 nb = tc::good(); nb.w = 0.22f;
-                dl->AddRectFilled(ImVec2(x0, Y(NOMINAL_DBM0 + TOLERANCE_DB)), ImVec2(x0 + cw, Y(NOMINAL_DBM0 - TOLERANCE_DB)), ImGui::GetColorU32(nb));
-                dl->AddText(ImVec2(x0 - ImGui::CalcTextSize("-20").x - em * 0.3f, Y(-20) - em * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "-20");
-                dl->AddText(ImVec2(x0 - ImGui::CalcTextSize("-40").x - em * 0.3f, Y(-40) - em * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), "-40");
-                float step = cw / audio_quality::Live::RECENT;
-                int i = 0;
-                for (const auto& pr : it->second.recent) {
-                    float cx = x0 + (i + 0.5f) * step;
-                    float yy = Y(pr.first);
-                    ImVec4 c = pr.second >= MIN_SPEECH_S_NORMATIVE ? tc::val() : tc::grey();
-                    dl->AddRectFilled(ImVec2(cx - step * 0.3f, yy - 2.5f), ImVec2(cx + step * 0.3f, yy + 2.5f), ImGui::GetColorU32(c));
-                    i++;
+        // ---- diagnosis (at the bottom: its lines change live) ----
+        if (aqRecommend && r.durationS > 0) {
+            ImGui::Spacing();
+            int basis = deviceBasis(dev);
+            std::string right = dev.empty() ? std::string(ui_text::T("device type: general")) : dev + ": " + ui_text::T(aqBasisText(basis));
+            instHeader(ui_text::T("Diagnosis"), w, right.c_str());
+            std::vector<Hint> hs = recommend(r, dev);
+            for (const Hint& hnt : hs) {
+                ImVec4 c = hnt.sev == 1 ? tc::good() : hnt.sev == 2 ? tc::warn() : hnt.sev == 3 ? tc::bad() : tc::grey();
+                ImGui::TextColored(c, "%s", "*");
+                ImGui::SameLine();
+                ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - em * 1.5f);
+                ImGui::TextWrapped("%s", ui_text::T(hnt.text.c_str()));
+                if (!hnt.device.empty()) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                    ImGui::TextWrapped("%s", ui_text::T(hnt.device.c_str()));
+                    ImGui::PopStyleColor();
                 }
-                ImGui::Dummy(ImVec2(w, ch + em * 0.6f));
+                ImGui::PopTextWrapPos();
             }
         }
-        ImGui::Spacing();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-        ImGui::TextDisabled("%s", ui_text::T("Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio."));
-        ImGui::PopTextWrapPos();
+
     }
 
     void drawAqSettings(float w) {
@@ -8633,7 +8618,7 @@ private:
         if (prevCol <= 0.0f) { tw::formLabelW() = ImGui::GetFontSize() * 17.0f; }
         bool on = aqLive.enabled();
         if (toggle(ui_text::L("Rate the audio quality", "_aq_en_" + name).c_str(), &on)) { aqLive.setEnabled(on); saveAqConfig(); }
-        if (toggle(ui_text::L("Show recommendations", "_aq_rec_" + name).c_str(), &aqRecommend)) { saveAqConfig(); }
+        if (toggle(ui_text::L("Show diagnosis", "_aq_rec_" + name).c_str(), &aqRecommend)) { saveAqConfig(); }
         if (toggle(ui_text::L("CSV log per transmission", "_aq_csv_" + name).c_str(), &aqCsv)) { saveAqConfig(); }
         dlgNote("<log>_audio_quality.csv");
         tw::RowLabel(ui_text::T("Nominal level"));
