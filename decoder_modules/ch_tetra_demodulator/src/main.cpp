@@ -8550,7 +8550,7 @@ private:
         // ---- talkers ----
         ImGui::Spacing();
         // newest first, only talkers with rated speech, up to AQ_MAX_TALKERS rows visible (no jumping lines)
-        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, click: level per transmission, right-click: device type"));
+        instHeader(ui_text::T("Talkers since start"), w, ui_text::T("newest first, click: level and diagnosis of the talker, right-click: device type"));
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("Rated is what arrives over the air interface. For calls from bridged networks the result is the path up to the gateway, not the radio."));
         }
@@ -8691,12 +8691,26 @@ private:
             }
         }
         // ---- diagnosis (at the bottom: its lines change live) ----
-        if (aqRecommend && r.durationS > 0) {
+        // follows the running transmission; a clicked talker (not the one speaking now) shows the
+        // diagnosis of the last transmission with speech of that talker
+        const TxResult* dr = &r;
+        uint32_t dTalker = talker;
+        time_t dAt = 0;
+        if (aqLive.selected && !(live && aqLive.selected == aqLive.curTalkerIssi())) {
+            auto it = tsAll.find(aqLive.selected);
+            if (it != tsAll.end() && it->second.lastRatedAt) { dr = &it->second.lastRated; dTalker = aqLive.selected; dAt = it->second.lastRatedAt; }
+        }
+        if (aqRecommend && dr->durationS > 0) {
             ImGui::Spacing();
-            int basis = deviceBasis(dev);
-            std::string right = dev.empty() ? std::string(ui_text::T("device type: general")) : dev + ": " + ui_text::T(aqBasisText(basis));
-            instHeader(ui_text::T("Diagnosis"), w, right.c_str());
-            std::vector<Hint> hs = recommend(r, dev);
+            std::string ddev = aqLive.device(dTalker);
+            int basis = deviceBasis(ddev);
+            std::string right = ddev.empty() ? std::string(ui_text::T("device type: general")) : ddev + ": " + ui_text::T(aqBasisText(basis));
+            std::string left = std::string(ui_text::T("Diagnosis")) + " " + aqTalkerName(dTalker);
+            if (dAt) { struct tm lt; isoLocalTm(dAt, lt); char b[64]; snprintf(b, sizeof(b), ", %s %02d:%02d", ui_text::T("transmission of"), lt.tm_hour, lt.tm_min); left += b; }
+            else if (live) { left += std::string(", ") + ui_text::T("running transmission"); }
+            else { left += std::string(", ") + ui_text::T("last transmission"); }
+            instHeader(left.c_str(), w, right.c_str());
+            std::vector<Hint> hs = recommend(*dr, ddev);
             // the rest of the height; a scroll bar only inside, and only when the lines do not fit
             float dh = (std::max)(ImGui::GetTextLineHeightWithSpacing() * 2.0f, ImGui::GetContentRegionAvail().y - ImGui::GetStyle().ItemSpacing.y);
             ImGui::BeginChild(CONCAT("##_aq_diag_", name), ImVec2(w, dh), false);
