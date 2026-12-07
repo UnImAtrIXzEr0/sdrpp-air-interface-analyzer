@@ -100,6 +100,12 @@ namespace dsp {
             double offsetAvg = 0.0;
             double omegaAvg = 0.0;
             bool measInit = false;
+            // coarse carrier estimate for acquisition: phase of the lag-1 autocorrelation of
+            // the input (the TETRA spectrum is symmetric about the carrier, so its centre of
+            // mass is the carrier; filtered noise is symmetric about 0 Hz and pulls to 0)
+            complex_t acqAcc = { 0.0f, 0.0f };
+            complex_t acqLast = { 0.0f, 0.0f };
+            int acqN = 0;
 
             double _symbolrate;
             double _samplerate;

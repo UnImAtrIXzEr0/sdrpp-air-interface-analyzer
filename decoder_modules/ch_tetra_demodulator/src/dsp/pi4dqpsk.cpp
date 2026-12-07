@@ -134,6 +134,8 @@ namespace dsp {
             costas.reset();
             recov.reset();
             measInit = false;
+            acqAcc = { 0.0f, 0.0f };
+            acqN = 0;
             trackingRequested.store(false);
             trackingApplied = false;
             fll.setBandwidth(_fllWide);
@@ -147,6 +149,10 @@ namespace dsp {
             if (wantNarrow != trackingApplied) {
                 fll.setBandwidth(wantNarrow ? _fllNarrow : _fllWide);
                 trackingApplied = wantNarrow;
+                // the averaged carrier offset starts again: values from before the symbol
+                // sync (FLL wandering on noise, acquisition) must not linger for seconds in
+                // the displayed frequency error and the AFC
+                measInit = false;
             }
 
             // Input power before AGC (block mean, then exponential average)
@@ -165,6 +171,32 @@ namespace dsp {
                 // ~0.5 s time constant at 72 kS/s regardless of block size
                 double a = (std::min)(1.0, (double)count / (0.5 * _samplerate));
                 powerAvg = measInit ? powerAvg + a * (p - powerAvg) : p;
+            }
+
+            // Acquisition (no stable symbol sync yet, wide FLL): every 0.1 s the coarse
+            // estimate replaces the FLL frequency when they differ by more than 400 Hz. The
+            // band-edge FLL alone can settle kHz off the carrier after starting far away (on
+            // noise it wanders to its limit) and then stays there once it is narrowed.
+            for (int i = 0; i < count; i++) {
+                complex_t x = in[i];
+                acqAcc.re += x.re * acqLast.re + x.im * acqLast.im;
+                acqAcc.im += x.im * acqLast.re - x.re * acqLast.im;
+                acqLast = x;
+            }
+            acqN += count;
+            if (acqN >= (int)(0.1 * _samplerate)) {
+                if (!wantNarrow && (acqAcc.re != 0.0f || acqAcc.im != 0.0f)) {
+                    float est = atan2f(acqAcc.im, acqAcc.re);   // rad per sample
+                    float df = (est - fll.getFreq()) * (float)_samplerate / (2.0f * 3.14159265f);
+                    if (fabsf(df) > 400.0f) { fll.setFreqDsp(est); }
+                }
+                // symbol clock: more than 1000 ppm off nominal is never a real clock error
+                // (SDRs: well below 100 ppm). The clock recovery reaches it on noise or jumps
+                // there when a carrier appears, and then stays there (MER ~8 dB, no lock)
+                double nominalOmega = _samplerate / _symbolrate;
+                if (fabs(recov.pcl.freq / nominalOmega - 1.0) > 1e-3) { recov.pcl.freq = nominalOmega; }
+                acqAcc = { 0.0f, 0.0f };
+                acqN = 0;
             }
 
             int ret = count;
