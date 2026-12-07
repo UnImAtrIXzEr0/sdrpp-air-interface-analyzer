@@ -757,6 +757,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Time mask 6.4.6</span></td><td>t1 / t3 / power outside the burst in dBc, averaged over 200 bursts. Until then n/200 is shown.</td><td>+6 / +3 dBc; −70 dBc or −36 dBm</td></tr>
 <tr><td><span class="ui">ACP 6.4.3.2.1</span></td><td>Adjacent channel power at ±25, ±50 and ±75 kHz over the useful part of the burst.</td><td>see <a href="#n-dmo">standards</a></td></tr>
 <tr><td><span class="ui">Transients 6.4.3.2.2</span></td><td>Maximum hold at ±25 kHz during the ramps t1 and t3.</td><td>−45 dBc (class 4/4L/5/5L), else −50 dBc</td></tr>
+<tr><td><span class="ui">Slave sync 7.5</span></td><td>Only for bursts a radio sends as slave or idle MS (transmit request, connect answer, SDS acknowledgement, pre-emption): frequency in Hz and burst timing in symbols against the master, averaged over its bursts. Both measured with the same receiver, so the reference of the SDR drops out. Shown: the last such burst and their number; red as soon as one was outside.</td><td>±250 Hz / ½ in the first multiframe of the master, then ±100 Hz / ¼</td></tr>
 <tr><td><span class="ui">Receiver floor</span></td><td>Measurement limit of the receiver in dBc. Values less than 10 dB above it are not judged and show <b>receiver</b>: the transmitter may be better.</td><td>–</td></tr>
 </table>
 <p>Under <span class="ui">Settings</span> → <span class="ui">Decoder / NETSYMS</span> → <span class="ui">DM transmitter under test</span> enter the power class (<span class="ui">Power class 4, 4L, 5 or 5L</span>) and, if known, the output power of the transmitter under test in dBm (18 mW = 12.6 dBm). The standard requires nothing below −36 dBm outside the burst, in the adjacent channels and for the transients; only with the output power can the program convert that limit to dBc. Without it the stricter pure dBc limits apply.</p>
@@ -1193,6 +1194,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>ideal_symbols</code>, <code>bit_errors</code>, <code>phase_adjust_deviation</code>, <code>ve_judged</code></td><td>Origin of the ideal symbols (<code>crc</code>, <code>partial</code>, <code>decisions</code>), bit errors against the re-encoded blocks, deviation of the phase adjustment bits, 1 = judged against 6.6.1.2</td></tr>
 <tr><td><code>snr_db</code>, <code>level_dbfs</code>, <code>peak_dbfs</code>, <code>overload</code></td><td>SNR, level and peak of the burst, 1 = overdriven</td></tr>
 <tr><td><code>acp_m75_dbc</code> … <code>acp_p75_dbc</code></td><td>Adjacent channel power of this burst at −75 … +75 kHz (the limits apply to the average over 200 bursts)</td></tr>
+<tr><td><code>master_ssi</code>, <code>df_master_hz</code>, <code>dt_master_sym</code></td><td>Only for a burst sent as slave: master, frequency and timing difference against it (7.5)</td></tr>
 </table>
 
 <h2 id="s19-5">Measurement methods and standards</h2>
@@ -1305,7 +1307,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <table class="norm" id="n-dmo">
 <tr><th colspan="2">DM transmitters (direct mode)</th></tr>
 <tr><td>In the program</td><td>Table <span class="ui">DM transmitters</span> (<a href="#s12-dmo">chapter 12</a>), <code>_dmo.csv</code></td></tr>
-<tr><td>Standard</td><td>Vector error [N6] 6.6.1.2 (p. 25/26); carrier frequency [N6] 7.4 (p. 34); time mask [N6] 6.4.6, figure 7 and table 6 (p. 22), method [N1] F.6.2.2 (p. 174); adjacent channel power [N6] 6.4.3.2.1, tables 3a/3b (p. 19); transients [N6] 6.4.3.2.2 (p. 19/20).</td></tr>
+<tr><td>Standard</td><td>Vector error [N6] 6.6.1.2 (p. 25/26); carrier frequency [N6] 7.4 (p. 34); time mask [N6] 6.4.6, figure 7 and table 6 (p. 22), method [N1] F.6.2.2 (p. 174); adjacent channel power [N6] 6.4.3.2.1, tables 3a/3b (p. 19); transients [N6] 6.4.3.2.2 (p. 19/20); synchronisation as slave [N6] 7.5 (p. 34).</td></tr>
 <tr><td>Limit</td><td>Vector error RMS &lt; 10 %, peak &lt; 30 %; frequency ±1.0 kHz; time mask t1 (16 symbols before the first useful symbol) ≤ +6 dBc, t3 (15 symbols after the last) ≤ +3 dBc, outside −70 dBc or −36 dBm; adjacent channel below 700 MHz at 25 / 50 / 75 kHz −60 / −70 / −70 dBc (class 4, 4L, 5, 5L: −55 / −70 / −70), above 700 MHz −55 / −65 / −65 dBc (class 1: −55 / −70 / −70); transients −50 dBc (class 4, 4L, 5, 5L: −45 dBc); never stricter than −36 dBm.</td></tr>
 <tr><td>How the program measures</td><td>Burst receiver with preamble detection, fit to the model of 6.6.1.2 per burst. Power versus time after the TETRA filter, 0 dB = mean power over the useful part, averaged over 200 bursts; a ramp next to another burst is not used (the mask then applies only at the first start and the last end).</td></tr>
 <tr><td>Deviations</td><td>Over the air instead of a test set-up; values close to the receiver floor are not judged. Without an output power entered the −36 dBm rule is not applied.</td></tr>

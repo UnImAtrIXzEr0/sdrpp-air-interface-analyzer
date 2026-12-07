@@ -966,7 +966,7 @@ def test_dmo():
         bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
         stats.test_fail("test_dmo", "; ".join(bad[:10]) or "failed")
         return False
-    stats.test_pass("test_dmo", "DM bursts, messages, speech bits and SDS text as sent; TMO burst rejected; vector error, frequency, SNR, time mask, ACP and transients as generated")
+    stats.test_pass("test_dmo", "DM bursts, messages, speech bits and SDS text as sent; TMO burst rejected; vector error, frequency, SNR, time mask, ACP, transients and slave synchronisation as generated")
     return True
 
 

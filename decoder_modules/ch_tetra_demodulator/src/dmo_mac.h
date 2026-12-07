@@ -145,6 +145,7 @@ namespace dmo {
         uint64_t lastSample = 0;
         double freqHz = 0.0, levelDb = -200.0;
         uint32_t burstSrc = 0;        // sender of the last burst (DSB header, talker of the call, DM-SDS sender), 0 = not known
+        uint64_t msgCount = 0;        // MAC messages decoded so far (a new one in a burst: lastMsg belongs to it)
     };
 
     class Mac {
@@ -244,6 +245,7 @@ namespace dmo {
             e.mni = h.mni;
             e.enc = h.enc;
             st.lastMsg = h.msgType;
+            st.msgCount++;
             const int n = (int)h.rest.size();
             const uint8_t* r = h.rest.data();
             switch (h.msgType) {

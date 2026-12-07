@@ -21,7 +21,10 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#include <algorithm>
+#include <complex>
 #include "dmo_rx.h"
+#include "dmo_mac.h"
 #include "etsi_ul_vem.h"
 
 namespace dmo_vem {
@@ -172,4 +175,73 @@ namespace dmo_vem {
         m.ok = true;
         return m;
     }
+
+    // synchronisation of a slave or idle DM-MS to the master (EN 300 396-2 7.5, PDF p.34):
+    // within +-250 Hz and 1/2 symbol of the signals received from the master during the
+    // first multiframe after its initial synchronisation, +-100 Hz and 1/4 symbol afterwards.
+    // The master is the sender of the bursts that are not slave messages; its frequency and
+    // slot phase are averaged over its measured bursts. Both are measured with the same
+    // receiver, so the reference of the SDR drops out.
+    static constexpr double SYNC_DF_COARSE = 250.0, SYNC_DT_COARSE = 0.5, SYNC_DF_FINE = 100.0, SYNC_DT_FINE = 0.25;
+    static constexpr double MULTIFRAME_S = 18.0 * 4.0 * 255.0 / 18000.0;   // 1.02 s
+
+    // messages a DM-MS sends as slave or idle MS (EN 300 396-3): answers and requests to the master
+    inline bool slaveMessage(int t) {
+        return t == dmo::MSG_CONNECT || t == dmo::MSG_TX_REQUEST || t == dmo::MSG_PREEMPT || t == dmo::MSG_SDS_ACK ||
+               t == dmo::MSG_TIMING_REQUEST;
+    }
+
+    struct SyncResult {
+        uint32_t master = 0;      // 0: not a slave burst compared with a master
+        double df = NAN;          // Hz, slave minus master
+        double dt = NAN;          // symbols, slave minus master (within +-half a slot)
+        bool fine = false;        // the master has sent for more than a multiframe: +-100 Hz / 1/4 symbol
+        bool pass = false;
+    };
+
+    class SlaveSync {
+    public:
+        void reset() { ms = Master(); }
+        // a measured burst (not overdriven) of sender ssi; msg: MAC message decoded in the
+        // burst, -1 = none; sn1: sample of SN1 at dmo::FS (receiver timing); pos: fitted
+        // position of SN1 in samples; freqHz: fitted carrier
+        SyncResult burst(uint32_t ssi, int msg, uint64_t sn1, double pos, double freqHz) {
+            SyncResult r;
+            if (ssi == 0) { return r; }
+            const double w = TWO_PI * std::fmod(pos, SLOT) / SLOT;
+            if (slaveMessage(msg)) {
+                if (ms.ssi != 0 && ms.ssi != ssi && ms.n >= 4 && sn1 < ms.last + (uint64_t)(2.0 * dmo::FS)) {
+                    std::complex<double> u = std::polar(1.0, w) * std::conj(ms.ph);
+                    r.master = ms.ssi;
+                    r.df = freqHz - ms.f;
+                    r.dt = std::arg(u) / TWO_PI * SLOT / dmo::SPS;
+                    r.fine = sn1 > ms.since + (uint64_t)(MULTIFRAME_S * dmo::FS);
+                    r.pass = std::fabs(r.df) <= (r.fine ? SYNC_DF_FINE : SYNC_DF_COARSE) && std::fabs(r.dt) <= (r.fine ? SYNC_DT_FINE : SYNC_DT_COARSE);
+                }
+                return r;
+            }
+            // a new master, a pause of 5 s or a jump of its timing (gap in the samples): start again
+            bool jump = ms.n > 0 && std::fabs(std::arg(std::polar(1.0, w) * std::conj(ms.ph)) / TWO_PI * SLOT) > JUMP_SYM * dmo::SPS;
+            if (ssi != ms.ssi || sn1 > ms.last + (uint64_t)(5.0 * dmo::FS) || jump) { ms = Master(); ms.ssi = ssi; ms.since = sn1; }
+            const double a = ms.n == 0 ? 1.0 : (std::max)(0.05, 1.0 / (ms.n + 1));
+            ms.f += a * (freqHz - ms.f);
+            ms.ph = ms.n == 0 ? std::polar(1.0, w) : ms.ph * (1.0 - a) + std::polar(a, w);
+            ms.ph /= (std::max)(std::abs(ms.ph), 1e-9);
+            ms.n++;
+            ms.last = sn1;
+            return r;
+        }
+
+    private:
+        static constexpr double SLOT = 255.0 * dmo::SPS;   // samples per slot
+        static constexpr double TWO_PI = 6.283185307179586;
+        static constexpr double JUMP_SYM = 2.0;           // master timing jump that restarts the average (symbols)
+        struct Master {
+            uint32_t ssi = 0;
+            uint64_t since = 0, last = 0;   // first / last burst of this master
+            int n = 0;
+            double f = 0.0;
+            std::complex<double> ph{ 0.0, 0.0 };   // slot phase as a phasor (one slot = one turn)
+        } ms;
+    };
 }

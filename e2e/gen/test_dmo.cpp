@@ -560,6 +560,34 @@ int main() {
         CHECK(n2 == 0, "no burst in 2 s of noise");
     }
 
+    // slave synchronisation (EN 300 396-2 7.5): master bursts at +20 Hz on its slot raster,
+    // then slave requests with given frequency and timing errors
+    {
+        const double slot = 255.0 * dmo::SPS;
+        const uint64_t t0 = 1000000;
+        auto run = [&](double masterSec, double df, double dtSym, dmo_vem::SyncResult& out) {
+            dmo_vem::SlaveSync ss;
+            int nm = (int)(masterSec * dmo::FS / (4 * slot)) + 1;
+            for (int i = 0; i < nm; i++) {
+                uint64_t p = t0 + (uint64_t)(i * 4 * slot) + 37;
+                ss.burst(1001, i == 0 ? dmo::MSG_SETUP : -1, p, (double)p + 0.25, 20.0 + (i % 2 ? 3.0 : -3.0));
+            }
+            uint64_t p = t0 + (uint64_t)(nm * 4 * slot + 2 * slot) + 37;
+            out = ss.burst(2002, dmo::MSG_TX_REQUEST, p, (double)p + 0.25 + dtSym * dmo::SPS, 20.0 + df);
+        };
+        dmo_vem::SyncResult r;
+        run(3.0, 60.0, 0.1, r);
+        CHECK(r.master == 1001 && r.fine && r.pass && std::fabs(r.df - 60.0) < 1.0 && std::fabs(r.dt - 0.1) < 0.01, "slave sync: +60 Hz, +0.1 symbol passes (fine limits)");
+        run(3.0, 150.0, 0.1, r);
+        CHECK(r.fine && !r.pass, "slave sync: +150 Hz fails after a multiframe (+-100 Hz)");
+        run(3.0, 0.0, -0.3, r);
+        CHECK(r.fine && !r.pass && std::fabs(r.dt + 0.3) < 0.01, "slave sync: -0.3 symbol fails after a multiframe (1/4 symbol)");
+        run(0.5, 150.0, -0.3, r);
+        CHECK(r.master == 1001 && !r.fine && r.pass, "slave sync: +150 Hz, -0.3 symbol pass in the first multiframe (+-250 Hz, 1/2 symbol)");
+        run(0.5, 300.0, 0.0, r);
+        CHECK(!r.fine && !r.pass, "slave sync: +300 Hz fails in the first multiframe");
+    }
+
     printf(failures ? "%d FAILED\n" : "all ok\n", failures);
     return failures ? 1 : 0;
 }

@@ -4808,7 +4808,7 @@ private:
                                         "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
                                         "Modulation", "Frequency and clock", "Reception", "System",
                                         "Mod. accuracy 6.6.1.2", "Mod. acc. (speech)", "Freq. error 7.4", "SNR", "Overdriven", "Not measurable",
-                                        "Time mask 6.4.6", "ACP 6.4.3.2.1", "Transients 6.4.3.2.2", "Receiver floor" };
+                                        "Time mask 6.4.6", "ACP 6.4.3.2.1", "Transients 6.4.3.2.2", "Receiver floor", "Slave sync 7.5" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
@@ -5454,8 +5454,8 @@ private:
         const float rowH = style::valueFont->FontSize + 2.0f * ImGui::GetStyle().CellPadding.y;
         int shown = 0;
         for (const TetraDmoReceiver::Sender& sd : sn.senders) {
-            // a sender takes up to 10 rows; the others are only counted (the column never scrolls)
-            if (shown > 0 && ImGui::GetContentRegionAvail().y < 11.5f * rowH) { break; }
+            // a sender takes up to 11 rows; the others are only counted (the column never scrolls)
+            if (shown > 0 && ImGui::GetContentRegionAvail().y < 12.5f * rowH) { break; }
             shown++;
             std::string head = sd.ssi ? issiText(sd.ssi) : std::string(ui_text::T("sender not known"));
             measSection(head.c_str());
@@ -5478,6 +5478,19 @@ private:
                 if (sd.nSnr > 0) { measRow("SNR", low ? ST_WARN : ST_NONE, low ? ui_text::T("too low") : "", "%.0f dB", sd.snrSum / sd.nSnr); }
             }
             drawDmoMaskRows(sd, sn.channelHz);
+            // slave or idle DM-MS against the master (EN 300 396-2 7.5): last slave burst, failures counted
+            if (sd.nSync > 0) {
+                measRow("Slave sync 7.5", sd.syncBad == 0 ? ST_OK : ST_BAD, sd.syncFine ? "±100 Hz / ¼" : "±250 Hz / ½", "%+.0f Hz / %+.2f (%d)", sd.syncDf, sd.syncDt, sd.nSync);
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(ui_text::T("Transmission as slave or idle DM-MS (request, answer) against the master %s:\n"
+                                                 "frequency in Hz and burst timing in symbols of the last such burst, number of bursts.\n"
+                                                 "EN 300 396-2 7.5: +-250 Hz and 1/2 symbol in the first multiframe after the\n"
+                                                 "synchronisation, +-100 Hz and 1/4 symbol afterwards. Measured with the same\n"
+                                                 "receiver as the master: the reference of the SDR drops out.\n"
+                                                 "Outside the limit: %d of %d, largest %.0f Hz / %.2f symbol."),
+                                      issiText(sd.syncMaster).c_str(), sd.syncBad, sd.nSync, sd.syncDfMaxAbs, sd.syncDtMaxAbs);
+                }
+            }
             // not judged: input peak above -3 dBFS (receiver, not transmitter); not measurable:
             // decisions unlike the burst or not sure (noise, false match, gap in the I/Q stream)
             if (sd.overload > 0) { measRow("Overdriven", ST_WARN, "-3 dBFS", "%d %s", sd.overload, ui_text::T("bursts")); }
@@ -8556,7 +8569,7 @@ private:
         if (fresh) {
             fprintf(f, "time;ssi;burst;channel_hz;freq_error_hz;rms_ve_pct;peak_ve_pct;peak_symbol;residual_carrier_pct;ideal_symbols;"
                        "bit_errors;phase_adjust_deviation;snr_db;level_dbfs;peak_dbfs;overload;ve_judged;freq_ref;"
-                       "acp_m75_dbc;acp_m50_dbc;acp_m25_dbc;acp_p25_dbc;acp_p50_dbc;acp_p75_dbc\n");
+                       "acp_m75_dbc;acp_m50_dbc;acp_m25_dbc;acp_p25_dbc;acp_p50_dbc;acp_p75_dbc;master_ssi;df_master_hz;dt_master_sym\n");
         }
         static const char* refs[3] = { "internal", "external", "calibrated" };
         for (const TetraDmoReceiver::BurstRow& r : rows) {
@@ -8570,13 +8583,15 @@ private:
                     if (r.close.ok && r.close.ref > 0.0) { snprintf(b, sizeof(b), "%.1f", 10.0 * std::log10((std::max)(r.close.off[i], 1e-30) / r.close.ref)); }
                     acp += std::string(";") + b;
                 }
-                fprintf(f, "%s;%u;%s;%.0f;%.1f;%.2f;%.2f;%d;%.2f;%s;%d;%d;%.1f;%.1f;%.1f;%d;%d;%s%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                char sy[64] = ";;";
+                if (r.masterSsi != 0) { snprintf(sy, sizeof(sy), "%u;%.1f;%.3f", r.masterSsi, r.dfMaster, r.dtMaster); }
+                fprintf(f, "%s;%u;%s;%.0f;%.1f;%.2f;%.2f;%d;%.2f;%s;%d;%d;%.1f;%.1f;%.1f;%d;%d;%s%s;%s\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
                         r.channelHz, r.freqErr, 100.0 * m.fit.rmsVe, 100.0 * m.fit.peakVe, m.fit.peakSym + 1, 100.0 * m.fit.residualCarrier,
                         srcs[std::clamp((int)m.src, 0, 3)], m.bitErrors, m.paDeviations, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, judged ? 1 : 0,
-                        refs[std::clamp(freqRef, 0, 2)], acp.c_str());
+                        refs[std::clamp(freqRef, 0, 2)], acp.c_str(), sy);
             }
             else {
-                fprintf(f, "%s;%u;%s;%.0f;;;;;;;%d;;%.1f;%.1f;%.1f;%d;0;%s;;;;;;\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
+                fprintf(f, "%s;%u;%s;%.0f;;;;;;;%d;;%.1f;%.1f;%.1f;%d;0;%s;;;;;;;;;\n", isoLocalTime(r.wall).c_str(), r.ssi, types[std::clamp((int)m.type, 0, 2)],
                         r.channelHz, m.bitErrors, m.snrDb, r.levelDb, r.peakDbfs, m.overload ? 1 : 0, refs[std::clamp(freqRef, 0, 2)]);
             }
         }

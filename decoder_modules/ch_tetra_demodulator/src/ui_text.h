@@ -202,6 +202,8 @@ namespace ui_text {
             { "ACP 6.4.3.2.1", "ACP 6.4.3.2.1" },
             { "Transients 6.4.3.2.2", "Schaltspitzen 6.4.3.2.2" },
             { "Receiver floor", "Empfängerrauschen" },
+            { "Slave sync 7.5", "Slave-Sync 7.5" },
+            { "Transmission as slave or idle DM-MS (request, answer) against the master %s:\nfrequency in Hz and burst timing in symbols of the last such burst, number of bursts.\nEN 300 396-2 7.5: +-250 Hz and 1/2 symbol in the first multiframe after the\nsynchronisation, +-100 Hz and 1/4 symbol afterwards. Measured with the same\nreceiver as the master: the reference of the SDR drops out.\nOutside the limit: %d of %d, largest %.0f Hz / %.2f symbol.", "Aussendung als Slave oder freies DM-MS (Anforderung, Antwort) gegen den Master %s:\nFrequenz in Hz und Burst-Zeitpunkt in Symbolen des letzten solchen Bursts, Zahl der Bursts.\nEN 300 396-2 7.5: ±250 Hz und 1/2 Symbol im ersten Multiframe nach der\nSynchronisation, danach ±100 Hz und 1/4 Symbol. Gemessen mit demselben Empfänger\nwie der Master: Die Referenz des SDR fällt heraus.\nAußerhalb der Grenze: %d von %d, größter Wert %.0f Hz / %.2f Symbol." },
             { "receiver", "Empfänger" },
             { "DM transmitter under test", "DM-Sender im Test" },
             { "Power class 4, 4L, 5 or 5L", "Leistungsklasse 4, 4L, 5 oder 5L" },

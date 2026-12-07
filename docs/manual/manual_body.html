@@ -757,6 +757,7 @@ sdrpp</pre></li>
 <tr><td><span class="ui">Zeitmaske 6.4.6</span></td><td>t1 / t3 / Leistung außerhalb des Bursts in dBc, gemittelt über 200 Bursts. Bis dahin steht n/200.</td><td>+6 / +3 dBc; −70 dBc oder −36 dBm</td></tr>
 <tr><td><span class="ui">ACP 6.4.3.2.1</span></td><td>Nachbarkanalleistung bei ±25, ±50 und ±75 kHz über den Nutzteil des Bursts.</td><td>siehe <a href="#n-dmo">Normbezug</a></td></tr>
 <tr><td><span class="ui">Schaltspitzen 6.4.3.2.2</span></td><td>Höchstwert (Max Hold) bei ±25 kHz während der Rampen t1 und t3.</td><td>−45 dBc (Klasse 4/4L/5/5L), sonst −50 dBc</td></tr>
+<tr><td><span class="ui">Slave-Sync 7.5</span></td><td>Nur für Bursts, die ein Funkgerät als Slave oder freies Gerät sendet (Sendeanforderung, Verbindungsantwort, SDS-Quittung, Unterbrechung): Frequenz in Hz und Burst-Zeitpunkt in Symbolen gegen den Master, gemittelt über dessen Bursts. Beide mit demselben Empfänger gemessen, die Referenz des SDR fällt heraus. Gezeigt wird der letzte solche Burst und ihre Zahl; rot, sobald einer außerhalb lag.</td><td>±250 Hz / ½ im ersten Multiframe des Masters, danach ±100 Hz / ¼</td></tr>
 <tr><td><span class="ui">Empfängerrauschen</span></td><td>Messgrenze des Empfängers in dBc. Werte weniger als 10 dB darüber werden nicht bewertet und zeigen <b>Empfänger</b>: Der Sender kann besser sein.</td><td>–</td></tr>
 </table>
 <p>Unter <span class="ui">Einstellungen</span> → <span class="ui">Decoder / NETSYMS</span> → <span class="ui">DM-Sender im Test</span> die Leistungsklasse (<span class="ui">Leistungsklasse 4, 4L, 5 oder 5L</span>) und, wenn bekannt, die Sendeleistung des Prüflings in dBm eintragen (18 mW = 12,6 dBm). Die Norm verlangt außerhalb des Bursts, im Nachbarkanal und bei den Schaltspitzen nichts unter −36 dBm; erst mit der Sendeleistung kann das Programm diese Grenze in dBc umrechnen. Ohne Angabe gelten die strengeren reinen dBc-Grenzen.</p>
@@ -1192,6 +1193,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <tr><td><code>ideal_symbols</code>, <code>bit_errors</code>, <code>phase_adjust_deviation</code>, <code>ve_judged</code></td><td>Herkunft der idealen Symbole (<code>crc</code>, <code>partial</code>, <code>decisions</code>), Bitfehler gegen die neu kodierten Blöcke, Abweichung der Phasenausgleichsbits, 1 = gegen 6.6.1.2 bewertet</td></tr>
 <tr><td><code>snr_db</code>, <code>level_dbfs</code>, <code>peak_dbfs</code>, <code>overload</code></td><td>Rauschabstand, Pegel und Spitze des Bursts, 1 = übersteuert</td></tr>
 <tr><td><code>acp_m75_dbc</code> … <code>acp_p75_dbc</code></td><td>Nachbarkanalleistung dieses Bursts bei −75 … +75 kHz (die Grenzen gelten für das Mittel über 200 Bursts)</td></tr>
+<tr><td><code>master_ssi</code>, <code>df_master_hz</code>, <code>dt_master_sym</code></td><td>Nur bei einem Burst als Slave: Master, Frequenz- und Zeitabweichung gegen ihn (7.5)</td></tr>
 </table>
 
 <h2 id="s19-5">Messverfahren und Normbezug</h2>
@@ -1304,7 +1306,7 @@ time iio_readdev -u usb: -b 262144 -s 40000000 cf-ad9361-lpc voltage0 voltage1 &
 <table class="norm" id="n-dmo">
 <tr><th colspan="2">DM-Sender (Direktmodus)</th></tr>
 <tr><td>Im Programm</td><td>Tabelle <span class="ui">DM-Sender</span> (<a href="#s12-dmo">Kapitel 12</a>), <code>_dmo.csv</code></td></tr>
-<tr><td>Norm</td><td>Vektorfehler [N6] 6.6.1.2 (S. 25/26); Trägerfrequenz [N6] 7.4 (S. 34); Zeitmaske [N6] 6.4.6, Bild 7 und Tabelle 6 (S. 22), Messverfahren [N1] F.6.2.2 (S. 174); Nachbarkanalleistung [N6] 6.4.3.2.1, Tabellen 3a/3b (S. 19); Schaltspitzen [N6] 6.4.3.2.2 (S. 19/20).</td></tr>
+<tr><td>Norm</td><td>Vektorfehler [N6] 6.6.1.2 (S. 25/26); Trägerfrequenz [N6] 7.4 (S. 34); Zeitmaske [N6] 6.4.6, Bild 7 und Tabelle 6 (S. 22), Messverfahren [N1] F.6.2.2 (S. 174); Nachbarkanalleistung [N6] 6.4.3.2.1, Tabellen 3a/3b (S. 19); Schaltspitzen [N6] 6.4.3.2.2 (S. 19/20); Synchronisation als Slave [N6] 7.5 (S. 34).</td></tr>
 <tr><td>Grenze</td><td>Vektorfehler RMS &lt; 10 %, Spitze &lt; 30 %; Frequenz ±1,0 kHz; Zeitmaske t1 (16 Symbole vor dem ersten Nutzsymbol) ≤ +6 dBc, t3 (15 Symbole nach dem letzten) ≤ +3 dBc, außerhalb −70 dBc oder −36 dBm; Nachbarkanal unter 700 MHz bei 25 / 50 / 75 kHz −60 / −70 / −70 dBc (Klasse 4, 4L, 5, 5L: −55 / −70 / −70), über 700 MHz −55 / −65 / −65 dBc (Klasse 1: −55 / −70 / −70); Schaltspitzen −50 dBc (Klasse 4, 4L, 5, 5L: −45 dBc); jeweils nicht strenger als −36 dBm.</td></tr>
 <tr><td>So misst das Programm</td><td>Burst-Empfänger mit Präambel-Erkennung, Anpassung an das Modell aus 6.6.1.2 je Burst. Leistung über der Zeit nach dem TETRA-Filter, 0 dB = mittlere Leistung im Nutzteil, Mittel über 200 Bursts; eine Rampe neben einem anderen Burst zählt nicht (die Maske gilt dann nur am ersten Anfang und letzten Ende).</td></tr>
 <tr><td>Abweichungen</td><td>Über die Luft statt im Prüfaufbau; Werte nahe am Empfängerrauschen werden nicht bewertet. Ohne eingetragene Sendeleistung entfällt die −36-dBm-Regel.</td></tr>

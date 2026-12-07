@@ -64,6 +64,12 @@ public:
         int rejected = 0;           // bursts not measured: decisions unlike the burst
         dmo_vem::Meas lastMeas;     // last measured burst
         double lastFreqErr = 0.0;
+        // synchronisation to the master when sending as slave or idle DM-MS (EN 300 396-2 7.5)
+        int nSync = 0, syncBad = 0;
+        uint32_t syncMaster = 0;    // master of the last slave burst
+        double syncDf = NAN, syncDt = NAN;     // last slave burst: frequency (Hz) and timing (symbols) vs. the master
+        double syncDfMaxAbs = 0.0, syncDtMaxAbs = 0.0;
+        bool syncFine = false;      // last slave burst judged against +-100 Hz / 1/4 symbol (else +-250 Hz / 1/2 symbol)
         bool hasMask = false;       // time mask, adjacent power, switching transients (EN 300 396-2 6.4.6, 6.4.3.2)
         dmo_mask::Result mask;
     };
@@ -76,6 +82,8 @@ public:
         double channelHz = 0.0;
         double levelDb = 0.0, peakDbfs = 0.0;
         dmo_mask::Close close;      // adjacent power of this burst (ok = false: not measured)
+        uint32_t masterSsi = 0;     // slave burst: master it is compared with (0 = not a slave burst)
+        double dfMaster = NAN, dtMaster = NAN;
     };
     struct Snapshot {
         bool running = false;
@@ -209,6 +217,7 @@ private:
         dmo::Mac mac;
         tetra_tap::Decim2 dec;
         dmo_mask::Tracker mask;
+        dmo_vem::SlaveSync sync;   // slave synchronisation (EN 300 396-2 7.5)
         // time mask / emissions results of the transmitters with a new burst (under resMtx)
         auto updateMask = [&]() {
             for (uint32_t k : mask.takeFinished()) {
@@ -229,7 +238,9 @@ private:
             }
             auto good = [&]() { const dmo::Status& s = mac.status(); return s.dsbOk + s.stchOk + s.schfOk + s.tch; };
             uint64_t before = good();
+            const uint64_t msgBefore = mac.status().msgCount;
             mac.burst(b);
+            const int burstMsg = mac.status().msgCount != msgBefore ? mac.status().lastMsg : -1;
             if (good() == before) {
                 // not a DM burst for the measurement, but a neighbour of the others (time mask)
                 mask.burst(b.sn1, b.y, b.t1, NAN, b.freqHz, false, 0);
@@ -247,6 +258,9 @@ private:
                        forMask ? m.freqHz : b.freqHz, forMask, ssi);
             const double tf = tuned.load(), ch = channelOf(tf);
             const double err = tf + m.freqHz - ch;
+            // slave synchronisation (7.5): SN1 and frequency against the master's
+            dmo_vem::SyncResult sy;
+            if (m.ok && !m.overload) { sy = sync.burst(ssi, burstMsg, b.sn1, (double)b.sn1 + (m.t1 - b.t1), m.freqHz); }
             std::lock_guard<std::mutex> lck(resMtx);
             updateMask();
             snap.lastBurst = time(nullptr);
@@ -287,6 +301,16 @@ private:
             }
             sd->lastMeas = m;
             sd->lastFreqErr = err;
+            if (sy.master != 0) {
+                sd->nSync++;
+                if (!sy.pass) { sd->syncBad++; }
+                sd->syncMaster = sy.master;
+                sd->syncDf = sy.df;
+                sd->syncDt = sy.dt;
+                sd->syncFine = sy.fine;
+                sd->syncDfMaxAbs = (std::max)(sd->syncDfMaxAbs, std::fabs(sy.df));
+                sd->syncDtMaxAbs = (std::max)(sd->syncDtMaxAbs, std::fabs(sy.dt));
+            }
             if (wantRows.load() && rows.size() < 20000) {
                 BurstRow r;
                 r.wall = snap.lastBurst;
@@ -297,6 +321,9 @@ private:
                 r.levelDb = b.levelDb;
                 r.peakDbfs = b.peakDbfs;
                 r.close = mask.lastClose();
+                r.masterSsi = sy.master;
+                r.dfMaster = sy.df;
+                r.dtMaster = sy.dt;
                 rows.push_back(r);
             }
         });
@@ -329,14 +356,16 @@ private:
                 std::unique_lock<std::mutex> lck(cvMtx);
                 if (cv.wait_for(lck, std::chrono::milliseconds(20), [this] { return stopFlag; })) { return; }
             }
-            if (resetReq.exchange(false)) { rx.reset(); mac.reset(); dec.reset(); mask.reset(rx.samples()); }
+            if (resetReq.exchange(false)) { rx.reset(); mac.reset(); dec.reset(); mask.reset(rx.samples()); sync.reset(); }
             if (gapReq.exchange(false)) {   // samples dropped (worker too slow): the stream has a gap
                 rx.reset();
+                sync.reset();
                 dec.reset();
                 mask.gap(rx.samples());
             }
             if (rxResetReq.exchange(false)) {   // after a pause: the samples are not contiguous
                 rx.reset();
+                sync.reset();
                 dec.reset();
                 mask.gap(rx.samples());
                 std::lock_guard<std::mutex> lck(inMtx);
