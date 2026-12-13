@@ -4743,7 +4743,8 @@ private:
             else if (loss) { v.push_back({ "SDR", ui_text::T("samples lost"), tc::bad(), 4, 2, widest }); }
             else if (over) { v.push_back({ "SDR", ui_text::T("overload"), tc::bad(), 4, 2, widest }); }
             else { snprintf(b, sizeof(b), "%s %.2f MS/s", ui_text::T("running"), sr / 1e6); v.push_back({ "SDR", b, tc::good(), 4, 2, widest }); }
-            if (iqRec.recording) { v.push_back({ "REC", ui_text::T("I/Q"), tc::bad(), 5, 2, "" }); }
+            // running I/Q recording: duration and size; a click stops it (in every mode)
+            if (iqRec.recording) { v.push_back({ "REC", std::string(ui_text::T("I/Q")) + "  " + iqRecText(), tc::bad(), 5, 2, std::string(ui_text::T("I/Q")) + "  999:59  9.99 GB" }); }
         }
         // only for hardware that is connected and answers: GPS mouse with NMEA data
         // or the radio as position source; the radio when it answers on the PEI
@@ -4808,14 +4809,14 @@ private:
             x += ImGui::CalcTextSize(it.label.c_str()).x + ImGui::GetFontSize() * 0.4f;
             dl->AddText(ImVec2(x, ty), ImGui::GetColorU32(it.col), it.value.c_str());
             if (hov) {
-                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : it.click == 4 ? "SDR: running only while samples arrive; red on sample loss or ADC overload. Click: SDR settings" : it.click == 5 ? "I/Q recording running" : "Settings: TETRA radio";
+                const char* tip = it.click == 1 ? "GPS receiver" : it.click == 3 ? "Messages" : it.click == 4 ? "SDR: running only while samples arrive; red on sample loss or ADC overload. Click: SDR settings" : it.click == 5 ? "I/Q recording running. Click: stop" : "Settings: TETRA radio";
                 ImGui::SetTooltip("%s", ui_text::T(tip));
             }
             if (click) {
                 if (it.click == 1) { gpsDlgOpen = true; }
                 else if (it.click == 3) { msgOpen = true; }
                 else if (it.click == 4) { settingsOpen = true; settingsPage = 2; }
-                else if (it.click == 5) { }
+                else if (it.click == 5) { if (iqRec.recording) { iqRecToggle(); } }
                 else { settingsOpen = true; settingsPage = 13; }
             }
         }

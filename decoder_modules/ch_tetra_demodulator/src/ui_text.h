@@ -464,7 +464,7 @@ namespace ui_text {
             { "samples lost", "Sample-Verlust" },
             { "overload", "übersteuert" },
             { "SDR: running only while samples arrive; red on sample loss or ADC overload. Click: SDR settings", "SDR: 'läuft' nur, solange Samples ankommen; rot bei Sample-Verlust oder ADC-Übersteuerung. Klick: SDR-Einstellungen" },
-            { "I/Q recording running", "I/Q-Aufnahme läuft" },
+            { "I/Q recording running. Click: stop", "I/Q-Aufnahme läuft. Klick: stoppen" },
             { "Audio drops", "Audio-Aussetzer" },
             { "Bursts/s | sync lost", "Bursts/s | Syncverlust" },
             { "Duplex tables", "Duplex-Tabellen" },
