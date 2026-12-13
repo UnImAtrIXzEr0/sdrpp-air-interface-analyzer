@@ -8361,10 +8361,22 @@ private:
         ImGui::SameLine();
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
         // line spacing per page: generous where the page has room, closer where it
-        // would not fit (small screens); measured on the previous frame
+        // would not fit (small screens); measured on the previous frame.
+        // The estimate below depends on the spacing it was measured with (not every
+        // row grows with it), so taking it as it is can alternate between two values
+        // every frame and the page flickers. Hence: start with the widest spacing for
+        // this page and height and only ever close it up until the page fits; start
+        // again when the height changes or the content got shorter.
         const int spPage = (std::max)(0, (std::min)(settingsPage, 15));
         const float spMax = 8.0f * style::uiScale, spMin = 1.0f * style::uiScale;
-        float spY = setSpacing[spPage] > 0.0f ? setSpacing[spPage] : spMax;
+        const float spAvail = ImGui::GetContentRegionAvail().y;
+        if ((std::fabs)(setSpacingAvail[spPage] - spAvail) > 0.5f) {
+            setSpacingAvail[spPage] = spAvail;
+            setSpacing[spPage] = 0.0f;
+            setSpacingUsed[spPage] = 0.0f;
+            setSpacingUsedSp[spPage] = 0.0f;
+        }
+        float spY = setSpacing[spPage] > 0.0f ? (std::min)(setSpacing[spPage], spMax) : spMax;
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
         // one label column for the core and module rows (lists and sliders flush)
         const float prevLabelCol = ImGui::GetLeftLabelColumn();
@@ -8374,7 +8386,6 @@ private:
         const float prevFormCol = tw::formLabelW();
         tw::formLabelW() = ImGui::GetCursorPosX() + labelCol;
         const float spTop = ImGui::GetCursorPosY();
-        const float spAvail = ImGui::GetContentRegionAvail().y;
         float w = ImGui::GetContentRegionAvail().x;
         TetraMeasSnapshot m = meas.get();
         switch (settingsPage) {
@@ -8504,10 +8515,17 @@ private:
             float used = ImGui::GetCursorPosY() - spTop;
             float rowH = ImGui::GetFrameHeight();
             float rows = used / (rowH + spY);
-            if (rows >= 1.0f && spAvail > 0.0f) {
-                float fit = (spAvail * 0.98f) / rows - rowH;
-                setSpacing[spPage] = (std::clamp)((std::floor)(fit), spMin, spMax);
+            if (setSpacing[spPage] > 0.0f && setSpacingUsedSp[spPage] == spY && used < setSpacingUsed[spPage] - rowH) {
+                // same spacing as last frame, but the page is shorter (e.g. a section
+                // collapsed): measure again from the widest spacing
+                setSpacing[spPage] = 0.0f;
             }
+            else if (rows >= 1.0f && spAvail > 0.0f) {
+                float fit = (std::clamp)((std::floor)((spAvail * 0.98f) / rows - rowH), spMin, spMax);
+                setSpacing[spPage] = (std::min)(fit, spY);
+            }
+            setSpacingUsed[spPage] = used;
+            setSpacingUsedSp[spPage] = spY;
         }
         ImGui::SetLeftLabelColumn(prevLabelCol);
         tw::formLabelW() = prevFormCol;
@@ -11997,6 +12015,9 @@ private:
     bool settingsOpen = false;
     int settingsPage = 0;
     float setSpacing[16] = {};   // line spacing per settings page (0: not measured yet)
+    float setSpacingAvail[16] = {};   // page height it was measured for
+    float setSpacingUsed[16] = {};    // page content height in the last frame
+    float setSpacingUsedSp[16] = {};  // and the spacing it was drawn with
     // main area of Monitor / Measure: 0 the view, 1 cell details, 2 events (softkeys)
     int instPage = 0;
     int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
