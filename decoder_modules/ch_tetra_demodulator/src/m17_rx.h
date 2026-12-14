@@ -1,0 +1,322 @@
+#pragma once
+// M17 4FSK receiver (M17 Protocol Specification 2.2.0, chapter 1): channel filter,
+// frequency discriminator, receive RRC filter (alpha 0.5, 10 samples per symbol),
+// frame synchronisation on the sync bursts (Table 2.3) and soft symbols of the
+// 184 payload symbols of every frame. Input 144 kS/s complex (analysis tap),
+// processed at 48 kS/s. No SDR++ dependencies, unit-testable.
+//
+// Frame sync: the 8 symbols of a sync burst are fitted as y = a * s + d (least
+// squares) on the RRC output; a is the frequency deviation per symbol unit
+// (nominal 800 Hz), d the mean frequency (carrier offset of the transmitter
+// against the receiver). The polarity is fixed (1.5), so a > 0 tells the LSF
+// burst from its inverse, the stream burst (and packet from BERT). Unlocked, a
+// burst is a candidate from a correlation >= 0.93 with a plausible deviation (several
+// may be open at once); its frame is decoded and only kept by the caller if it
+// decodes. Locked, the
+// next burst is expected one frame (1920 samples) later and searched +-4 samples.
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <vector>
+#include "m17_phy.h"
+
+namespace m17 {
+    struct RxFrame {
+        FrameType type = FT_NONE;
+        uint64_t sample = 0;      // 48 kS/s sample index of the last sync symbol
+        float corr = 0.0f;        // correlation with the sync burst
+        float devPerUnit = 0.0f;  // a: Hz per symbol unit (sync fit)
+        float freqHz = 0.0f;      // d: mean frequency of the burst (Hz)
+        float levelDbfs = -200.0f;// mean power in the channel over the frame
+        bool locked = false;      // found at the expected position of a running transmission
+        float soft[PAYLOAD_BITS]; // > 0 for 1
+        float sym[PAYLOAD_SYMS];  // symbol values in units (+-1, +-3)
+    };
+
+    class Receiver {
+    public:
+        static constexpr double FS_IN = 144000.0;
+        static constexpr double FS = 48000.0;
+        static constexpr int SPS = 10;
+
+        Receiver() {
+            // channel filter at 144 kS/s before the decimation by 3: flat to 6.5 kHz
+            // (2.4 kHz deviation + half the 4FSK bandwidth + 1 kHz carrier tolerance),
+            // down from 12 kHz
+            chTaps = lowpass(73, 9000.0 / FS_IN, 7.0);
+            rrcTaps = rrc(81, 0.5, SPS);
+            chHist.assign(chTaps.size() - 1, std::complex<float>(0, 0));
+            reset();
+        }
+        void setCallback(std::function<void(const RxFrame&)> cb) { onFrame = std::move(cb); }
+        void reset() {
+            std::fill(chHist.begin(), chHist.end(), std::complex<float>(0, 0));
+            ph = 0;
+            prev = std::complex<float>(0, 0);
+            rrcHist.assign(rrcTaps.size(), 0.0f);
+            rrcPos = 0;
+            y.assign(BUF, 0.0f);
+            pw.assign(BUF, 0.0f);
+            n = 0;
+            pend.clear();
+            locked = false;
+            lockType = FT_NONE;
+            missed = 0;
+            lastSearch = 0;
+        }
+        // the caller ends a transmission (stream end / decode failure)
+        void unlock() { locked = false; lockType = FT_NONE; }
+        // the caller confirms a decoded frame: the next burst is expected one frame later
+        void confirm(const RxFrame& f, FrameType next) {
+            locked = true;
+            lockType = next;
+            expect = f.sample + (uint64_t)FRAME_SYMS * SPS;
+            missed = 0;
+        }
+        bool isLocked() const { return locked; }
+        int missedFrames() const { return missed; }
+        uint64_t samples() const { return n; }
+
+        void process(const std::complex<float>* in, int count) {
+            for (int i = 0; i < count; i++) {
+                // channel filter + decimation by 3
+                chHist.push_back(in[i]);
+                if (++ph < 3) { continue; }
+                ph = 0;
+                std::complex<float> acc(0, 0);
+                const size_t L = chTaps.size();
+                const std::complex<float>* p = &chHist[chHist.size() - L];
+                for (size_t t = 0; t < L; t++) { acc += p[t] * chTaps[t]; }
+                chHist.erase(chHist.begin(), chHist.end() - (long)(L - 1));
+                sample48(acc);
+            }
+        }
+
+    private:
+        static constexpr int BUF = 8192;   // ring buffer of RRC output (power of 2)
+
+        static std::vector<float> lowpass(int N, double fcNorm, double beta) {
+            auto i0 = [](double x) {
+                double s = 1.0, t = 1.0;
+                for (int k = 1; k < 50; k++) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; }
+                return s;
+            };
+            std::vector<float> h(N);
+            double sum = 0.0;
+            int m = (N - 1) / 2;
+            std::vector<double> d(N);
+            for (int k = 0; k < N; k++) {
+                int x = k - m;
+                double sinc = x == 0 ? 2.0 * fcNorm : std::sin(2.0 * M_PI * fcNorm * x) / (M_PI * x);
+                double r = (double)x / m;
+                d[k] = sinc * i0(beta * std::sqrt((std::max)(0.0, 1.0 - r * r))) / i0(beta);
+                sum += d[k];
+            }
+            for (int k = 0; k < N; k++) { h[k] = (float)(d[k] / sum); }
+            return h;
+        }
+        // root raised cosine, normalised to unit gain at 0 Hz (a constant frequency passes unchanged)
+        static std::vector<float> rrc(int N, double a, int sps) {
+            std::vector<double> d(N);
+            int m = (N - 1) / 2;
+            double sum = 0.0;
+            for (int k = 0; k < N; k++) {
+                double t = (double)(k - m) / sps;
+                double v;
+                if (std::fabs(t) < 1e-9) { v = 1.0 - a + 4.0 * a / M_PI; }
+                else if (std::fabs(std::fabs(4.0 * a * t) - 1.0) < 1e-9) {
+                    v = a / std::sqrt(2.0) * ((1.0 + 2.0 / M_PI) * std::sin(M_PI / (4.0 * a)) + (1.0 - 2.0 / M_PI) * std::cos(M_PI / (4.0 * a)));
+                }
+                else {
+                    v = (std::sin(M_PI * t * (1.0 - a)) + 4.0 * a * t * std::cos(M_PI * t * (1.0 + a))) / (M_PI * t * (1.0 - (4.0 * a * t) * (4.0 * a * t)));
+                }
+                d[k] = v;
+                sum += v;
+            }
+            std::vector<float> h(N);
+            for (int k = 0; k < N; k++) { h[k] = (float)(d[k] / sum); }
+            return h;
+        }
+
+        // 48 kS/s: discriminator, RRC, sync search
+        void sample48(std::complex<float> x) {
+            float p = std::norm(x);
+            float fd = std::arg(x * std::conj(prev)) * (float)(FS / (2.0 * M_PI));
+            prev = x;
+            rrcHist[rrcPos] = fd;
+            rrcPos = (rrcPos + 1) % rrcHist.size();
+            float acc = 0.0f;
+            const size_t L = rrcTaps.size();
+            for (size_t t = 0; t < L; t++) { acc += rrcHist[(rrcPos + t) % L] * rrcTaps[t]; }
+            y[n & (BUF - 1)] = acc;
+            pw[n & (BUF - 1)] = p;
+            n++;
+            if (n < (uint64_t)(rrcTaps.size() + 8 * SPS)) { return; }
+            const uint64_t cur = n - 1;   // newest RRC output; its group delay is irrelevant to frame sync
+
+            // frames whose payload is complete; unlocked, several candidates may be open at
+            // once (a sync-like pattern in the payload must not hide the real burst after it)
+            while (!pend.empty() && cur >= pend.front().end) {
+                Pending pf = pend.front();
+                pend.pop_front();
+                emit(pf);
+                if (locked) { pend.clear(); }   // a candidate inside the accepted frame is no burst
+            }
+            if (locked && !pend.empty()) { return; }
+
+            if (locked) {
+                if (cur < expect + 4) { return; }
+                // search +-4 samples around the expected position for the expected burst
+                FrameType ft = lockType;
+                uint16_t w = ft == FT_STREAM ? SYNC_STREAM : ft == FT_PACKET ? SYNC_PACKET : ft == FT_BERT ? SYNC_BERT : SYNC_LSF;
+                float best = -2.0f;
+                uint64_t bi = expect;
+                Fit bf;
+                for (uint64_t k = expect - 4; k <= expect + 4; k++) {
+                    Fit ft2 = fit(k, w);
+                    if (ft2.r > best) { best = ft2.r; bi = k; bf = ft2; }
+                }
+                // end of transmission marker at the expected position
+                Fit eot = fit(expect, EOT_WORD);
+                if (eot.r > 0.9f && eot.r > best && eot.a > 0.0f) {
+                    RxFrame fr;
+                    fr.type = FT_EOT;
+                    fr.sample = expect;
+                    fr.corr = eot.r;
+                    locked = false;
+                    lockType = FT_NONE;
+                    if (onFrame) { onFrame(fr); }
+                    return;
+                }
+                if (best >= 0.6f && bf.a > 300.0f && bf.a < 1500.0f) {
+                    start(ft, bi, bf, true);
+                }
+                else {
+                    // not found: one frame period without a burst; the caller ends the
+                    // stream after 6 (2.8); keep the frame timing
+                    missed++;
+                    expect += (uint64_t)FRAME_SYMS * SPS;
+                    RxFrame fr;
+                    fr.type = FT_NONE;
+                    fr.sample = expect - (uint64_t)FRAME_SYMS * SPS;
+                    fr.locked = true;
+                    if (onFrame) { onFrame(fr); }
+                    if (missed >= 6) { locked = false; lockType = FT_NONE; }
+                }
+                return;
+            }
+            // unlocked: test this position for any sync burst (pattern or its inverse)
+            const uint64_t k = cur;
+            if (k < lastSearch + 1) { return; }
+            lastSearch = k;
+            Fit a = fit(k, SYNC_LSF), b = fit(k, SYNC_PACKET);
+            Fit* best = std::fabs(a.r) >= std::fabs(b.r) ? &a : &b;
+            if (std::fabs(best->r) < 0.93f) { candR = 0.0f; return; }
+            // peak: keep the candidate while the correlation still rises
+            if (std::fabs(best->r) > candR) {
+                candR = std::fabs(best->r);
+                candK = k;
+                candFit = *best;
+                candLsfPair = best == &a;
+                return;
+            }
+            if (k != candK + 1) { candR = 0.0f; return; }   // only right after the peak
+            candR = 0.0f;
+            Fit f = candFit;
+            // a < 0: the inverse burst. Deviation plausible: 300..1500 Hz per unit (nominal 800)
+            float dev = std::fabs(f.a);
+            if (dev < 300.0f || dev > 1500.0f) { return; }
+            FrameType ft = candLsfPair ? (f.a > 0 ? FT_LSF : FT_STREAM) : (f.a > 0 ? FT_PACKET : FT_BERT);
+            if (f.a < 0) { f.a = -f.a; }
+            start(ft, candK, f, false);
+        }
+
+        struct Fit { float r = 0.0f, a = 0.0f, d = 0.0f; };
+        // least squares fit y = a*s + d over the 8 symbols ending at sample k (word w)
+        Fit fit(uint64_t k, uint16_t w) const {
+            static thread_local uint16_t lastW = 0;
+            static thread_local std::array<int, 8> s;
+            if (w != lastW) { s = wordSymbols(w); lastW = w; }
+            float sy = 0, ss = 0, syy = 0, ssy = 0, sss = 0;
+            for (int i = 0; i < 8; i++) {
+                float v = y[(k - (uint64_t)(7 - i) * SPS) & (BUF - 1)];
+                sy += v; syy += v * v;
+                ss += (float)s[i]; sss += (float)(s[i] * s[i]); ssy += s[i] * v;
+            }
+            Fit f;
+            float cov = ssy - ss * sy / 8.0f, vs = sss - ss * ss / 8.0f, vy = syy - sy * sy / 8.0f;
+            if (vs <= 0 || vy <= 1e-9f) { return f; }
+            f.r = cov / std::sqrt(vs * vy);
+            f.a = cov / vs;
+            f.d = (sy - f.a * ss) / 8.0f;
+            return f;
+        }
+
+        struct Pending {
+            FrameType type;
+            uint64_t sample, end;
+            Fit fit;
+            bool locked;
+        };
+        void start(FrameType t, uint64_t k, const Fit& f, bool lockedHit) {
+            if (pend.size() >= 16) { return; }
+            pend.push_back({ t, k, k + (uint64_t)PAYLOAD_SYMS * SPS + 1, f, lockedHit });
+            if (lockedHit) { missed = 0; }
+        }
+        void emit(const Pending& pf) {
+            RxFrame& fr = frame;
+            fr.type = pf.type;
+            fr.sample = pf.sample;
+            fr.corr = std::fabs(pf.fit.r);
+            fr.devPerUnit = pf.fit.a;
+            fr.freqHz = pf.fit.d;
+            fr.locked = pf.locked;
+            const uint64_t k = fr.sample;
+            // the burst position is the correlation peak (+-0.5 sample, 1/20 symbol);
+            // payload symbol i is at k + (i+1)*SPS
+            double sp = 0.0;
+            for (int i = 0; i < PAYLOAD_SYMS; i++) {
+                float v = y[(k + (uint64_t)(i + 1) * SPS) & (BUF - 1)];
+                fr.sym[i] = (v - fr.freqHz) / fr.devPerUnit;
+            }
+            for (uint64_t j = k - 7 * SPS; j <= k + (uint64_t)PAYLOAD_SYMS * SPS; j++) { sp += pw[j & (BUF - 1)]; }
+            sp /= (double)(FRAME_SYMS * SPS);
+            fr.levelDbfs = sp > 0 ? (float)(10.0 * std::log10(sp)) : -200.0f;
+            symbolsToSoft(fr.sym, PAYLOAD_SYMS, fr.soft);
+            // the caller decides (confirm / unlock); default: an unconfirmed frame does not lock
+            bool wasLocked = locked;
+            locked = false;
+            if (onFrame) { onFrame(fr); }
+            if (!locked && wasLocked) {
+                // the caller did not confirm a frame of a running transmission: keep the
+                // timing for the stream timeout (a received burst counts, 2.8)
+                locked = true;
+                expect = k + (uint64_t)FRAME_SYMS * SPS;
+            }
+        }
+
+        std::vector<float> chTaps, rrcTaps;
+        std::vector<std::complex<float>> chHist;
+        int ph = 0;
+        std::complex<float> prev;
+        std::vector<float> rrcHist;
+        size_t rrcPos = 0;
+        std::vector<float> y, pw;
+        uint64_t n = 0;
+        std::deque<Pending> pend;
+        RxFrame frame;
+        bool locked = false;
+        FrameType lockType = FT_NONE;
+        uint64_t expect = 0;
+        int missed = 0;
+        uint64_t lastSearch = 0;
+        float candR = 0.0f;
+        uint64_t candK = 0;
+        Fit candFit;
+        bool candLsfPair = true;
+        std::function<void(const RxFrame&)> onFrame;
+    };
+}

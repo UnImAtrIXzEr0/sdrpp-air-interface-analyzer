@@ -1,0 +1,241 @@
+// Unit test of the M17 receiver (m17_phy.h, m17_rx.h, m17_link.h; M17 Protocol
+// Specification 2.2.0): coding against the values of the specification (CRC test
+// vectors, Golay generator rows, interleaver, address example), then a synthetic
+// 4FSK channel at 144 kS/s with several transmissions: voice 3200 bit/s with META
+// text, AES encrypted voice (not played), voice+data (Codec 2 1600), a late join
+// from the LICH without LSF frame, lost frames, end marker, carrier offset and noise.
+#include <cmath>
+#include <complex>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+#include "m17_link.h"
+
+static int fails = 0;
+#define CHECK(c, ...) do { if (c) { printf("ok: "); printf(__VA_ARGS__); printf("\n"); } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static uint64_t encodeCall(const char* s) {
+    static const char* al = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
+    uint64_t v = 0;
+    for (int i = (int)strlen(s) - 1; i >= 0; i--) { v = v * 40 + (uint64_t)(strchr(al, s[i]) - al); }
+    return v;
+}
+
+// ---- synthetic transmitter: symbols -> RRC (alpha 0.5) -> FM at 144 kS/s ----
+struct Tx {
+    static constexpr int SPS = 30;   // 144 kS/s / 4800
+    std::vector<float> rrc;
+    std::vector<float> sym;          // symbol stream (0 = no signal)
+    std::vector<bool> on;            // carrier on for this symbol
+    Tx() {
+        const int N = 8 * SPS + 1, m = N / 2;
+        const double a = 0.5;
+        double sum = 0;
+        rrc.resize(N);
+        for (int k = 0; k < N; k++) {
+            double t = (double)(k - m) / SPS, v;
+            if (std::fabs(t) < 1e-9) { v = 1.0 - a + 4.0 * a / M_PI; }
+            else if (std::fabs(std::fabs(4.0 * a * t) - 1.0) < 1e-9) {
+                v = a / std::sqrt(2.0) * ((1.0 + 2.0 / M_PI) * std::sin(M_PI / (4.0 * a)) + (1.0 - 2.0 / M_PI) * std::cos(M_PI / (4.0 * a)));
+            }
+            else { v = (std::sin(M_PI * t * (1.0 - a)) + 4.0 * a * t * std::cos(M_PI * t * (1.0 + a))) / (M_PI * t * (1.0 - 16.0 * a * a * t * t)); }
+            rrc[k] = (float)v;
+            sum += v;
+        }
+        for (auto& v : rrc) { v = (float)(v / sum); }
+    }
+    void gap(int nsym) { for (int i = 0; i < nsym; i++) { sym.push_back(0); on.push_back(false); } }
+    void add(const std::vector<int>& s) { for (int v : s) { sym.push_back((float)v); on.push_back(true); } }
+    void word(uint16_t w) { auto s = m17::wordSymbols(w); add(std::vector<int>(s.begin(), s.end())); }
+    void preamble(bool lsf) { std::vector<int> p; for (int i = 0; i < 192; i++) { p.push_back(((i & 1) == 0) == lsf ? +3 : -3); } add(p); }
+    void eot() { for (int i = 0; i < 24; i++) { word(m17::EOT_WORD); } }
+    void lsfFrame(const uint8_t l[30]) { word(m17::SYNC_LSF); add(m17::payloadSymbols(m17::encodeLsfFrame(l))); }
+    void streamFrame(const uint8_t l[30], int cnt, uint16_t fn, const uint8_t pay[16]) {
+        uint8_t lich[6];
+        memcpy(lich, l + 5 * cnt, 5);
+        lich[5] = (uint8_t)(cnt << 5);
+        word(m17::SYNC_STREAM);
+        add(m17::payloadSymbols(m17::encodeStreamFrame(lich, fn, pay)));
+    }
+    // frame period without a signal (lost frame)
+    void lostFrame() { gap(192); }
+    std::vector<std::complex<float>> render(double devPerUnit, double offsetHz, double snrDb, unsigned seed) {
+        const int n = (int)sym.size() * SPS;
+        std::vector<float> imp(n, 0.0f), env(n, 0.0f);
+        for (size_t i = 0; i < sym.size(); i++) {
+            imp[i * SPS] = sym[i] * (float)SPS;
+            for (int k = 0; k < SPS; k++) { env[i * SPS + k] = on[i] ? 1.0f : 0.0f; }
+        }
+        std::vector<std::complex<float>> x(n);
+        double ph = 0;
+        std::mt19937 rng(seed);
+        std::normal_distribution<float> g(0.0f, 1.0f);
+        // noise in 9 kHz for the given SNR (signal power 1)
+        float sn = (float)std::sqrt(std::pow(10.0, -snrDb / 10.0) * 144000.0 / 9000.0 / 2.0);
+        const int m = (int)rrc.size() / 2;
+        for (int i = 0; i < n; i++) {
+            float f = 0;
+            for (int k = 0; k < (int)rrc.size(); k++) {
+                int j = i - k + m;
+                if (j >= 0 && j < n && imp[j] != 0.0f) { f += imp[j] * rrc[k]; }
+            }
+            ph += 2.0 * M_PI * (f * devPerUnit + offsetHz) / 144000.0;
+            x[i] = std::polar(env[i], (float)ph) + std::complex<float>(g(rng) * sn, g(rng) * sn);
+        }
+        return x;
+    }
+};
+
+static void makeLsf(uint8_t l[30], const char* src, const char* dst, uint16_t type, const uint8_t meta[14]) {
+    uint64_t d = strcmp(dst, "@ALL") == 0 ? 0xFFFFFFFFFFFFull : encodeCall(dst), s = encodeCall(src);
+    for (int i = 0; i < 6; i++) { l[i] = (uint8_t)(d >> (40 - 8 * i)); l[6 + i] = (uint8_t)(s >> (40 - 8 * i)); }
+    l[12] = (uint8_t)(type >> 8);
+    l[13] = (uint8_t)type;
+    memcpy(l + 14, meta, 14);
+    uint16_t c = m17::crc16(l, 28);
+    l[28] = (uint8_t)(c >> 8);
+    l[29] = (uint8_t)c;
+}
+
+int main() {
+    // ---- coding against the specification ----
+    CHECK(m17::crc16(nullptr, 0) == 0xFFFF, "CRC of the empty string 0xFFFF (Table 2.6)");
+    CHECK(m17::crc16((const uint8_t*)"A", 1) == 0x206E, "CRC of \"A\" 0x206E");
+    CHECK(m17::crc16((const uint8_t*)"123456789", 9) == 0x772B, "CRC of \"123456789\" 0x772B");
+    {
+        uint8_t b[256];
+        for (int i = 0; i < 256; i++) { b[i] = (uint8_t)i; }
+        CHECK(m17::crc16(b, 256) == 0x1C31, "CRC of bytes 0x00..0xFF 0x1C31");
+    }
+    // Golay generator matrix (D.1): row of the first data bit = check bits 11000111010, parity 1;
+    // row of the last data bit = 10001110101, parity 1
+    CHECK((m17::golayEncode(0x800) & 0xFFF) == 0xC75, "Golay row of data bit 11: 0xC75 (D.1)");
+    CHECK((m17::golayEncode(0x001) & 0xFFF) == 0x8EB, "Golay row of data bit 0: 0x8EB (D.1)");
+    {
+        uint32_t d = 0;
+        uint32_t cw = m17::golayEncode(0xA5C) ^ 0x800201;   // 3 bit errors
+        int e = m17::golayDecode(cw, d);
+        CHECK(e == 3 && d == 0xA5C, "Golay corrects 3 errors");
+    }
+    CHECK(m17::interleave(1) == 137 && m17::interleave(2) == 90 && m17::interleave(367) == 47, "interleaver (Table F)");
+    CHECK(m17::decodeAddress(0x9fdd51) == "AB1CD", "address 0x9fdd51 = AB1CD (A.2)");
+    CHECK(m17::decodeAddress(0xFFFFFFFFFFFFull) == "@ALL", "broadcast address");
+    CHECK(m17::decodeAddress(0xEE6B28000001ull) == "#A", "hash address #A");
+    {
+        auto s = m17::wordSymbols(m17::SYNC_LSF);
+        int want[8] = { +3, +3, +3, +3, -3, -3, +3, -3 };
+        CHECK(memcmp(s.data(), want, sizeof(want)) == 0, "LSF sync burst symbols (Table 2.3)");
+        auto e = m17::wordSymbols(0xB400);
+        CHECK(e[0] == -1 && e[1] == -3 && e[2] == +3 && e[3] == +1, "dibit mapping 0xB4 -> -1 -3 +3 +1 (1.2)");
+    }
+
+    // ---- synthetic channel ----
+    Tx tx;
+    tx.gap(300);
+    // A: voice 3200 with META text, 30 frames, end bit, EoT
+    uint8_t metaText[14] = { 0x11 };
+    memcpy(metaText + 1, "HELLO M17    ", 13);
+    uint8_t lA[30], lB[30], lC[30], lD[30];
+    uint16_t tVoice = 1 | (2 << 1) | (0 << 3) | (0 << 5) | (5 << 7);   // stream, voice, no encryption, META text, CAN 5
+    makeLsf(lA, "TEST1", "ECHO", tVoice, metaText);
+    std::vector<std::vector<uint8_t>> sentA;
+    tx.preamble(true);
+    tx.lsfFrame(lA);
+    for (int i = 0; i < 30; i++) {
+        uint8_t p[16];
+        for (int k = 0; k < 16; k++) { p[k] = (uint8_t)(i * 7 + k); }
+        sentA.push_back(std::vector<uint8_t>(p, p + 16));
+        tx.streamFrame(lA, i % 6, (uint16_t)(i | (i == 29 ? 0x8000 : 0)), p);
+    }
+    tx.eot();
+    tx.gap(400);
+    // B: AES-128 encrypted voice: not played
+    uint8_t nonce[14] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14 };
+    makeLsf(lB, "TEST2", "@ALL", (uint16_t)(1 | (2 << 1) | (2 << 3) | (0 << 5)), nonce);
+    tx.preamble(true);
+    tx.lsfFrame(lB);
+    for (int i = 0; i < 12; i++) { uint8_t p[16] = { (uint8_t)i }; tx.streamFrame(lB, i % 6, (uint16_t)(i | (i == 11 ? 0x8000 : 0)), p); }
+    tx.eot();
+    tx.gap(400);
+    // C: voice + data (Codec 2 1600), 2 frames lost in the middle
+    uint8_t noMeta[14] = {};
+    makeLsf(lC, "TEST3", "ECHO", (uint16_t)(1 | (3 << 1)), noMeta);
+    tx.preamble(true);
+    tx.lsfFrame(lC);
+    for (int i = 0; i < 18; i++) {
+        uint8_t p[16] = { 0xC0, (uint8_t)i };
+        if (i == 7 || i == 8) { tx.lostFrame(); continue; }
+        tx.streamFrame(lC, i % 6, (uint16_t)(i | (i == 17 ? 0x8000 : 0)), p);
+    }
+    tx.eot();
+    tx.gap(400);
+    // D: late join: stream frames only (no preamble / LSF), from frame number 100
+    makeLsf(lD, "TEST4", "M17-M17 C", tVoice & ~0x0780, noMeta);
+    for (int i = 0; i < 24; i++) { uint8_t p[16] = { 0xD0, (uint8_t)i }; tx.streamFrame(lD, (100 + i) % 6, (uint16_t)((100 + i) | (i == 23 ? 0x8000 : 0)), p); }
+    tx.eot();
+    tx.gap(300);
+
+    auto x = tx.render(800.0, 350.0, 25.0, 7);
+    m17::Receiver rx;
+    m17::Link link;
+    std::vector<m17::Transmission> done;
+    int voiceCalls = 0, voiceLost = 0, rate1600 = 0, voiceB = 0;
+    std::vector<std::vector<uint8_t>> gotA;
+    link.setEvents([&](const m17::Transmission& t, int k) { if (k == m17::Link::EV_END) { done.push_back(t); } });
+    link.setVoice([&](const uint8_t* p, int rate) {
+        const m17::Transmission& t = link.current();
+        if (!p) { voiceLost++; return; }
+        voiceCalls++;
+        if (rate == 1600) { rate1600++; }
+        if (t.lsfValid && m17::decodeAddress(t.lsf.src) == "TEST1") { gotA.push_back(std::vector<uint8_t>(p, p + 16)); }
+        if (t.lsfValid && m17::decodeAddress(t.lsf.src) == "TEST2") { voiceB++; }
+    });
+    rx.setCallback([&](const m17::RxFrame& f) { link.onFrame(f, rx); });
+    for (size_t i = 0; i < x.size(); i += 4096) { rx.process(x.data() + i, (int)std::min<size_t>(4096, x.size() - i)); }
+    link.reset();
+
+    CHECK(done.size() == 4, "4 transmissions (got %d)", (int)done.size());
+    if (done.size() >= 4) {
+        const m17::Transmission& a = done[0];
+        CHECK(a.lsfValid && !a.lsfFromLich && m17::decodeAddress(a.lsf.src) == "TEST1" && m17::decodeAddress(a.lsf.dst) == "ECHO", "A: LSF TEST1 -> ECHO");
+        CHECK(a.lsf.can == 5 && a.lsf.dataType == 2 && a.playable && a.codecRate == 3200, "A: CAN 5, voice, played at 3200 bit/s");
+        CHECK(a.frames == 30 && a.lost == 0 && a.endReason == 1, "A: 30 frames, none lost, ended by the last frame (frames %d lost %d end %d)", a.frames, a.lost, a.endReason);
+        CHECK(a.text == "HELLO M17" && a.textComplete, "A: META text \"%s\"", a.text.c_str());
+        CHECK(gotA == sentA, "A: speech payloads as sent (%d)", (int)gotA.size());
+        CHECK(std::fabs(a.freqHz() - 350.0) < 30.0, "A: carrier offset %.1f Hz (350)", a.freqHz());
+        CHECK(std::fabs(a.devPerUnit() - 800.0) < 60.0, "A: deviation %.0f Hz per unit (800)", a.devPerUnit());
+        CHECK(a.ber() < 0.01, "A: BER %.4f", a.ber());
+        const m17::Transmission& b = done[1];
+        CHECK(b.lsfValid && b.lsf.encType == 2 && !b.playable && voiceB == 0 && b.frames == 12, "B: AES encrypted, 12 frames, not played (3.1.2)");
+        const m17::Transmission& c = done[2];
+        CHECK(c.lsfValid && c.lsf.dataType == 3 && c.codecRate == 1600 && rate1600 == 16, "C: voice+data at 1600 bit/s (%d frames)", rate1600);
+        CHECK(c.frames == 16 && c.lost == 2, "C: 16 frames, 2 lost (frames %d lost %d)", c.frames, c.lost);
+        const m17::Transmission& d = done[3];
+        CHECK(d.lsfFromLich && d.lsfValid && m17::decodeAddress(d.lsf.src) == "TEST4" && m17::decodeAddress(d.lsf.dst) == "M17-M17 C", "D: late join, LSF from the LICH: %s -> %s",
+              m17::decodeAddress(d.lsf.src).c_str(), m17::decodeAddress(d.lsf.dst).c_str());
+        CHECK(d.frames == 24 && d.endReason == 1, "D: 24 frames (got %d)", d.frames);
+    }
+    CHECK(voiceLost >= 2, "substitute audio for the lost frames (%d)", voiceLost);
+
+    // noise only: no transmission
+    {
+        Tx n;
+        n.gap(48000 / 10 * 4);   // 4 s
+        auto y = n.render(800.0, 0.0, -200.0, 3);
+        for (auto& v : y) { v = std::complex<float>(0.0f, 0.0f); }
+        std::mt19937 rng(11);
+        std::normal_distribution<float> g(0.0f, 0.1f);
+        for (auto& v : y) { v = std::complex<float>(g(rng), g(rng)); }
+        m17::Receiver r2;
+        m17::Link l2;
+        int ev = 0;
+        l2.setEvents([&](const m17::Transmission&, int k) { if (k == m17::Link::EV_START) { ev++; } });
+        r2.setCallback([&](const m17::RxFrame& f) { l2.onFrame(f, r2); });
+        r2.process(y.data(), (int)y.size());
+        CHECK(ev == 0, "noise: no transmission (%d)", ev);
+    }
+    printf("%s\n", fails ? "M17 test FAILED" : "M17 test passed");
+    return fails ? 1 : 0;
+}

@@ -248,6 +248,26 @@ target_include_directories(ch_tetra_demodulator PRIVATE "../../misc_modules/reco
 
 target_link_libraries(ch_tetra_demodulator PRIVATE etsi_codec)
 
+# Codec 2 for M17 speech (as in the m17_decoder module)
+if (MSVC)
+    target_include_directories(ch_tetra_demodulator PRIVATE "C:/Program Files/codec2/include/")
+    target_link_directories(ch_tetra_demodulator PRIVATE "C:/Program Files/codec2/lib")
+    target_link_libraries(ch_tetra_demodulator PRIVATE libcodec2)
+elseif (ANDROID)
+    target_include_directories(ch_tetra_demodulator PRIVATE ${SDR_KIT_ROOT}/${ANDROID_ABI}/include/codec2)
+    target_link_libraries(ch_tetra_demodulator PRIVATE ${SDR_KIT_ROOT}/${ANDROID_ABI}/lib/libcodec2.so)
+else ()
+    find_package(PkgConfig)
+    pkg_check_modules(LIBCODEC2 REQUIRED codec2)
+    # not ${LIBCODEC2_INCLUDE_DIRS} (/usr/include/codec2): its version.h would shadow the
+    # program's <version.h>; the source includes <codec2/codec2.h>
+    target_link_directories(ch_tetra_demodulator PRIVATE ${LIBCODEC2_LIBRARY_DIRS})
+    target_link_libraries(ch_tetra_demodulator PRIVATE ${LIBCODEC2_LIBRARIES})
+    if (${CMAKE_SYSTEM_NAME} MATCHES "Darwin")
+        target_include_directories(ch_tetra_demodulator PRIVATE "/usr/local/include")
+    endif ()
+endif ()
+
 if (NOT ANDROID)
     if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
         target_compile_options(etsi_codec PRIVATE -march=x86-64)

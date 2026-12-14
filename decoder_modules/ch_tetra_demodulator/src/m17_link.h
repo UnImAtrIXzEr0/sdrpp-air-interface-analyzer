@@ -1,0 +1,283 @@
+#pragma once
+// M17 link layer state (M17 Protocol Specification 2.2.0): frames from m17_rx.h
+// -> transmissions. Stream end (2.8: end bit of the frame number, new LSF, or 6
+// frame periods without a stream sync burst), late joining from the LICH (2.8.2),
+// which streams may be played (3.1.2: data type Voice or Voice+Data and a
+// supported encryption, here only "none"; Voice+Data: only the first 64 bits are
+// Codec 2 at 1600 bit/s), lost frames (3.2.4: substitute audio is never passed
+// on as a received frame, a stream never starts from an undecodable frame) and
+// META text / GNSS. No SDR++ dependencies, no codec: speech payloads go to a
+// callback. Unit-testable.
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <string>
+#include "m17_phy.h"
+#include "m17_rx.h"
+
+namespace m17 {
+    // per-stream statistics and contents shown by the GUI
+    struct Transmission {
+        uint64_t id = 0;              // running number
+        bool active = false;
+        bool lsfFromLich = false;     // LSF only from the LICH (late join, no LSF frame received)
+        bool lsfValid = false;
+        Lsf lsf;
+        bool packet = false;          // packet mode LSF (contents not decoded in this stage)
+        int frames = 0;               // stream frames decoded
+        int lost = 0;                 // stream frames missing or not decodable (by frame number / timeout)
+        int fecFail = 0;              // frames with a sync burst whose contents could not be decoded
+        long bitErrors = 0, bitsTotal = 0;   // channel bit errors before FEC (re-encoded decisions)
+        int lichErr = 0;              // LICH words not decodable
+        int metaTypeChanges = 0;      // META type changes during the stream (round robin, 3.2.2)
+        int lsdMismatch = 0;          // LSD from the LICH with other DST / SRC / TYPE (ignored)
+        uint16_t lastFn = 0;
+        bool endSeen = false;         // last frame (end bit) received
+        bool eotSeen = false;         // end of transmission marker
+        int endReason = 0;            // 0 running, 1 end bit, 2 EoT, 3 timeout, 4 new LSF
+        bool playable = false;        // 3.1.2
+        int codecRate = 0;            // 3200 or 1600
+        std::string text;             // META text (complete or partial)
+        bool textComplete = false;
+        bool gnssValid = false;
+        Gnss gnss;
+        bool extCallValid = false;
+        std::string extCall1, extCall2;
+        double devSum = 0.0, freqSum = 0.0, levelSum = 0.0;
+        int nMeas = 0;
+        double startT = 0.0, endT = 0.0;   // seconds of input
+        double devPerUnit() const { return nMeas ? devSum / nMeas : 0.0; }
+        double freqHz() const { return nMeas ? freqSum / nMeas : 0.0; }
+        double levelDbfs() const { return nMeas ? levelSum / nMeas : -200.0; }
+        double ber() const { return bitsTotal ? (double)bitErrors / (double)bitsTotal : 0.0; }
+    };
+
+    class Link {
+    public:
+        // speech payload: 16 bytes of a stream frame, rate 3200 (2 x 8 bytes) or 1600 (first 8 bytes);
+        // payload == nullptr: a lost frame (substitute audio for 40 ms)
+        using VoiceFn = std::function<void(const uint8_t* payload, int rate)>;
+        using EventFn = std::function<void(const Transmission&, int kind)>;   // 0 start, 1 update, 2 end
+        enum { EV_START = 0, EV_UPDATE = 1, EV_END = 2 };
+
+        void setVoice(VoiceFn f) { voice = std::move(f); }
+        void setEvents(EventFn f) { events = std::move(f); }
+        void reset() {
+            if (tx.active) { endTx(3); }
+            lich.fill(LichSlot());
+        }
+        const Transmission& current() const { return tx; }
+        // last LSF frame seen (also packet mode / not followed by a stream)
+        int lsfOk = 0, lsfBad = 0, streamFrames = 0, eots = 0;
+
+        // one frame from the receiver; returns the frame type that is expected next
+        // (for Receiver::confirm) or FT_NONE if the frame is not accepted
+        FrameType onFrame(const RxFrame& f, Receiver& rx) {
+            double t = (double)f.sample / Receiver::FS;
+            switch (f.type) {
+            case FT_LSF: {
+                LsfResult r = decodeLsfFrame(f.soft);
+                if (!r.ok) { lsfBad++; return FT_NONE; }
+                lsfOk++;
+                if (tx.active) { endTx(4); }   // a new LSF ends the stream (2.8)
+                beginTx(r.lsf, false, t);
+                addMeas(f);
+                tx.bitErrors += r.bitErrors;
+                tx.bitsTotal += 368;
+                if (events) { events(tx, EV_UPDATE); }
+                FrameType next = r.lsf.stream ? FT_STREAM : FT_PACKET;
+                if (!r.lsf.stream) { tx.packet = true; }
+                rx.confirm(f, next);
+                return next;
+            }
+            case FT_STREAM: {
+                StreamResult s = decodeStreamFrame(f.soft);
+                // a frame counts as received when its sync burst is detected (2.8)
+                bool good = s.fec && s.bitErrors < 60;
+                if (!tx.active) {
+                    // late join: only from a frame that decodes (3.2.4) with few channel errors
+                    // (random noise passes the Viterbi decoder too), LSF from the LICH later
+                    if (!s.fec || !s.lichOk || s.bitErrors > JOIN_MAX_ERRORS || s.lichErrors > 4) { return FT_NONE; }
+                    Lsf none;
+                    beginTx(none, true, t);
+                    tx.lastFn = (uint16_t)((s.fn - 1) & 0x7FFF);
+                    lostSince = 0;
+                }
+                lastStreamT = t;
+                if (!good) {
+                    tx.fecFail++;
+                    tx.lost++;
+                    lostSince++;
+                    if (voice && tx.playable) { voice(nullptr, tx.codecRate); }
+                    rx.confirm(f, FT_STREAM);
+                    if (events) { events(tx, EV_UPDATE); }
+                    return FT_STREAM;
+                }
+                // frame number (15 bits) against the last one: Codec 2 data has no check
+                // of its own, so a frame whose number does not fit (residual errors after
+                // the Viterbi decoder) counts as not decodable
+                uint16_t fn = s.fn & 0x7FFF;
+                int gap = (int)((fn - tx.lastFn) & 0x7FFF) - 1;
+                if (tx.frames > 0 && (gap < 0 || gap > 63 || gap > rx.missedFrames() + lostSince)) {
+                    tx.fecFail++;
+                    tx.lost++;
+                    lostSince++;
+                    if (voice && tx.playable) { voice(nullptr, tx.codecRate); }
+                    rx.confirm(f, FT_STREAM);
+                    if (events) { events(tx, EV_UPDATE); }
+                    return FT_STREAM;
+                }
+                streamFrames++;
+                addMeas(f);
+                tx.bitErrors += s.bitErrors;
+                tx.bitsTotal += 272;
+                if (!s.lichOk) { tx.lichErr++; }
+                else { addLich(s); }
+                if (tx.frames > 0 && gap > lostSince) {
+                    // frames neither received nor counted yet (no sync burst found)
+                    int add = gap - lostSince;
+                    tx.lost += add;
+                    if (voice && tx.playable) { for (int i = 0; i < add; i++) { voice(nullptr, tx.codecRate); } }
+                }
+                lostSince = 0;
+                tx.lastFn = fn;
+                tx.frames++;
+                if (voice && tx.playable) {
+                    if (tx.codecRate == 1600) { voice(s.payload, 1600); }   // Voice+Data: first 64 bits only
+                    else { voice(s.payload, 3200); }
+                }
+                if (s.fn & 0x8000) {   // last frame (2.8)
+                    tx.endSeen = true;
+                    endTx(1);
+                    rx.unlock();
+                    return FT_NONE;
+                }
+                if (events) { events(tx, EV_UPDATE); }
+                rx.confirm(f, FT_STREAM);
+                return FT_STREAM;
+            }
+            case FT_PACKET:
+            case FT_BERT:
+                // packet contents and BERT are not evaluated in this stage
+                return FT_NONE;
+            case FT_EOT:
+                eots++;
+                if (tx.active) { tx.eotSeen = true; endTx(2); }
+                return FT_NONE;
+            case FT_NONE:
+            default:
+                // a frame period without a sync burst while locked (Receiver counts 6)
+                if (tx.active) {
+                    tx.lost++;
+                    lostSince++;
+                    if (tx.playable && voice) { voice(nullptr, tx.codecRate); }
+                    if (rx.missedFrames() >= 6 || !rx.isLocked()) { endTx(3); }   // 240 ms without a stream burst
+                }
+                return FT_NONE;
+            }
+        }
+
+    private:
+        static constexpr int JOIN_MAX_ERRORS = 20;   // of 272 coded bits (7 %)
+        struct LichSlot { bool ok = false; uint8_t d[5] = {}; };
+        std::array<LichSlot, 6> lich;
+
+        void beginTx(const Lsf& l, bool fromLich, double t) {
+            tx = Transmission();
+            tx.id = ++txCounter;
+            tx.active = true;
+            tx.startT = tx.endT = t;
+            tx.lsfFromLich = fromLich;
+            text.reset();
+            lich.fill(LichSlot());
+            if (!fromLich) { setLsf(l); }
+            if (events) { events(tx, EV_START); }
+        }
+        void setLsf(const Lsf& l) {
+            bool first = !tx.lsfValid;
+            tx.lsf = l;
+            tx.lsfValid = true;
+            // 3.1.2: play only Voice / Voice+Data with a supported encryption (none)
+            tx.playable = l.stream && (l.dataType == 2 || l.dataType == 3) && l.encType == 0;
+            tx.codecRate = l.dataType == 3 ? 1600 : 3200;
+            if (first && !l.stream) { tx.packet = true; }
+            parseMeta(l);
+        }
+        void parseMeta(const Lsf& l) {
+            if (l.encType != 0) { return; }   // META carries crypto data (3.1.2)
+            const uint8_t* m = l.meta();
+            switch (l.encSub) {
+            case 0:
+                if (text.add(m)) {}
+                if (text.ctrl) { tx.text = text.text(); tx.textComplete = text.complete(); }
+                break;
+            case 1: {
+                Gnss g = parseGnss(m);
+                if (g.posValid || g.altValid || g.velValid) { tx.gnss = g; tx.gnssValid = true; }
+                break;
+            }
+            case 2:
+                tx.extCall1 = decodeAddress(addrAt(m));
+                tx.extCall2 = addrAt(m + 6) ? decodeAddress(addrAt(m + 6)) : std::string();
+                tx.extCallValid = addrAt(m) != 0;
+                break;
+            default: break;   // reserved: ignored
+            }
+        }
+        // collect the 6 LICH chunks of a superframe; a complete set with a correct CRC
+        // is the LSF (META may change at superframe boundaries)
+        void addLich(const StreamResult& s) {
+            int c = s.lichCnt;
+            if (c < 0 || c > 5) { return; }
+            lich[c].ok = true;
+            memcpy(lich[c].d, s.lich, 5);
+            for (int i = 0; i < 6; i++) { if (!lich[i].ok) { return; } }
+            uint8_t b[30];
+            for (int i = 0; i < 6; i++) { memcpy(b + 5 * i, lich[i].d, 5); }
+            if (crc16(b, 30) != 0) { return; }
+            Lsf l;
+            l.parse(b);
+            if (!l.stream) { return; }
+            // DST, SRC and TYPE stay constant during a stream, only META may change (2.8.1);
+            // with encryption "none" the META type (encryption subtype) changes with the
+            // META contents (round robin of the extended data, 3.2.2): taken
+            if (tx.lsfValid) {
+                uint16_t mask = tx.lsf.encType == 0 ? (uint16_t)~0x0060 : (uint16_t)0xFFFF;
+                if (l.dst != tx.lsf.dst || l.src != tx.lsf.src || (l.type & mask) != (tx.lsf.type & mask)) {
+                    if (!tx.lsfFromLich) { tx.lsdMismatch++; return; }
+                }
+                else if (l.type != tx.lsf.type) { tx.metaTypeChanges++; }
+            }
+            bool chg = !tx.lsfValid || memcmp(l.raw, tx.lsf.raw, 30) != 0;
+            if (chg) {
+                bool wasPlayable = tx.playable;
+                setLsf(l);
+                (void)wasPlayable;
+            }
+        }
+        void addMeas(const RxFrame& f) {
+            tx.devSum += f.devPerUnit;
+            tx.freqSum += f.freqHz;
+            tx.levelSum += f.levelDbfs;
+            tx.nMeas++;
+            tx.endT = (double)f.sample / Receiver::FS;
+        }
+        void endTx(int reason) {
+            if (!tx.active) { return; }
+            tx.active = false;
+            tx.endReason = reason;
+            if (events) { events(tx, EV_END); }
+        }
+
+        Transmission tx;
+        TextAssembler text;
+        int lostSince = 0;            // frames counted as lost since the last decoded one
+        uint64_t txCounter = 0;
+        double lastStreamT = 0.0;
+        VoiceFn voice;
+        EventFn events;
+    };
+}

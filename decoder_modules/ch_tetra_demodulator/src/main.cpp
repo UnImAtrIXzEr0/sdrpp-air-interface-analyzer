@@ -49,6 +49,7 @@
 #include "channel_analyzer.h"
 #include "vem_analyzer.h"
 #include "dmo_receiver.h"
+#include "m17_receiver.h"
 #include "tetra_help.h"
 #include <gui/touch.h>
 #include <gui/menus/source.h>
@@ -311,6 +312,7 @@ public:
             hamMode = config.conf[name]["hamMode"];
         }
         if (config.conf[name].contains("dmoMode")) { dmoMode = std::clamp((int)config.conf[name]["dmoMode"], 0, 2); }
+        if (config.conf[name].contains("radioStd")) { radioStd = std::clamp((int)config.conf[name]["radioStd"], 0, 1); }
         if (config.conf[name].contains("dmoClass45")) { dmoClass45 = config.conf[name]["dmoClass45"]; }
         if (config.conf[name].contains("dmoPowerKnown")) { dmoPowerKnown = config.conf[name]["dmoPowerKnown"]; }
         if (config.conf[name].contains("dmoPowerDbm") && config.conf[name]["dmoPowerDbm"].is_number()) {
@@ -370,6 +372,9 @@ public:
             dmoRx.setTap(&anaTap);
             // DMO speech through the codec of the built-in decoder (its thread)
             dmoRx.setVoiceSink([this](const uint8_t* t4, int stolen) { osmotetradecoder.pushDmoVoice(t4, stolen); });
+            m17Rx.setTap(&anaTap);
+            // M17 speech (Codec 2) to the audio output of the decoder
+            m17Rx.setAudioSink([this](const int16_t* pcm, int n) { osmotetradecoder.pushExternalPcm(pcm, n); });
             txa.setTap(&anaTap);
             fftRedrawHandler.handler = fftRedraw;
             fftRedrawHandler.ctx = this;
@@ -467,6 +472,7 @@ public:
         chanAn.stop();
         vemAn.stop();
         dmoRx.stop();
+        m17Rx.stop();
         if(isEnabled()) {
             disable();
         }
@@ -529,6 +535,7 @@ public:
         chanAn.stop();
         vemAn.stop();
         dmoRx.stop();
+        m17Rx.stop();
 
         // Stop upstream first to drain data flow into the chain
         mainDemodulator.stop();
@@ -4290,7 +4297,8 @@ private:
         }
         // strip below the main view only in Monitor (stations / network); the trends
         // are a view of their own (recorded in the background all the time)
-        bool wantBottom = (instMode == IM_MONITOR && instPage == 0);
+        // (not with M17: the stations and network lists are those of TETRA)
+        bool wantBottom = (instMode == IM_MONITOR && instPage == 0 && !opM17());
         if (wantBottom && !bottomRegistered) {
             gui::mainWindow.setBottomPanel([this]() { drawInstBottom(); }, &instBottomH);
             bottomRegistered = true;
@@ -4337,8 +4345,13 @@ private:
     // what the operating mode in use offers: TETRA DMO has no cell, so only the modes,
     // views and keys that work without one (a later standard gets its own list here)
     bool opDmo() { return decoder_mode == 0 && dmoShown(); }
-    bool modeOffered(int m) { return !opDmo() || m == IM_MONITOR || m == IM_MEASURE; }
-    bool viewOffered(int v) { return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO; }
+    // standard M17 (M17 Protocol Specification) instead of TETRA on the VFO frequency
+    bool opM17() { return decoder_mode == 0 && radioStd == 1; }
+    bool modeOffered(int m) { return !(opDmo() || opM17()) || m == IM_MONITOR || m == IM_MEASURE; }
+    bool viewOffered(int v) {
+        if (opM17()) { return v == IV_SPECTRUM; }
+        return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO;
+    }
     int viewsOffered() { int n = 0; for (int v = 0; v < IV_COUNT; v++) { if (viewOffered(v)) { n++; } } return n; }
 
     void setInstMode(int m) {
@@ -4432,7 +4445,8 @@ private:
         const bool dmoNow = dmoShown();
         {
             const bool modeKey = decoder_mode == 0;
-            const char* txt = !modeKey ? "TETRA" : dmoNow ? "TETRA DMO" : "TETRA TMO";
+            const bool m17Now = opM17();
+            const char* txt = !modeKey ? "TETRA" : m17Now ? "M17" : dmoNow ? "TETRA DMO" : "TETRA TMO";
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImVec2 ts = ImGui::CalcTextSize(txt);
             ImVec2 pad(8.0f * k, 2.0f * k);
@@ -4447,14 +4461,19 @@ private:
                                                       ImGui::GetColorU32(hov ? ImGuiCol_ButtonHovered : ImGuiCol_ButtonActive), 3.0f);
             ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + pad.x, p.y + pad.y), IM_COL32(255, 255, 255, 255), txt);
             if (hov) {
-                std::string tip = std::string(ui_text::T(dmoNow ? "Direct mode (DMO, EN 300 396)" : "Trunked mode (TMO, cell)")) + "\n";
-                if (dmoMode == 0) { tip += std::string(ui_text::T("Operating mode Auto: DMO is shown when DM bursts are received.")) + "\n"; }
-                tip += ui_text::T(dmoNow ? "Click: switch to TMO" : "Click: switch to DMO");
+                std::string tip = std::string(ui_text::T(m17Now ? "M17 (M17 Protocol Specification 2.2.0)" : dmoNow ? "Direct mode (DMO, EN 300 396)" : "Trunked mode (TMO, cell)")) + "\n";
+                if (!m17Now && dmoMode == 0) { tip += std::string(ui_text::T("Operating mode Auto: DMO is shown when DM bursts are received.")) + "\n"; }
+                tip += ui_text::T("Click: choose the operating mode (TETRA TMO, TETRA DMO, M17)");
                 ImGui::SetTooltip("%s", tip.c_str());
             }
-            if (click) {
-                dmoMode = dmoNow ? 1 : 2;
-                config.acquire(); config.conf[name]["dmoMode"] = dmoMode; config.release(true);
+            if (click) { ImGui::OpenPopup(CONCAT("##_tetra_opmode_pop_", name)); }
+            ImGui::SetNextWindowPos(ImVec2(p.x, p.y + sz.y));
+            if (ImGui::BeginPopup(CONCAT("##_tetra_opmode_pop_", name))) {
+                // the TETRA keys set the operating mode TMO / DMO as before (Auto only in the settings)
+                if (ImGui::Selectable("TETRA TMO", !m17Now && !dmoNow)) { setRadioStd(0); dmoMode = 1; config.acquire(); config.conf[name]["dmoMode"] = dmoMode; config.release(true); }
+                if (ImGui::Selectable("TETRA DMO", !m17Now && dmoNow)) { setRadioStd(0); dmoMode = 2; config.acquire(); config.conf[name]["dmoMode"] = dmoMode; config.release(true); }
+                if (ImGui::Selectable("M17", m17Now)) { setRadioStd(1); }
+                ImGui::EndPopup();
             }
         }
         TetraMeasSnapshot m = meas.get();
@@ -4488,6 +4507,11 @@ private:
         const bool live = m.valid && m.sdrActive;
         if (!live) { statusItem("Sync", tc::grey(), "--", wSync); }
         else if (decoder_mode != 0) { statusItem("Sync", sym ? tc::good() : tc::bad(), sym ? "NETSYMS" : ui_text::T("No sync"), wSync); }
+        else if (opM17()) {
+            // M17: a transmission being received, or frames in the last 2 s
+            if (m17Rx.recent(2.0)) { statusItem("Sync", tc::good(), "M17", wSync); }
+            else { statusItem("Sync", tc::warn(), ui_text::T("Searching"), wSync); }
+        }
         else if (dmoNow) {
             // direct mode: DM bursts in the last 2 s (a DM channel is idle between calls)
             if (dmoRx.recent(2.0)) { statusItem("Sync", tc::good(), ui_text::T("DM bursts"), wSync); }
@@ -4496,7 +4520,12 @@ private:
         else if (st == 2) { statusItem("Sync", tc::good(), ui_text::T("Locked"), wSync); }
         else if (sym) { statusItem("Sync", tc::warn(), ui_text::T("Searching"), wSync); }
         else { statusItem("Sync", tc::bad(), ui_text::T("No sync"), wSync); }
-        if (decoder_mode == 0 && dmoNow) {
+        if (opM17()) {
+            TetraM17Receiver::Snapshot ms = m17Rx.get();
+            if (ms.hasCur && ms.cur.lsfValid) { statusItem("Source", live ? tc::val() : tc::grey(), m17::decodeAddress(ms.cur.lsf.src).c_str(), "888-88888 CC 88"); }
+            else { statusItem("Source", tc::grey(), "--", "888-88888 CC 88"); }
+        }
+        else if (decoder_mode == 0 && dmoNow) {
             dmo::Status ds = dmoRx.status();
             if (ds.mni) { snprintf(b, sizeof(b), "%03u-%u", ds.mni >> 14, ds.mni & 0x3fff); statusItem("MNI", live ? tc::val() : tc::grey(), b, "888-88888 CC 88"); }
             else { statusItem("MNI", tc::grey(), "--", "888-88888 CC 88"); }
@@ -4507,11 +4536,26 @@ private:
         }
         else { statusItem("Cell", tc::grey(), "--", "888-88888 CC 88"); }
         snprintf(b, sizeof(b), "%.4f MHz", mainVfoFreq() / 1e6);
-        statusItem("DL", tc::val(), b, "8888.8888 MHz", true);
+        statusItem(opM17() ? "Freq." : "DL", tc::val(), b, "8888.8888 MHz", true);
         bool cal = levelCalEff != 0.0f;
         if (m.valid && m.sdrActive) { snprintf(b, sizeof(b), cal ? "%.1f dBm" : "%.1f dBFS", m.levelDbfs + (cal ? levelCalEff : 0.0f)); }
         else { snprintf(b, sizeof(b), "--"); }
         statusItem("Level", m.valid && m.peakDbfs > -3.0f ? tc::bad() : tc::val(), b, cal ? "-188.8 dBm" : "-188.8 dBFS", true);
+        if (opM17()) {
+            // M17: channel bit errors before FEC, frequency of the transmitter against the
+            // VFO (indicative: includes the SDR's own error) and lost frames of the last transmission
+            TetraM17Receiver::Snapshot ms = m17Rx.get();
+            bool have = ms.hasCur && ms.cur.bitsTotal > 0;
+            bool cur = have && ms.active;
+            if (have) { snprintf(b, sizeof(b), "%.2f %%", 100.0 * ms.cur.ber()); } else { snprintf(b, sizeof(b), "--"); }
+            statusItem("BER", cur ? tc::val() : tc::grey(), b, "88.88 %", true);
+            if (have) { snprintf(b, sizeof(b), "%+.0f Hz*", ms.cur.freqHz()); } else { snprintf(b, sizeof(b), "--"); }
+            statusItem("Freq. error", cur ? tc::val() : tc::grey(), b, "+88888 Hz*", true);
+            int tot = ms.cur.frames + ms.cur.lost;
+            if (have && tot > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * ms.cur.lost / tot); } else { snprintf(b, sizeof(b), "--"); }
+            statusItem("Lost frames", cur ? tc::val() : tc::grey(), b, "188.8 %", true);
+        }
+        else {
         if (live && m.symSync) { snprintf(b, sizeof(b), "%.1f dB", m.merDb); } else { snprintf(b, sizeof(b), "--"); }
         statusItem("MER", tc::val(), b, "88.8 dB", true);
         if (!live) { snprintf(b, sizeof(b), "--"); }
@@ -4524,6 +4568,7 @@ private:
             for (int i = 0; i < 4; i++) { ok += m.crcOk[i]; fail += m.crcFail[i]; }
             if (ok + fail > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * fail / (ok + fail)); } else { snprintf(b, sizeof(b), "--"); }
             statusItem("CRC errors", live ? tc::val() : tc::grey(), b, "188.8 %", true);
+        }
         }
         // right: what matters in this mode (GPS and radio are in the top bar, topItems)
         struct RightItem { const char* label; std::string value; ImVec4 col; int click; const char* tip; };
@@ -4729,6 +4774,9 @@ private:
         if (alarmSt.enabled && alarms.any()) { msg = std::string(ui_text::T("ALARM")) + ": " + alarms.activeText(); col = tc::bad(); }
         else if (float pk = 0.0f; sdrOverload(m, pk)) { msg = ui_text::T("ADC overload - reduce the gain"); col = tc::bad(); }
         else if (m.inputRate > 0.0 && m.inputRatePpm < -tol) { msg = ui_text::T("Samples lost (USB / CPU)"); col = tc::bad(); }
+        // M17: no cell; transmissions come and go
+        else if (opM17() && !m17Rx.recent(2.0)) { msg = ui_text::T("M17: no transmission on this frequency"); col = tc::grey(); }
+        else if (opM17()) { msg = !notice.empty() ? notice : std::string(ui_text::T("M17: receiving")); col = !notice.empty() ? (exportOk ? tc::good() : tc::warn()) : tc::good(); }
         // direct mode: no cell expected, the limits of the cell measurements do not apply
         else if (dmoOp && !dmoRx.recent(2.0)) { msg = ui_text::T("Direct mode: no DM bursts on this frequency"); col = tc::warn(); }
         else if (!dmoOp && decoder_mode == 0 && m.valid && m.rxState != 2) { msg = ui_text::T("No cell: the decoder is not locked"); col = tc::warn(); }
@@ -4939,6 +4987,7 @@ private:
         // TETRA DMO: the measured values of the cell do not apply; the DM channel and
         // the DMO transmitter measurements of EN 300 396-2 instead
         if (opDmo()) { drawDmoCompact(w); ImGui::Spacing(); drawDmoMeasTable(w); return; }
+        if (opM17()) { drawM17Compact(w); return; }
         // the two lines with the standard below the table only when they fit
         drawMeasTable(w, measTableH <= 0.0f || measTableH + measNotesH <= ImGui::GetContentRegionAvail().y);
         float avail = ImGui::GetContentRegionAvail().y;
@@ -5093,11 +5142,13 @@ private:
         softGroups = 0;
         if (decoder_mode != 0 && instPage == 1) { instPage = 0; }   // no cell data without the built-in decoder
         // a mode or view the operating mode does not offer: back to Monitor / Spectrum (not saved)
-        const bool dmoOp = opDmo();
+        // dmoOp: no cell (TETRA DMO or M17): the keys of the cell are left out
+        const bool m17Op = opM17();
+        const bool dmoOp = opDmo() || m17Op;
         if (!modeOffered(instMode)) { instMode = IM_MONITOR; instPage = 0; }
         if (!viewOffered(instView)) { instView = IV_SPECTRUM; }
         if (dmoOp && instPage == 2) { instPage = 0; }
-        const char* detKey = dmoOp ? "DMO details" : "Cell details";
+        const char* detKey = m17Op ? "M17 transmissions" : dmoOp ? "DMO details" : "Cell details";
         softGroup("MODE");
         for (int i = 0; i < IM_COUNT; i++) {
             if (!modeOffered(i)) { continue; }
@@ -5137,7 +5188,7 @@ private:
             }
             softGroup("SOFTKEYS");
             // statistics, events, CSV log and report are those of the cell (TMO)
-            if (softkey("Reset statistics", "reset")) { if (dmoOp) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
+            if (softkey("Reset statistics", "reset")) { if (m17Op) { m17Rx.clear(); } else if (dmoOp) { dmoRx.clearMeasurements(); } else { meas.resetTotals(); } }
             if (!dmoOp && softkey("Events", "events", instPage == 2 ? 1 : 0, nullptr, false)) { instPage = instPage == 2 ? 0 : 2; }
             if (decoder_mode == 0 && softkey(detKey, "celldet", instPage == 1 ? 1 : 0, nullptr, false)) { instPage = instPage == 1 ? 0 : 1; }
             switch (instView) {
@@ -5254,9 +5305,25 @@ private:
         ImGui::SameLine();
         // width without the 2 px frame on both sides of the mute button (no sideways overflow)
         sigpath::sinkManager.showVolumeSlider(name, "##_inst_vol_", w - ImGui::GetCursorPosX() - 2.0f * 2.0f, 0, 2, false);
-        drawListen(w);
+        // M17: one transmission at a time, no choice of what is played
+        if (opM17()) {
+            TetraM17Receiver::Snapshot ms = m17Rx.get();
+            tw::Text("%s", ui_text::T("Playing:"));
+            ImGui::SameLine();
+            if (ms.active && ms.cur.playable && ms.cur.lsfValid) {
+                std::string pl = m17::decodeAddress(ms.cur.lsf.src) + " -> " + m17::decodeAddress(ms.cur.lsf.dst);
+                ImGui::TextColored(tc::good(), "%s", pl.c_str());
+            }
+            else if (ms.active && ms.cur.lsfValid && !ms.cur.playable) { ImGui::TextColored(tc::warn(), "%s", ui_text::T("not played (no speech or encrypted)")); }
+            else { ImGui::TextDisabled("-"); }
+        }
+        else { drawListen(w); }
         ImGui::Spacing();
-        if (decoder_mode == 0 && dmoShown()) {
+        if (opM17()) {
+            instHeader("M17", w);
+            drawM17Compact(w);
+        }
+        else if (decoder_mode == 0 && dmoShown()) {
             instHeader(ui_text::T("Direct mode (DMO)"), w);
             drawDmoCompact(w);
         }
@@ -5266,10 +5333,162 @@ private:
         }
     }
 
+    // ---------------- M17 ----------------
+    void setRadioStd(int v) {
+        radioStd = std::clamp(v, 0, 1);
+        config.acquire(); config.conf[name]["radioStd"] = radioStd; config.release(true);
+    }
+
+    static std::string m17TypeText(const m17::Lsf& l) {
+        if (!l.stream) { return ui_text::T("packet mode"); }
+        switch (l.dataType) {
+        case 1: return ui_text::T("data stream");
+        case 2: return std::string(ui_text::T("voice")) + ", Codec 2 3200 bit/s";
+        case 3: return std::string(ui_text::T("voice + data")) + ", Codec 2 1600 bit/s";
+        default: return ui_text::T("reserved data type");
+        }
+    }
+    static std::string m17EncText(const m17::Lsf& l) {
+        static const int scr[4] = { 8, 16, 24, 0 }, aes[4] = { 128, 192, 256, 0 };
+        char b[64];
+        switch (l.encType) {
+        case 0: return ui_text::T("none");
+        case 1:
+            if (scr[l.encSub]) { snprintf(b, sizeof(b), "%s %d bit", ui_text::T("scrambler"), scr[l.encSub]); return b; }
+            return std::string(ui_text::T("scrambler")) + " (" + ui_text::T("reserved") + ")";
+        case 2:
+            if (aes[l.encSub]) { snprintf(b, sizeof(b), "AES %d bit", aes[l.encSub]); return b; }
+            return std::string("AES (") + ui_text::T("reserved") + ")";
+        default: return ui_text::T("other / reserved");
+        }
+    }
+    static const char* m17EndText(const m17::Transmission& t) {
+        switch (t.endReason) {
+        case 0: return t.active ? "running" : "";
+        case 1: return "last frame";
+        case 2: return "end marker (EoT)";
+        case 3: return "signal lost";
+        case 4: return "new transmission";
+        default: return "";
+        }
+    }
+
+    // compact block (side panel of the instrument view), same layout as drawDmoCompact
+    void drawM17Compact(float w) {
+        TetraM17Receiver::Snapshot sn = m17Rx.get();
+        const m17::Transmission& t = sn.cur;
+        ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit;
+        if (!ImGui::BeginTable(CONCAT("##_inst_m17_", name), 2, tf, ImVec2(w, 0.0f))) { return; }
+        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::PushFont(style::valueFont);
+        auto lbl = [&](const char* tx) { ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); baseTextBesideValue(true, ui_text::T(tx)); ImGui::TableSetColumnIndex(1); };
+        bool live = sn.active;
+        lbl("Channel");
+        if (!sn.running) { ImGui::TextDisabled("%s", ui_text::T("receiver off")); }
+        else if (!sn.hasCur) { ImGui::TextDisabled("%s", ui_text::T("no transmission yet")); }
+        else if (live) {
+            const char* k = !t.lsfValid ? "transmission (LSF not yet received)" : !t.lsf.stream ? "packet" : (t.lsf.dataType == 2 || t.lsf.dataType == 3) ? "speech" : "data";
+            ImGui::TextColored(tc::good(), "%s", ui_text::T(k));
+        }
+        else { ImGui::TextColored(tc::grey(), "%s", ui_text::T("free")); }
+        if (sn.hasCur) {
+            ImVec4 c = live ? tc::val() : tc::grey();
+            lbl("Source");
+            ImGui::TextColored(live ? tc::good() : tc::grey(), "%s", t.lsfValid ? m17::decodeAddress(t.lsf.src).c_str() : "--");
+            lbl("Destination");
+            ImGui::TextColored(c, "%s", t.lsfValid ? m17::decodeAddress(t.lsf.dst).c_str() : "--");
+            if (t.lsfValid) {
+                lbl("Type");
+                ImGui::TextColored(c, "%s | CAN %d", m17TypeText(t.lsf).c_str(), t.lsf.can);
+                lbl("Encryption");
+                bool enc = t.lsf.encType != 0;
+                ImGui::TextColored(enc ? tc::warn() : c, "%s%s", m17EncText(t.lsf).c_str(), (enc && t.lsf.stream) ? ui_text::T(" - not played") : "");
+                if (t.lsf.signedStream) { lbl("Signature"); ImGui::TextColored(c, "%s", ui_text::T("signed stream (ECDSA, not checked)")); }
+            }
+            if (t.extCallValid) {
+                lbl("Via");
+                std::string v = t.extCall1 + (t.extCall2.empty() ? "" : " / " + t.extCall2);
+                ImGui::TextColored(c, "%s", v.c_str());
+            }
+            if (!t.text.empty()) {
+                lbl("Text");
+                ImGui::PushTextWrapPos(0.0f);
+                ImGui::TextColored(c, "%s%s", t.text.c_str(), t.textComplete ? "" : " ...");
+                ImGui::PopTextWrapPos();
+            }
+            if (t.gnssValid && t.gnss.posValid) {
+                lbl("Position");
+                ImGui::TextColored(c, "%.5f, %.5f", t.gnss.lat, t.gnss.lon);
+                if (ImGui::IsItemHovered()) {
+                    char tip[160];
+                    snprintf(tip, sizeof(tip), "%s %.1f m | %s %.1f km/h | %s %d deg", ui_text::T("altitude"), t.gnss.alt, ui_text::T("speed"), t.gnss.speedKmh, ui_text::T("bearing"), t.gnss.bearing);
+                    ImGui::SetTooltip("%s", tip);
+                }
+            }
+            lbl("Frames");
+            ImGui::TextColored(c, "%d %s | %d %s", t.frames, ui_text::T("received"), t.lost, ui_text::T("lost"));
+            if (t.bitsTotal > 0) {
+                lbl("BER");
+                ImGui::TextColored(c, "%.2f %%", 100.0 * t.ber());
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", ui_text::T("Channel bit errors before the error correction: received bits against the\n"
+                                                       "re-encoded decoded frame (LSF and stream frames)."));
+                }
+            }
+            if (t.nMeas > 0) {
+                lbl("Carrier");
+                ImGui::TextColored(c, "%+.0f Hz* | %s %.0f Hz | %.1f dBFS", t.freqHz(), ui_text::T("dev."), 3.0 * t.devPerUnit(), t.levelDbfs());
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("%s", ui_text::T("Mean frequency of the transmitter against the VFO, including the SDR's own error\n"
+                                                       "(indicative, *), outer deviation from the sync bursts (nominal 2400 Hz,\n"
+                                                       "M17 1.3; indicative) and mean power in the channel."));
+                }
+            }
+        }
+        ImGui::EndTable();
+        ImGui::PopFont();
+    }
+
+    // transmissions (newest first)
+    void drawM17Details(float w) {
+        TetraM17Receiver::Snapshot sn = m17Rx.get();
+        instHeader(ui_text::T("M17 transmissions"), w);
+        if (ImGui::SmallButton(ui_text::L("Clear", "_m17_clear_" + name).c_str())) { m17Rx.clear(); }
+        if (sn.log.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission received yet.")); return; }
+        ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+        if (!ImGui::BeginTable(CONCAT("##_m17_log_", name), 9, tf, ImVec2(w, ImGui::GetContentRegionAvail().y))) { return; }
+        ImGui::TableSetupScrollFreeze(0, 1);
+        const char* hd[9] = { "Time", "Duration", "Source", "Destination", "Type", "Frames", "Lost", "BER", "End" };
+        for (int i = 0; i < 9; i++) { ImGui::TableSetupColumn(ui_text::T(hd[i])); }
+        ImGui::TableHeadersRow();
+        for (auto it = sn.log.rbegin(); it != sn.log.rend(); ++it) {
+            const m17::Transmission& t = it->tx;
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(dmoClock(it->start).c_str());
+            ImGui::TableSetColumnIndex(1); ImGui::Text("%.1f s", t.endT - t.startT + 0.04);
+            ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(t.lsfValid ? m17::decodeAddress(t.lsf.src).c_str() : "--");
+            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(t.lsfValid ? m17::decodeAddress(t.lsf.dst).c_str() : "--");
+            ImGui::TableSetColumnIndex(4);
+            if (t.lsfValid) {
+                std::string ty = m17TypeText(t.lsf);
+                if (t.lsf.encType != 0) { ty += " | " + m17EncText(t.lsf); }
+                ImGui::TextUnformatted(ty.c_str());
+            }
+            else { ImGui::TextDisabled("--"); }
+            ImGui::TableSetColumnIndex(5); ImGui::Text("%d", t.frames);
+            ImGui::TableSetColumnIndex(6); ImGui::Text("%d", t.lost);
+            ImGui::TableSetColumnIndex(7);
+            if (t.bitsTotal) { ImGui::Text("%.2f %%", 100.0 * t.ber()); } else { ImGui::TextDisabled("--"); }
+            ImGui::TableSetColumnIndex(8); ImGui::TextUnformatted(ui_text::T(m17EndText(t)));
+        }
+        ImGui::EndTable();
+    }
+
     // ---------------- Direct mode (DMO) ----------------
     // DMO view instead of the cell: operating mode "DMO", or "Auto" with DM bursts in the last 30 s
     bool dmoShown() {
-        if (decoder_mode != 0 || dmoMode == 1) { return false; }
+        if (decoder_mode != 0 || dmoMode == 1 || radioStd == 1) { return false; }
         return dmoMode == 2 || dmoRx.recent(30.0);
     }
 
@@ -6079,6 +6298,7 @@ private:
             return;
         }
         if (opDmo()) { drawDmoDetails(w); return; }
+        if (opM17()) { drawM17Details(w); return; }
         instHeader(ui_text::T("Cell details"), w);
         // sub pages instead of fold-out sections (a page never scrolls); a wide main
         // area shows the CRC table next to the cell data, a narrow one on a page of its own
@@ -7340,6 +7560,17 @@ private:
             break;
         case 10:
             {
+                // standard on the VFO frequency: TETRA or M17; also the key of the status bar
+                instHeader(ui_text::T("Standard"), ImGui::GetContentRegionAvail().x);
+                {
+                    static const char* stips[2] = { nullptr, nullptr };
+                    stips[0] = ui_text::T("TETRA (EN 300 392 / EN 300 396): cell and direct mode.");
+                    stips[1] = ui_text::T("M17 (M17 Protocol Specification 2.2.0): 4FSK voice and data, Codec 2.");
+                    std::string sitems = std::string("TETRA") + '\0' + "M17" + '\0';
+                    int rs = radioStd;
+                    if (tw::Segmented(CONCAT("_inst_radiostd_", name), &rs, sitems.c_str(), stips)) { setRadioStd(rs); }
+                }
+                ImGui::Spacing();
                 // trunked mode (TMO) and / or direct mode (DMO, EN 300 396); also the TETRA key of the status bar
                 instHeader(ui_text::T("Operating mode"), ImGui::GetContentRegionAvail().x);
                 static const char* tips[3] = { nullptr, nullptr, nullptr };
@@ -7608,6 +7839,7 @@ private:
     void drawNetworkBody(float menuWidth, bool details = true) {
         TetraDemodulatorModule* _this = this;
         if (dmoShown()) { drawDmoDetails(menuWidth); return; }
+        if (opM17()) { drawM17Details(menuWidth); return; }
         ImGui::BoxIndicator(ImGui::GetFontSize()*2, _this->symbolExtractor.sync ? IM_COL32(5, 230, 5, 255) : IM_COL32(230, 5, 5, 255));
         tw::SameText(" Sync");
         //OSMO-TETRA
@@ -8228,7 +8460,8 @@ private:
             if (!locked) { dmoUnlockedT = t; }
             dmoRx.setPaused(dmoMode == 0 && locked && t - dmoUnlockedT > 3.0);
         }
-        dmoRx.loop(enabled && vfo != nullptr && decoder_mode == 0 && dmoMode != 1, mainVfoFreq());
+        dmoRx.loop(enabled && vfo != nullptr && decoder_mode == 0 && dmoMode != 1 && radioStd == 0, mainVfoFreq());
+        m17Rx.loop(enabled && vfo != nullptr && opM17(), mainVfoFreq());
         alarmLoop();
         {
             // summary for the automation channel (read from another thread)
@@ -10047,6 +10280,8 @@ private:
     TetraChannelAnalyzer chanAn;
     TetraVemAnalyzer vemAn;
     TetraDmoReceiver dmoRx;
+    TetraM17Receiver m17Rx;
+    int radioStd = 0;         // standard on the VFO frequency: 0 TETRA, 1 M17
     int dmoMode = 0;          // operating mode of the decoder: 0 Auto (TMO and DMO), 1 TMO only, 2 DMO
     // DM transmitter under test (EN 300 396-2 6.4.3.2, 6.4.6): power class 4, 4L, 5 or 5L
     // (other limits), transmit power at the antenna for the -36 dBm rule
