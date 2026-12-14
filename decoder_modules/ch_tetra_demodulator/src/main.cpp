@@ -4199,7 +4199,7 @@ private:
     // source section also opens from the "RF / Gain" softkey.
 
     enum InstMode { IM_MONITOR = 0, IM_MEASURE, IM_DRIVE, IM_ALIGN, IM_COUNT };
-    enum InstView { IV_SPECTRUM = 0, IV_CONST, IV_TXA, IV_BURST, IV_CARR, IV_TREND, IV_MP, IV_AUDIO, IV_COUNT };
+    enum InstView { IV_SPECTRUM = 0, IV_CONST, IV_TXA, IV_BURST, IV_CARR, IV_TREND, IV_MP, IV_AUDIO, IV_M17MOD, IV_COUNT };
     enum InstState { ST_NONE = 0, ST_OK, ST_WARN, ST_BAD };
 
     static const char* instModeName(int m) {
@@ -4207,7 +4207,7 @@ private:
         return n[std::clamp(m, 0, IM_COUNT - 1)];
     }
     static const char* instViewName(int v) {
-        static const char* n[IV_COUNT] = { "Spectrum", "Constellation", "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality" };
+        static const char* n[IV_COUNT] = { "Spectrum", "Constellation", "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality", "4FSK modulation" };
         return n[std::clamp(v, 0, IV_COUNT - 1)];
     }
     static ImVec4 instColor(int st) {
@@ -4349,7 +4349,8 @@ private:
     bool opM17() { return decoder_mode == 0 && radioStd == 1; }
     bool modeOffered(int m) { return !(opDmo() || opM17()) || m == IM_MONITOR || m == IM_MEASURE; }
     bool viewOffered(int v) {
-        if (opM17()) { return v == IV_SPECTRUM; }
+        if (opM17()) { return v == IV_SPECTRUM || v == IV_M17MOD; }
+        if (v == IV_M17MOD) { return false; }
         return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO;
     }
     int viewsOffered() { int n = 0; for (int v = 0; v < IV_COUNT; v++) { if (viewOffered(v)) { n++; } } return n; }
@@ -4549,7 +4550,7 @@ private:
             bool cur = have && ms.active;
             if (have) { snprintf(b, sizeof(b), "%.2f %%", 100.0 * ms.cur.ber()); } else { snprintf(b, sizeof(b), "--"); }
             statusItem("BER", cur ? tc::val() : tc::grey(), b, "88.88 %", true);
-            if (have) { snprintf(b, sizeof(b), "%+.0f Hz*", ms.cur.freqHz()); } else { snprintf(b, sizeof(b), "--"); }
+            if (have) { snprintf(b, sizeof(b), "%+.0f Hz*", ms.cur.meas.valid() ? ms.cur.meas.carrierHz : ms.cur.freqHz()); } else { snprintf(b, sizeof(b), "--"); }
             statusItem("Freq. error", cur ? tc::val() : tc::grey(), b, "+88888 Hz*", true);
             int tot = ms.cur.frames + ms.cur.lost;
             if (have && tot > 0) { snprintf(b, sizeof(b), "%.1f %%", 100.0 * ms.cur.lost / tot); } else { snprintf(b, sizeof(b), "--"); }
@@ -4856,7 +4857,9 @@ private:
                                         "Raw BER", "CRC errors", "Re-locks with slip", "Bursts/s | sync lost", "Input rate", "Audio drops",
                                         "Modulation", "Frequency and clock", "Reception", "System",
                                         "Mod. accuracy 6.6.1.2", "Mod. acc. (speech)", "Freq. error 7.4", "SNR", "Overdriven", "Not measurable",
-                                        "Time mask 6.4.6", "ACP 6.4.3.2.1", "Transients 6.4.3.2.2", "Receiver floor", "Slave sync 7.5" };
+                                        "Time mask 6.4.6", "ACP 6.4.3.2.1", "Transients 6.4.3.2.2", "Receiver floor", "Slave sync 7.5",
+                                        "Deviation outer 1.5", "Deviation inner 1.5", "Carrier 1.5", "Symbol rate 1.5", "FSK error",
+                                        "Raw bit errors", "BER (PRBS9)", "Tone 1.3", "Carrier (tone)", "Symbol rate (tone)" };
         a = 0.0f;
         for (const char* l : labels) { a = (std::max)(a, ImGui::CalcTextSize(ui_text::T(l)).x); }
         ImGui::PushFont(style::valueFont);
@@ -4987,7 +4990,7 @@ private:
         // TETRA DMO: the measured values of the cell do not apply; the DM channel and
         // the DMO transmitter measurements of EN 300 396-2 instead
         if (opDmo()) { drawDmoCompact(w); ImGui::Spacing(); drawDmoMeasTable(w); return; }
-        if (opM17()) { drawM17Compact(w); return; }
+        if (opM17()) { drawM17Compact(w, true); ImGui::Spacing(); drawM17MeasTable(w); return; }
         // the two lines with the standard below the table only when they fit
         drawMeasTable(w, measTableH <= 0.0f || measTableH + measNotesH <= ImGui::GetContentRegionAvail().y);
         float avail = ImGui::GetContentRegionAvail().y;
@@ -5374,7 +5377,8 @@ private:
     }
 
     // compact block (side panel of the instrument view), same layout as drawDmoCompact
-    void drawM17Compact(float w) {
+    // meas: Measure side (the transmitter values follow in their own table)
+    void drawM17Compact(float w, bool meas = false) {
         TetraM17Receiver::Snapshot sn = m17Rx.get();
         const m17::Transmission& t = sn.cur;
         ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit;
@@ -5388,11 +5392,19 @@ private:
         if (!sn.running) { ImGui::TextDisabled("%s", ui_text::T("receiver off")); }
         else if (!sn.hasCur) { ImGui::TextDisabled("%s", ui_text::T("no transmission yet")); }
         else if (live) {
-            const char* k = !t.lsfValid ? "transmission (LSF not yet received)" : !t.lsf.stream ? "packet" : (t.lsf.dataType == 2 || t.lsf.dataType == 3) ? "speech" : "data";
+            const char* k = t.bert ? "BERT (bit error rate test)" : !t.lsfValid ? "transmission (LSF not yet received)" : !t.lsf.stream ? "packet" : (t.lsf.dataType == 2 || t.lsf.dataType == 3) ? "speech" : "data";
             ImGui::TextColored(tc::good(), "%s", ui_text::T(k));
         }
         else { ImGui::TextColored(tc::grey(), "%s", ui_text::T("free")); }
-        if (sn.hasCur) {
+        if (sn.hasCur && t.bert) {
+            ImVec4 c = live ? tc::val() : tc::grey();
+            lbl("Frames");
+            ImGui::TextColored(c, "%d %s | %d %s", t.frames, ui_text::T("received"), t.lost, ui_text::T("lost"));
+            lbl("BER (PRBS9)");
+            if (t.bertSynced || t.bertBits > 0) { ImGui::TextColored(c, "%.2e (%ld %s)", t.bertBer(), t.bertBits, ui_text::T("bits")); }
+            else { ImGui::TextColored(tc::warn(), "%s", ui_text::T("not synchronised")); }
+        }
+        else if (sn.hasCur) {
             ImVec4 c = live ? tc::val() : tc::grey();
             lbl("Source");
             ImGui::TextColored(live ? tc::good() : tc::grey(), "%s", t.lsfValid ? m17::decodeAddress(t.lsf.src).c_str() : "--");
@@ -5436,18 +5448,235 @@ private:
                                                        "re-encoded decoded frame (LSF and stream frames)."));
                 }
             }
-            if (t.nMeas > 0) {
+            if (t.nMeas > 0 && !meas) {
                 lbl("Carrier");
-                ImGui::TextColored(c, "%+.0f Hz* | %s %.0f Hz | %.1f dBFS", t.freqHz(), ui_text::T("dev."), 3.0 * t.devPerUnit(), t.levelDbfs());
+                const bool dm = t.meas.valid();
+                ImGui::TextColored(c, "%+.0f Hz* | %s %.0f Hz | %.1f dBFS", dm ? t.meas.carrierHz : t.freqHz(), ui_text::T("dev."), dm ? t.meas.devOuter : 3.0 * t.devPerUnit(), t.levelDbfs());
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetTooltip("%s", ui_text::T("Mean frequency of the transmitter against the VFO, including the SDR's own error\n"
-                                                       "(indicative, *), outer deviation from the sync bursts (nominal 2400 Hz,\n"
-                                                       "M17 1.3; indicative) and mean power in the channel."));
+                                                       "(indicative, *), outer deviation (nominal 2400 Hz, M17 1.3) and mean power in\n"
+                                                       "the channel. Judged against the limits in the mode Measure."));
                 }
             }
         }
         ImGui::EndTable();
         ImGui::PopFont();
+    }
+
+    // M17 transmitter measurements (M17 Protocol Specification 1.3 / 1.5) of the current
+    // or last transmission, and the calibration tone of 1.3 when one was received
+    void drawM17MeasTable(float w) {
+        TetraM17Receiver::Snapshot sn = m17Rx.get();
+        const m17::Transmission& t = sn.cur;
+        const m17::MeasResult& m = t.meas;
+        const bool tone = sn.toneT != 0 && sn.tone.valid && difftime(time(nullptr), sn.toneT) < 30.0;
+        instHeader(ui_text::T("M17 transmitter"), w, "M17 1.3 / 1.5");
+        if (!(sn.hasCur && m.valid()) && !tone) {
+            tw::TextDisabled("%s", ui_text::T("no M17 frames measured yet"));
+            return;
+        }
+        ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg;
+        if (!ImGui::BeginTable(CONCAT("##_inst_m17meas_", name), 4, tf)) { return; }
+        float ca, cb, cc;
+        measColWidths(ca, cb, cc);
+        ImGui::TableSetupColumn("a", ImGuiTableColumnFlags_WidthFixed, ca);
+        ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthFixed, cb);
+        ImGui::TableSetupColumn("c", ImGuiTableColumnFlags_WidthFixed, cc);
+        ImGui::TableSetupColumn("d", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize());
+        auto devRow = [&](const char* label, double v, double nom, const char* limit) {
+            double e = 100.0 * (v / nom - 1.0);
+            measRow(label, std::fabs(e) <= 100.0 * m17::DEV_TOL ? ST_OK : ST_BAD, limit, "%.0f Hz (%+.1f %%)", v, e);
+        };
+        if (sn.hasCur && m.valid()) {
+            std::string head = t.bert ? std::string("BERT") : t.lsfValid ? m17::decodeAddress(t.lsf.src) : std::string(ui_text::T("source not known"));
+            measSection(head.c_str());
+            devRow("Deviation outer 1.5", m.devOuter, m17::DEV_OUTER_HZ, "2400 Hz ±5 %");
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(ui_text::T("Half the distance between the mean symbol centres of +3 and -3 (outer) and of\n"
+                                             "+1 and -1 (inner), after the receive RRC filter (M17 1.3, Table 1.1), on all\n"
+                                             "symbols of the decoded frames (ideal symbols from the re-encoded contents).\n"
+                                             "Levels against the carrier: -3 %.0f, -1 %.0f, +1 %.0f, +3 %.0f Hz\n"
+                                             "(spread %.0f / %.0f / %.0f / %.0f Hz), %d frames."),
+                                  m.level[0], m.level[1], m.level[2], m.level[3], m.levelSd[0], m.levelSd[1], m.levelSd[2], m.levelSd[3], m.nFrames);
+            }
+            devRow("Deviation inner 1.5", m.devInner, m17::DEV_INNER_HZ, "800 Hz ±5 %");
+            if (freqRef == 0) { measRow("Carrier 1.5", ST_NONE, ui_text::T("indicative"), "%+.0f Hz (±%.0f)", m.carrierHz, m.carrierSdHz); }
+            else { measRow("Carrier 1.5", std::fabs(m.carrierHz) <= m17::CARRIER_TOL_HZ ? ST_OK : ST_BAD, "±1 kHz", "%+.0f Hz (±%.0f)", m.carrierHz, m.carrierSdHz); }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(ui_text::T("Mean frequency of the frames against the tuned frequency (M17 1.5: +-1 kHz),\n"
+                                             "measured against the reference of the SDR. In brackets: spread of the frame means\n"
+                                             "(wander of the modulator, from %+.0f to %+.0f Hz)."),
+                                  m.carrierMin, m.carrierMax);
+            }
+            if (!m.rateValid) { measRow("Symbol rate 1.5", ST_NONE, "±100 ppm", "-- (%s)", ui_text::T("from 1 s")); }
+            else if (freqRef == 0) { measRow("Symbol rate 1.5", ST_NONE, ui_text::T("indicative"), "%+.1f ppm (%.0f s)", m.ratePpm, m.rateSpanS); }
+            else { measRow("Symbol rate 1.5", std::fabs(m.ratePpm) <= m17::RATE_TOL_PPM ? ST_OK : ST_BAD, "±100 ppm", "%+.1f ppm (%.0f s)", m.ratePpm, m.rateSpanS); }
+            if (ImGui::IsItemHovered() && m.rateValid) {
+                ImGui::SetTooltip(ui_text::T("Symbol rate against 4800 symbols/s from the frame timing over the transmission\n"
+                                             "(M17 1.5: +-100 ppm), measured against the clock of the SDR; standard error\n"
+                                             "%.2f ppm."),
+                                  m.rateSdPpm);
+            }
+            measRow("FSK error", ST_NONE, ui_text::T("no limit"), "%.1f %%", m.fskErrPct);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ui_text::T("RMS deviation of the symbol centres from the ideal levels fitted per frame, in %\n"
+                                                   "of the outer deviation. Not defined in the M17 specification (indicative)."));
+            }
+            measRow("Raw bit errors", ST_NONE, "", "%.2f %%", 100.0 * t.ber());
+            if (t.bert) {
+                if (t.bertBits > 0) { measRow("BER (PRBS9)", ST_NONE, t.bertSynced ? "" : ui_text::T("not synchronised"), "%.2e (%ld)", t.bertBer(), t.bertBits); }
+                else { measRow("BER (PRBS9)", ST_NONE, "", "%s", ui_text::T("not synchronised")); }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(ui_text::T("Bit errors after the error correction against the PRBS9 of the BERT mode\n"
+                                                 "(M17 2.10, Appendix G): %ld errors in %ld bits, synchronisation lost %d times.\n"
+                                                 "Frames not received are stepped over, not counted."),
+                                      t.bertErrors, t.bertBits, t.bertResyncs);
+                }
+            }
+        }
+        if (tone) {
+            const m17::ToneResult& tr = sn.tone;
+            measSection(ui_text::T("Calibration tone 1.3"));
+            double nom = tr.outer ? m17::TONE_OUTER_HZ : m17::TONE_INNER_HZ;
+            measRow("Tone 1.3", std::fabs(tr.devErrPct) <= 100.0 * m17::DEV_TOL ? ST_OK : ST_BAD, tr.outer ? "3394 Hz ±5 %" : "1131 Hz ±5 %", "%.0f Hz (%+.1f %%)", tr.ampHz, tr.devErrPct);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(ui_text::T("Repeating symbols %s give a 1.2 kHz tone of %.0f Hz peak deviation (M17 1.3),\n"
+                                             "measured in front of the receive RRC filter, %.1f s."),
+                                  tr.outer ? "+3 +3 -3 -3" : "+1 +1 -1 -1", nom, tr.seconds);
+            }
+            if (freqRef == 0) { measRow("Carrier (tone)", ST_NONE, ui_text::T("indicative"), "%+.0f Hz", tr.carrierHz); }
+            else { measRow("Carrier (tone)", std::fabs(tr.carrierHz) <= m17::CARRIER_TOL_HZ ? ST_OK : ST_BAD, "±1 kHz", "%+.0f Hz", tr.carrierHz); }
+            if (tr.rateValid) {
+                if (freqRef == 0) { measRow("Symbol rate (tone)", ST_NONE, ui_text::T("indicative"), "%+.1f ppm", tr.ratePpm); }
+                else { measRow("Symbol rate (tone)", std::fabs(tr.ratePpm) <= m17::RATE_TOL_PPM ? ST_OK : ST_BAD, "±100 ppm", "%+.1f ppm", tr.ratePpm); }
+            }
+        }
+        ImGui::EndTable();
+        static const char* refs[3] = { "internal", "external 10 MHz", "calibrated" };
+        tw::TextDisabled("%s: %s", ui_text::T("Reference"), ui_text::T(refs[std::clamp(freqRef, 0, 2)]));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Carrier and symbol rate are measured against the reference of the SDR: only\n"
+                                               "with an external 10 MHz reference or a manual calibration are they judged\n"
+                                               "against the limits (Frequency reference in the settings)."));
+        }
+    }
+
+    // main view "4FSK modulation": eye diagram of the RRC output (the last two frames,
+    // +-1 symbol around every symbol centre, against the carrier of the frame) and the
+    // histogram of the symbol centres of the transmission on the same frequency axis
+    void drawM17Mod(float w) {
+        if (m17Rx.getEye(m17Eye, m17EyeSerial)) { m17EyeSerial = m17Eye.serial; }
+        const m17::EyeData& e = m17Eye;
+        TetraM17Receiver::Snapshot sn = m17Rx.get();
+        const m17::MeasResult& m = sn.cur.meas;
+        TetraConstellationView::Palette p;
+        {
+            ImVec4 c;
+            auto take = [&](const char* key, ImU32& dst) { if (gui::themeManager.getExtraColor(key, c)) { dst = ImGui::ColorConvertFloat4ToU32(c); } };
+            take("ConstellationBg", p.bg);
+            take("ConstellationBorder", p.border);
+            take("ConstellationGrid", p.grid);
+            take("ConstellationMarker", p.marker);
+            take("ConstellationText", p.text);
+            take("ConstellationDotGood", p.dotGood);
+        }
+        const float fs = ImGui::GetFontSize();
+        float h = mainFlex(12.0f * fs, (std::min)(w * 0.5f, 30.0f * fs), 2.0f);
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(w, h));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const float axisW = ImGui::CalcTextSize("+2400 Hz").x + 0.6f * fs;
+        const float gap = 0.8f * fs;
+        const float plotW = w - axisW;
+        const float eyeW = (plotW - gap) * 0.68f, histW = plotW - gap - eyeW;
+        const float top = o.y + 0.3f * fs, bot = o.y + h - 1.6f * fs;
+        const float YR = 4000.0f;
+        auto yOf = [&](float hz) { return top + (bot - top) * (0.5f - 0.5f * hz / YR); };
+        ImVec2 e0(o.x + axisW, top), e1(e0.x + eyeW, bot);
+        ImVec2 h0(e1.x + gap, top), h1(h0.x + histW, bot);
+        dl->AddRectFilled(e0, e1, p.bg);
+        dl->AddRectFilled(h0, h1, p.bg);
+        // nominal levels (Table 1.1) and their +-5 % band, axis labels
+        const float lv[4] = { -2400.0f, -800.0f, 800.0f, 2400.0f };
+        ImU32 band = (p.marker & 0x00FFFFFF) | (24u << 24);
+        for (float l : lv) {
+            float y0 = yOf(l * 1.05f), y1 = yOf(l * 0.95f);
+            dl->AddRectFilled(ImVec2(e0.x, (std::min)(y0, y1)), ImVec2(e1.x, (std::max)(y0, y1)), band);
+            dl->AddRectFilled(ImVec2(h0.x, (std::min)(y0, y1)), ImVec2(h1.x, (std::max)(y0, y1)), band);
+            dl->AddLine(ImVec2(e0.x, yOf(l)), ImVec2(e1.x, yOf(l)), p.grid);
+            dl->AddLine(ImVec2(h0.x, yOf(l)), ImVec2(h1.x, yOf(l)), p.grid);
+            char b[16];
+            snprintf(b, sizeof(b), "%+.0f Hz", l);
+            ImVec2 ts = ImGui::CalcTextSize(b);
+            dl->AddText(ImVec2(e0.x - ts.x - 0.3f * fs, yOf(l) - 0.5f * ts.y), p.text, b);
+        }
+        dl->AddLine(ImVec2(e0.x, yOf(0)), ImVec2(e1.x, yOf(0)), p.grid);
+        dl->AddLine(ImVec2(0.5f * (e0.x + e1.x), top), ImVec2(0.5f * (e0.x + e1.x), bot), p.grid);
+        // traces
+        if (e.nTr > 0) {
+            ImU32 tc = (p.marker & 0x00FFFFFF) | ((e.nTr > 200 ? 40u : 90u) << 24);
+            ImVec2 pts[m17::EyeData::PTS];
+            for (int i = 0; i < e.nTr; i++) {
+                for (int k = 0; k < m17::EyeData::PTS; k++) {
+                    float x = e0.x + eyeW * (float)k / (float)(m17::EyeData::PTS - 1);
+                    float y = std::clamp(yOf(e.tr[i][k]), top, bot);
+                    pts[k] = ImVec2(x, y);
+                }
+                dl->AddPolyline(pts, m17::EyeData::PTS, tc, 0, 1.0f);
+            }
+        }
+        // histogram (horizontal bars, linear)
+        uint32_t mx = 0;
+        for (int b = 0; b < m17::EyeData::BINS; b++) { mx = (std::max)(mx, e.hist[b]); }
+        if (mx > 0) {
+            for (int b = 0; b < m17::EyeData::BINS; b++) {
+                if (!e.hist[b]) { continue; }
+                float f0 = m17::EyeData::HMIN + b * m17::EyeData::HBIN, f1 = f0 + m17::EyeData::HBIN;
+                float len = histW * (float)e.hist[b] / (float)mx;
+                dl->AddRectFilled(ImVec2(h0.x, yOf(f1)), ImVec2(h0.x + len, yOf(f0)), p.dotGood);
+            }
+        }
+        // measured level means
+        if (m.valid()) {
+            for (int i = 0; i < 4; i++) {
+                float y = yOf((float)m.level[i]);
+                dl->AddLine(ImVec2(h0.x, y), ImVec2(h1.x, y), p.marker, 1.5f);
+                char b[16];
+                snprintf(b, sizeof(b), "%+.0f", m.level[i]);
+                ImVec2 ts = ImGui::CalcTextSize(b);
+                dl->AddText(ImVec2(h1.x - ts.x - 0.2f * fs, y - ts.y - 0.1f * fs), p.text, b);
+            }
+        }
+        dl->AddRect(e0, e1, p.border);
+        dl->AddRect(h0, h1, p.border);
+        // x axis of the eye: -1 .. +1 symbol
+        const char* xl[3] = { "-1", "0", "+1" };
+        for (int k = 0; k < 3; k++) {
+            ImVec2 ts = ImGui::CalcTextSize(xl[k]);
+            float x = e0.x + eyeW * 0.5f * k - (k == 0 ? 0.0f : k == 2 ? ts.x : 0.5f * ts.x);
+            dl->AddText(ImVec2(x, bot + 0.15f * fs), p.text, xl[k]);
+        }
+        {
+            const char* t1 = ui_text::T("symbol");
+            ImVec2 ts = ImGui::CalcTextSize(t1);
+            dl->AddText(ImVec2(e0.x + eyeW * 0.75f - 0.5f * ts.x, bot + 0.15f * fs), p.text, t1);
+            const char* t2 = ui_text::T("symbol centres");
+            ts = ImGui::CalcTextSize(t2);
+            dl->AddText(ImVec2(h0.x + 0.5f * (histW - ts.x), bot + 0.15f * fs), p.text, t2);
+        }
+        if (e.nTr == 0) {
+            const char* t3 = ui_text::T("no M17 frames measured yet");
+            ImVec2 ts = ImGui::CalcTextSize(t3);
+            dl->AddText(ImVec2(0.5f * (e0.x + e1.x - ts.x), 0.5f * (top + bot - ts.y)), p.text, t3);
+        }
+        ImGui::Spacing();
+        if (m.valid()) {
+            std::string who = sn.cur.bert ? std::string("BERT") : sn.cur.lsfValid ? m17::decodeAddress(sn.cur.lsf.src) : std::string("--");
+            tw::Text("%s", who.c_str());
+            tw::SameTextColored(tc::val(), "%s %.0f / %.0f Hz | %s %.1f %% | %d %s", ui_text::T("deviation outer / inner"), m.devOuter, m.devInner,
+                                ui_text::T("FSK error"), m.fskErrPct, m.nFrames, ui_text::T("frames"));
+        }
+        tw::TextDisabled("%s", ui_text::T("Eye: RRC output of the last two frames against the carrier of each frame; bands: nominal level +-5 % (M17 1.3)."));
     }
 
     // transmissions (newest first)
@@ -6276,6 +6505,7 @@ private:
             case IV_TREND: drawTrends(a.x); break;
             case IV_MP: { bool was = mpRun; drawMultipath(a.x); if (was != mpRun) { saveMpConfig(); } break; }
             case IV_AUDIO: drawAudioQuality(a.x); break;
+            case IV_M17MOD: drawM17Mod(a.x); break;
             default: break;
             }
             if (mainFlexUsed > 0.0f) { mainFlexRest[instView] = ImGui::GetCursorPosY() - fy0 - mainFlexUsed; }
@@ -10281,6 +10511,8 @@ private:
     TetraVemAnalyzer vemAn;
     TetraDmoReceiver dmoRx;
     TetraM17Receiver m17Rx;
+    m17::EyeData m17Eye;                // eye diagram / histogram shown (copy of the receiver's)
+    uint64_t m17EyeSerial = 0;
     int radioStd = 0;         // standard on the VFO frequency: 0 TETRA, 1 M17
     int dmoMode = 0;          // operating mode of the decoder: 0 Auto (TMO and DMO), 1 TMO only, 2 DMO
     // DM transmitter under test (EN 300 396-2 6.4.3.2, 6.4.6): power class 4, 4L, 5 or 5L

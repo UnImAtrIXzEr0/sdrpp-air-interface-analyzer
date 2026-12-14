@@ -17,6 +17,7 @@
 #include <string>
 #include "m17_phy.h"
 #include "m17_rx.h"
+#include "m17_meas.h"
 
 namespace m17 {
     // per-stream statistics and contents shown by the GUI
@@ -49,6 +50,12 @@ namespace m17 {
         double devSum = 0.0, freqSum = 0.0, levelSum = 0.0;
         int nMeas = 0;
         double startT = 0.0, endT = 0.0;   // seconds of input
+        MeasResult meas;              // transmitter measurements (m17_meas.h)
+        bool bert = false;            // BERT mode (2.10)
+        bool bertSynced = false;      // PRBS9 receiver synchronised (G.2.1)
+        long bertBits = 0, bertErrors = 0;   // counted after the FEC (G.2.2)
+        int bertResyncs = 0;          // synchronisation lost and started anew (G.2.3)
+        double bertBer() const { return bertBits ? (double)bertErrors / (double)bertBits : 0.0; }
         double devPerUnit() const { return nMeas ? devSum / nMeas : 0.0; }
         double freqHz() const { return nMeas ? freqSum / nMeas : 0.0; }
         double levelDbfs() const { return nMeas ? levelSum / nMeas : -200.0; }
@@ -70,6 +77,7 @@ namespace m17 {
             lich.fill(LichSlot());
         }
         const Transmission& current() const { return tx; }
+        const EyeData& eye() const { return meter.eyeData(); }
         // last LSF frame seen (also packet mode / not followed by a stream)
         int lsfOk = 0, lsfBad = 0, streamFrames = 0, eots = 0;
 
@@ -87,6 +95,7 @@ namespace m17 {
                 addMeas(f);
                 tx.bitErrors += r.bitErrors;
                 tx.bitsTotal += 368;
+                if (r.bitErrors <= MEAS_MAX_ERRORS) { measure(f, SYNC_LSF, encodeLsfFrame(r.lsf.raw)); }
                 if (events) { events(tx, EV_UPDATE); }
                 FrameType next = r.lsf.stream ? FT_STREAM : FT_PACKET;
                 if (!r.lsf.stream) { tx.packet = true; }
@@ -135,7 +144,10 @@ namespace m17 {
                 tx.bitErrors += s.bitErrors;
                 tx.bitsTotal += 272;
                 if (!s.lichOk) { tx.lichErr++; }
-                else { addLich(s); }
+                else {
+                    addLich(s);
+                    if (s.bitErrors <= MEAS_MAX_ERRORS) { measure(f, SYNC_STREAM, encodeStreamFrame(s.lich, s.fn, s.payload)); }
+                }
                 if (tx.frames > 0 && gap > lostSince) {
                     // frames neither received nor counted yet (no sync burst found)
                     int add = gap - lostSince;
@@ -159,9 +171,41 @@ namespace m17 {
                 rx.confirm(f, FT_STREAM);
                 return FT_STREAM;
             }
+            case FT_BERT: {
+                BertResult b = decodeBertFrame(f.soft);
+                if (!tx.active || !tx.bert) {
+                    // BERT mode starts with a BERT frame (2.10); only from a frame with few errors
+                    if (!b.fec || b.bitErrors > JOIN_MAX_ERRORS) { return FT_NONE; }
+                    if (tx.active) { endTx(4); }
+                    Lsf none;
+                    beginTx(none, false, t);
+                    tx.bert = true;
+                }
+                lastStreamT = t;
+                if (!b.fec || b.bitErrors >= 60) {
+                    tx.fecFail++;
+                    tx.lost++;
+                    prbs.skip(BERT_BITS);
+                    rx.confirm(f, FT_BERT);
+                    if (events) { events(tx, EV_UPDATE); }
+                    return FT_BERT;
+                }
+                tx.frames++;
+                addMeas(f);
+                tx.bitErrors += b.bitErrors;
+                tx.bitsTotal += 368;
+                for (int i = 0; i < BERT_BITS; i++) { prbs.validate(b.bits[i] != 0); }
+                tx.bertSynced = prbs.synced;
+                tx.bertBits = prbs.bits;
+                tx.bertErrors = prbs.errors;
+                tx.bertResyncs = prbs.resyncs;
+                if (b.bitErrors <= MEAS_MAX_ERRORS) { measure(f, SYNC_BERT, encodeBertFrame(b.bits)); }
+                if (events) { events(tx, EV_UPDATE); }
+                rx.confirm(f, FT_BERT);
+                return FT_BERT;
+            }
             case FT_PACKET:
-            case FT_BERT:
-                // packet contents and BERT are not evaluated in this stage
+                // packet contents are not evaluated in this stage
                 return FT_NONE;
             case FT_EOT:
                 eots++;
@@ -173,6 +217,7 @@ namespace m17 {
                 if (tx.active) {
                     tx.lost++;
                     lostSince++;
+                    if (tx.bert) { prbs.skip(BERT_BITS); }
                     if (tx.playable && voice) { voice(nullptr, tx.codecRate); }
                     if (rx.missedFrames() >= 6 || !rx.isLocked()) { endTx(3); }   // 240 ms without a stream burst
                 }
@@ -182,6 +227,9 @@ namespace m17 {
 
     private:
         static constexpr int JOIN_MAX_ERRORS = 20;   // of 272 coded bits (7 %)
+        // frames measured (ideal symbols rebuilt from the decoded contents): with more
+        // channel errors the decoded contents may be wrong
+        static constexpr int MEAS_MAX_ERRORS = 30;
         struct LichSlot { bool ok = false; uint8_t d[5] = {}; };
         std::array<LichSlot, 6> lich;
 
@@ -193,6 +241,8 @@ namespace m17 {
             tx.lsfFromLich = fromLich;
             text.reset();
             lich.fill(LichSlot());
+            meter.reset();
+            prbs = Prbs9();
             if (!fromLich) { setLsf(l); }
             if (events) { events(tx, EV_START); }
         }
@@ -258,6 +308,17 @@ namespace m17 {
                 (void)wasPlayable;
             }
         }
+        // data-aided measurement: the 192 symbols of the frame from the sync word and the
+        // re-encoded contents (type-4 bits)
+        void measure(const RxFrame& f, uint16_t sync, const std::vector<uint8_t>& t4) {
+            int ideal[FRAME_SYMS];
+            std::array<int, 8> sw = wordSymbols(sync);
+            for (int i = 0; i < 8; i++) { ideal[i] = sw[i]; }
+            std::vector<int> ps = payloadSymbols(t4);
+            for (int i = 0; i < PAYLOAD_SYMS; i++) { ideal[8 + i] = ps[i]; }
+            meter.addFrame(f, ideal);
+            tx.meas = meter.result();
+        }
         void addMeas(const RxFrame& f) {
             tx.devSum += f.devPerUnit;
             tx.freqSum += f.freqHz;
@@ -274,6 +335,8 @@ namespace m17 {
 
         Transmission tx;
         TextAssembler text;
+        Meter meter;
+        Prbs9 prbs;
         int lostSince = 0;            // frames counted as lost since the last decoded one
         uint64_t txCounter = 0;
         double lastStreamT = 0.0;

@@ -45,6 +45,8 @@ public:
         time_t curStart = 0;
         std::deque<LogEntry> log;     // finished transmissions, newest last
         int lsfOk = 0, streamFrames = 0;
+        m17::ToneResult tone;         // last calibration tone (1.3)
+        time_t toneT = 0;             // wall time of its last block
     };
 
     ~TetraM17Receiver() { stop(); }
@@ -84,6 +86,13 @@ public:
     Snapshot get() {
         std::lock_guard<std::mutex> lck(resMtx);
         return snap;
+    }
+    // eye diagram / histogram of the current or last transmission; false if unchanged since 'serial'
+    bool getEye(m17::EyeData& out, uint64_t serial) {
+        std::lock_guard<std::mutex> lck(resMtx);
+        if (eyeSnap.serial == serial) { return false; }
+        out = eyeSnap;
+        return true;
     }
     // a frame decoded in the last 'sec' seconds
     bool recent(double sec) {
@@ -147,6 +156,7 @@ private:
             }
             if (audio) { audio(s, 320); }
         });
+        uint64_t eyeLinkSerial = ~(uint64_t)0;
         link.setEvents([&](const m17::Transmission& t, int kind) {
             std::lock_guard<std::mutex> lck(resMtx);
             time_t now = time(nullptr);
@@ -166,6 +176,19 @@ private:
             }
             snap.lsfOk = link.lsfOk;
             snap.streamFrames = link.streamFrames;
+            if (link.eye().serial != eyeLinkSerial) {
+                eyeLinkSerial = link.eye().serial;
+                uint64_t keep = eyeSnap.serial;
+                eyeSnap = link.eye();
+                eyeSnap.serial = keep + 1;
+            }
+        });
+        m17::ToneMeter toneMeter;
+        rx.setToneCallback([&](const m17::ToneBlock& b) {
+            if (!toneMeter.add(b)) { return; }
+            std::lock_guard<std::mutex> lck(resMtx);
+            snap.tone = toneMeter.result();
+            snap.toneT = time(nullptr);
         });
         rx.setCallback([&](const m17::RxFrame& f) { link.onFrame(f, rx); });
         std::vector<std::complex<float>> x;
@@ -179,6 +202,9 @@ private:
                 std::lock_guard<std::mutex> lck(resMtx);
                 snap.log.clear();
                 if (!snap.active) { snap.hasCur = false; }
+                snap.tone = m17::ToneResult();
+                snap.toneT = 0;
+                toneMeter.reset();
             }
             {
                 std::lock_guard<std::mutex> lck(inMtx);
@@ -204,4 +230,5 @@ private:
     std::atomic<bool> resetReq{ false }, gapReq{ false }, clearReq{ false };
     std::thread worker;
     Snapshot snap;
+    m17::EyeData eyeSnap;
 };

@@ -59,6 +59,9 @@ struct Tx {
         word(m17::SYNC_STREAM);
         add(m17::payloadSymbols(m17::encodeStreamFrame(lich, fn, pay)));
     }
+    void bertFrame(const uint8_t* bits197) { word(m17::SYNC_BERT); add(m17::payloadSymbols(m17::encodeBertFrame(bits197))); }
+    // calibration pattern (1.3): repeating +3 +3 -3 -3 (outer) or +1 +1 -1 -1
+    void tone(bool outer, int nsym) { int v = outer ? 3 : 1; std::vector<int> p; for (int i = 0; i < nsym; i++) { p.push_back((i & 2) ? -v : v); } add(p); }
     // frame period without a signal (lost frame)
     void lostFrame() { gap(192); }
     std::vector<std::complex<float>> render(double devPerUnit, double offsetHz, double snrDb, unsigned seed) {
@@ -218,6 +221,89 @@ int main() {
         CHECK(d.frames == 24 && d.endReason == 1, "D: 24 frames (got %d)", d.frames);
     }
     CHECK(voiceLost >= 2, "substitute audio for the lost frames (%d)", voiceLost);
+
+    // ---- transmitter measurements (1.3, 1.5) on transmission A ----
+    if (done.size() >= 1) {
+        const m17::MeasResult& m = done[0].meas;
+        CHECK(m.nFrames == 31, "meas: 31 frames measured (LSF + 30) (%d)", m.nFrames);
+        CHECK(std::fabs(m.devOuter - 2400.0) < 24.0 && std::fabs(m.devInner - 800.0) < 8.0, "meas: deviation outer %.1f / inner %.1f Hz (2400 / 800)", m.devOuter, m.devInner);
+        CHECK(std::fabs(m.carrierHz - 350.0) < 10.0, "meas: carrier %.1f Hz (350)", m.carrierHz);
+        CHECK(m.fskErrPct < 3.0, "meas: FSK error %.2f %% at 25 dB SNR", m.fskErrPct);
+        CHECK(m.rateValid && std::fabs(m.ratePpm) < 5.0, "meas: symbol rate %+.2f ppm (0)", m.ratePpm);
+    }
+
+    // ---- symbol rate +60 ppm, deviation +4 % (resampled input), BERT mode with 2 bit errors and a lost frame ----
+    {
+        uint8_t ref[32];
+        {
+            m17::Prbs9 g;
+            for (int i = 0; i < 32; i++) { ref[i] = g.generate() ? 1 : 0; }
+            uint32_t w = 0;
+            for (int i = 0; i < 32; i++) { w = (w << 1) | ref[i]; }
+            CHECK(w == 0x08C272ACu, "PRBS9: first 32 bits 0x%08X (0x08C272AC, G.1)", w);
+        }
+        Tx t2;
+        t2.gap(300);
+        t2.preamble(false);   // BERT preamble -3 +3 (Table 2.3)
+        m17::Prbs9 g;
+        const int NF = 60;
+        for (int f = 0; f < NF; f++) {
+            uint8_t b[m17::BERT_BITS];
+            for (int i = 0; i < m17::BERT_BITS; i++) { b[i] = g.generate() ? 1 : 0; }
+            if (f == 20) { b[50] ^= 1; b[120] ^= 1; }   // 2 bit errors in the contents
+            if (f == 40) { t2.lostFrame(); continue; }   // one frame not sent
+            t2.bertFrame(b);
+        }
+        t2.eot();
+        t2.gap(300);
+        auto y = t2.render(832.0, -120.0, 30.0, 5);   // 2496 / 832 Hz: +4 %
+        // +60 ppm symbol rate: the signal read 60 ppm faster (linear interpolation)
+        const double e = 60e-6;
+        std::vector<std::complex<float>> z;
+        for (double tt = 0.0; tt < (double)y.size() - 2; tt += 1.0 + e) {
+            size_t i = (size_t)tt;
+            float fr = (float)(tt - (double)i);
+            z.push_back(y[i] * (1.0f - fr) + y[i + 1] * fr);
+        }
+        m17::Receiver r3;
+        m17::Link l3;
+        std::vector<m17::Transmission> d3;
+        l3.setEvents([&](const m17::Transmission& t, int k) { if (k == m17::Link::EV_END) { d3.push_back(t); } });
+        r3.setCallback([&](const m17::RxFrame& f) { l3.onFrame(f, r3); });
+        r3.process(z.data(), (int)z.size());
+        l3.reset();
+        CHECK(d3.size() == 1, "BERT: one transmission (%d)", (int)d3.size());
+        if (!d3.empty()) {
+            const m17::Transmission& b = d3[0];
+            CHECK(b.bert && b.frames == NF - 1 && b.endReason == 2, "BERT: %d frames, ended by EoT (%d)", b.frames, b.endReason);
+            CHECK(b.bertSynced && b.bertErrors == 2 && b.bertResyncs == 0, "BERT: PRBS9 synchronised, %ld bit errors (2), resyncs %d", b.bertErrors, b.bertResyncs);
+            long want = (long)(NF - 1) * m17::BERT_BITS - 18;
+            CHECK(b.bertBits >= want - 20 && b.bertBits <= want, "BERT: %ld bits counted (%ld)", b.bertBits, want);
+            const m17::MeasResult& m = b.meas;
+            CHECK(std::fabs(m.devOuter - 2496.0) < 25.0 && std::fabs(m.devInner - 832.0) < 9.0, "meas: deviation outer %.1f / inner %.1f Hz (2496 / 832)", m.devOuter, m.devInner);
+            CHECK(m.rateValid && std::fabs(m.ratePpm - 60.0) < 5.0, "meas: symbol rate %+.2f ppm (+60)", m.ratePpm);
+            CHECK(std::fabs(m.carrierHz - (-120.0)) < 10.0, "meas: carrier %.1f Hz (-120)", m.carrierHz);
+        }
+    }
+
+    // ---- calibration tone (1.3): +3 +3 -3 -3 and +1 +1 -1 -1, 2 s each ----
+    {
+        for (int outer = 1; outer >= 0; outer--) {
+            Tx t4;
+            t4.gap(100);
+            t4.tone(outer != 0, 9600);
+            t4.gap(100);
+            auto y = t4.render(800.0, 200.0, 30.0, 9);
+            m17::Receiver r4;
+            m17::ToneMeter tm;
+            r4.setToneCallback([&](const m17::ToneBlock& b) { tm.add(b); });
+            r4.process(y.data(), (int)y.size());
+            const m17::ToneResult& t = tm.result();
+            double nom = outer ? m17::TONE_OUTER_HZ : m17::TONE_INNER_HZ;
+            CHECK(t.valid && t.outer == (outer != 0) && std::fabs(t.ampHz - nom) < 0.01 * nom, "tone %s: %.1f Hz peak (%.0f), %d blocks", outer ? "+3+3-3-3" : "+1+1-1-1", t.ampHz, nom, t.blocks);
+            CHECK(std::fabs(t.carrierHz - 200.0) < 10.0 && t.rateValid && std::fabs(t.ratePpm) < 10.0, "tone: carrier %.1f Hz (200), rate %+.1f ppm (0)", t.carrierHz, t.ratePpm);
+        }
+    }
 
     // noise only: no transmission
     {

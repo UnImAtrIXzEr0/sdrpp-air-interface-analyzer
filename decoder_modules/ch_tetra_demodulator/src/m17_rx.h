@@ -24,6 +24,9 @@
 #include "m17_phy.h"
 
 namespace m17 {
+    constexpr int RX_SPS = 10;                                   // samples per symbol at 48 kS/s
+    constexpr int WAVE_LEN = (FRAME_SYMS + 1) * RX_SPS + 1;      // RRC output over a frame +-1 symbol
+
     struct RxFrame {
         FrameType type = FT_NONE;
         uint64_t sample = 0;      // 48 kS/s sample index of the last sync symbol
@@ -34,24 +37,54 @@ namespace m17 {
         bool locked = false;      // found at the expected position of a running transmission
         float soft[PAYLOAD_BITS]; // > 0 for 1
         float sym[PAYLOAD_SYMS];  // symbol values in units (+-1, +-3)
+        // RRC output in Hz from one symbol before the sync burst to one symbol after the
+        // payload: symbol q of the frame (0..7 sync, 8..191 payload) is at wave[(q + 1) * RX_SPS]
+        float wave[WAVE_LEN];
+    };
+
+    // 1.2 kHz calibration tone (1.3: repeating symbols +3 +3 -3 -3 or +1 +1 -1 -1) in a
+    // block of 50 ms of the RRC output: y = dc + amp * cos(2 pi 1200 n / 48000 + phase)
+    struct ToneBlock {
+        uint64_t sample = 0;      // first sample of the block (48 kS/s)
+        float amp = 0.0f;         // peak deviation of the tone (Hz)
+        float dc = 0.0f;          // mean frequency (carrier offset, Hz)
+        float phase = 0.0f;       // against the sample index (rad)
+        float ratio = 0.0f;       // share of the tone in the variance of the block
     };
 
     class Receiver {
     public:
         static constexpr double FS_IN = 144000.0;
         static constexpr double FS = 48000.0;
-        static constexpr int SPS = 10;
+        static constexpr int SPS = RX_SPS;
+        static constexpr int TONE_BLOCK = 2400;   // 50 ms, 60 periods of 1.2 kHz
 
         Receiver() {
             // channel filter at 144 kS/s before the decimation by 3: flat to 6.5 kHz
             // (2.4 kHz deviation + half the 4FSK bandwidth + 1 kHz carrier tolerance),
             // down from 12 kHz
             chTaps = lowpass(73, 9000.0 / FS_IN, 7.0);
-            rrcTaps = rrc(81, 0.5, SPS);
+            // receive RRC over 16 symbols (the specification asks for at least 8, 1.3): the
+            // measurement of the deviation is defined after an ideal RRC; 8 symbols read
+            // about 0.2 % low
+            rrcTaps = rrc(161, 0.5, SPS);
             chHist.assign(chTaps.size() - 1, std::complex<float>(0, 0));
+            // gain of the receive RRC at 1.2 kHz (the edge of its flat part): the calibration
+            // tone is measured in front of it (1.3), so its amplitude is divided by this
+            double re = 0.0, im = 0.0;
+            for (size_t t = 0; t < rrcTaps.size(); t++) {
+                re += rrcTaps[t] * std::cos(2.0 * M_PI * 1200.0 * (double)t / FS);
+                im += rrcTaps[t] * std::sin(2.0 * M_PI * 1200.0 * (double)t / FS);
+            }
+            rrcGain1200 = (float)std::sqrt(re * re + im * im);
+            for (int i = 0; i < 40; i++) {
+                toneCos[i] = (float)std::cos(2.0 * M_PI * i / 40.0);
+                toneSin[i] = (float)std::sin(2.0 * M_PI * i / 40.0);
+            }
             reset();
         }
         void setCallback(std::function<void(const RxFrame&)> cb) { onFrame = std::move(cb); }
+        void setToneCallback(std::function<void(const ToneBlock&)> cb) { onTone = std::move(cb); }
         void reset() {
             std::fill(chHist.begin(), chHist.end(), std::complex<float>(0, 0));
             ph = 0;
@@ -156,6 +189,8 @@ namespace m17 {
             n++;
             if (n < (uint64_t)(rrcTaps.size() + 8 * SPS)) { return; }
             const uint64_t cur = n - 1;   // newest RRC output; its group delay is irrelevant to frame sync
+            // calibration tone (no frames): every 50 ms while no transmission is locked
+            if (!locked && pend.empty() && onTone && n % TONE_BLOCK == 0) { toneCheck(); }
 
             // frames whose payload is complete; unlocked, several candidates may be open at
             // once (a sync-like pattern in the payload must not hide the real burst after it)
@@ -263,7 +298,7 @@ namespace m17 {
         };
         void start(FrameType t, uint64_t k, const Fit& f, bool lockedHit) {
             if (pend.size() >= 16) { return; }
-            pend.push_back({ t, k, k + (uint64_t)PAYLOAD_SYMS * SPS + 1, f, lockedHit });
+            pend.push_back({ t, k, k + (uint64_t)(PAYLOAD_SYMS + 1) * SPS + 1, f, lockedHit });
             if (lockedHit) { missed = 0; }
         }
         void emit(const Pending& pf) {
@@ -282,6 +317,7 @@ namespace m17 {
                 float v = y[(k + (uint64_t)(i + 1) * SPS) & (BUF - 1)];
                 fr.sym[i] = (v - fr.freqHz) / fr.devPerUnit;
             }
+            for (int m = 0; m < WAVE_LEN; m++) { fr.wave[m] = y[(k - 8 * SPS + (uint64_t)m) & (BUF - 1)]; }
             for (uint64_t j = k - 7 * SPS; j <= k + (uint64_t)PAYLOAD_SYMS * SPS; j++) { sp += pw[j & (BUF - 1)]; }
             sp /= (double)(FRAME_SYMS * SPS);
             fr.levelDbfs = sp > 0 ? (float)(10.0 * std::log10(sp)) : -200.0f;
@@ -298,7 +334,36 @@ namespace m17 {
             }
         }
 
+        // least squares fit of a 1.2 kHz tone + constant over the last TONE_BLOCK samples
+        // (60 whole periods: cosine, sine and constant are orthogonal)
+        void toneCheck() {
+            const uint64_t first = n - TONE_BLOCK;
+            double sy = 0, syy = 0, sc = 0, ss = 0;
+            for (uint64_t j = first; j < n; j++) {
+                float v = y[j & (BUF - 1)];
+                int ph40 = (int)(j % 40);
+                sy += v; syy += (double)v * v;
+                sc += v * toneCos[ph40];
+                ss += v * toneSin[ph40];
+            }
+            const double N = TONE_BLOCK;
+            double mean = sy / N, var = syy / N - mean * mean;
+            double A = 2.0 * sc / N, B = 2.0 * ss / N;
+            double p = 0.5 * (A * A + B * B);
+            if (var <= 1.0) { return; }
+            ToneBlock tb;
+            tb.sample = first;
+            tb.amp = (float)(std::sqrt(A * A + B * B) / rrcGain1200);
+            tb.dc = (float)mean;
+            tb.phase = (float)std::atan2(-B, A);
+            tb.ratio = (float)(p / var);
+            onTone(tb);
+        }
+
         std::vector<float> chTaps, rrcTaps;
+        float rrcGain1200 = 1.0f;
+        float toneCos[40], toneSin[40];
+        std::function<void(const ToneBlock&)> onTone;
         std::vector<std::complex<float>> chHist;
         int ph = 0;
         std::complex<float> prev;

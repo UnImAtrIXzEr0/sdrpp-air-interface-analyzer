@@ -418,4 +418,74 @@ namespace m17 {
         for (int i = 0; i < 184; i++) { s[i] = dibitToSymbol(((t4[2 * i] ^ r[2 * i]) << 1) | (t4[2 * i + 1] ^ r[2 * i + 1])); }
         return s;
     }
+
+    // ---- BERT mode (2.10, Appendix G) ----
+    constexpr int BERT_BITS = 197;
+    // BERT frame: 197 PRBS9 bits + 4 flush, rate 1/2 (402 bits), P2 -> 369, the last
+    // one dropped -> 368 (2.10.1)
+    struct BertResult {
+        bool fec = false;
+        uint8_t bits[BERT_BITS] = {};
+        int bitErrors = 0;        // of the 368 received bits
+    };
+    inline BertResult decodeBertFrame(const float* t4) {
+        BertResult r;
+        float t3[368];
+        deinterleave(t4, t3);
+        std::vector<float> t2 = depuncture(t3, 368, 402, punctP2());
+        r.fec = viterbi(t2.data(), BERT_BITS + 4, r.bits);
+        if (r.fec) { r.bitErrors = countErrors(r.bits, BERT_BITS, t3, 368, punctP2(), 402); }
+        return r;
+    }
+    inline std::vector<uint8_t> encodeBertFrame(const uint8_t* bits197) {
+        std::vector<uint8_t> in(bits197, bits197 + BERT_BITS);
+        in.insert(in.end(), 4, 0);
+        std::vector<uint8_t> t2(402);
+        convEncode(in.data(), BERT_BITS + 4, t2.data());
+        std::vector<uint8_t> t3 = puncture(t2, punctP2());
+        t3.resize(368);
+        std::vector<uint8_t> t4(368);
+        for (int i = 0; i < 368; i++) { t4[interleave(i)] = t3[i]; }
+        return t4;
+    }
+    // M17 PRBS9 (Appendix G.1): x^9 + x^5 + 1, the generated bit is the output bit;
+    // receiver (G.2): synchronised after 18 consecutive good bits, then compared with
+    // the free-running generator; 25 errors among the last 128 bits start the
+    // synchronisation anew (G.2.3). Bits during synchronisation are not counted.
+    struct Prbs9 {
+        uint16_t state = 1;
+        bool synced = false;
+        int syncCount = 0;
+        long bits = 0, errors = 0;    // counted bits and bit errors
+        int resyncs = 0;              // synchronisation lost after it was reached
+        uint8_t win[128] = {};
+        int winPos = 0, winErr = 0;
+        bool generate() {
+            bool r = ((state >> 8) ^ (state >> 4)) & 1;
+            state = (uint16_t)(((state << 1) | (r ? 1 : 0)) & 0x1FF);
+            return r;
+        }
+        void validate(bool bit) {
+            if (!synced) {
+                bool r = (bit ^ (state >> 8) ^ (state >> 4)) & 1;
+                state = (uint16_t)(((state << 1) | (bit ? 1 : 0)) & 0x1FF);
+                if (r) { syncCount = 0; }
+                else if (++syncCount == 18) {
+                    synced = true;
+                    memset(win, 0, sizeof(win));
+                    winPos = winErr = 0;
+                }
+                return;
+            }
+            uint8_t e = (bit ^ generate()) ? 1 : 0;
+            bits++;
+            errors += e;
+            winErr += (int)e - (int)win[winPos];
+            win[winPos] = e;
+            winPos = (winPos + 1) & 127;
+            if (winErr >= 25) { synced = false; syncCount = 0; resyncs++; }
+        }
+        // a frame whose sync burst was missed: the free-running generator steps over its bits
+        void skip(int n) { if (synced) { for (int i = 0; i < n; i++) { generate(); } } }
+    };
 }
