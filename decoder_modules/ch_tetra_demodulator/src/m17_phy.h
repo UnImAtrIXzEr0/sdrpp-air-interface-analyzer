@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -488,4 +489,92 @@ namespace m17 {
         // a frame whose sync burst was missed: the free-running generator steps over its bits
         void skip(int n) { if (synced) { for (int i = 0; i < n; i++) { generate(); } } }
     };
+
+    // ---- packet mode (2.9) ----
+    // packet frame: 25 bytes of the single packet + 6 bits metadata (EOF, frame number
+    // 0..31 or number of bytes 1..25) = 206 bits + 4 flush, rate 1/2 (420 bits), P3 -> 368
+    struct PacketFrameResult {
+        bool fec = false;
+        uint8_t data[25] = {};
+        bool eof = false;
+        int counter = 0;          // frame number (EOF = 0) or bytes in the frame (EOF = 1)
+        int bitErrors = 0;
+        uint8_t bits[206] = {};   // decoded bits (for re-encoding)
+    };
+    inline PacketFrameResult decodePacketFrame(const float* t4) {
+        PacketFrameResult r;
+        float t3[368];
+        deinterleave(t4, t3);
+        std::vector<float> t2 = depuncture(t3, 368, 420, punctP3());
+        r.fec = viterbi(t2.data(), 210, r.bits);
+        if (!r.fec) { return r; }
+        uint8_t b[26];
+        packBits(r.bits, 206, b);
+        memcpy(r.data, b, 25);
+        r.eof = (b[25] & 0x80) != 0;
+        r.counter = (b[25] >> 2) & 0x1F;
+        r.bitErrors = countErrors(r.bits, 206, t3, 368, punctP3(), 420);
+        return r;
+    }
+    inline std::vector<uint8_t> encodePacketFrame(const uint8_t data25[25], bool eof, int counter) {
+        std::vector<uint8_t> in(210, 0);
+        for (int i = 0; i < 200; i++) { in[i] = (data25[i / 8] >> (7 - i % 8)) & 1; }
+        uint8_t meta = (uint8_t)((eof ? 0x80 : 0) | ((counter & 0x1F) << 2));
+        for (int i = 0; i < 6; i++) { in[200 + i] = (meta >> (7 - i)) & 1; }
+        std::vector<uint8_t> t2(420);
+        convEncode(in.data(), 210, t2.data());
+        std::vector<uint8_t> t3 = puncture(t2, punctP3());
+        t3.resize(368);
+        std::vector<uint8_t> t4(368);
+        for (int i = 0; i < 368; i++) { t4[interleave(i)] = t3[i]; }
+        return t4;
+    }
+    // data type specifier (3.3.2): UTF-8 layout, 0 .. 2^21 - 1, shortest form only;
+    // returns the number of bytes, 0 if invalid
+    inline int decodeDataType(const uint8_t* p, int n, uint32_t& v) {
+        if (n < 1) { return 0; }
+        uint8_t c = p[0];
+        int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        if (len == 0 || len > n) { return 0; }
+        v = len == 1 ? c : len == 2 ? (c & 0x1Fu) : len == 3 ? (c & 0x0Fu) : (c & 0x07u);
+        for (int i = 1; i < len; i++) {
+            if ((p[i] & 0xC0) != 0x80) { return 0; }
+            v = (v << 6) | (p[i] & 0x3Fu);
+        }
+        static const uint32_t minV[5] = { 0, 0, 0x80, 0x800, 0x10000 };
+        if (v < minV[len]) { return 0; }   // overlong
+        return len;
+    }
+
+    // ---- APRS position in a packet of protocol 0x02 (Table 3.20) ----
+    // APRS uncompressed position (APRS 1.0.1 chapter 8): data type '!' or '=' (no time
+    // stamp) or '/' or '@' (7 character time stamp), then "DDMM.mmN" + symbol table +
+    // "DDDMM.mmE". Position ambiguity (spaces) and compressed positions are not taken.
+    inline bool parseAprsPosition(const std::string& s, double& lat, double& lon) {
+        if (s.empty()) { return false; }
+        size_t p;
+        if (s[0] == '!' || s[0] == '=') { p = 1; }
+        else if (s[0] == '/' || s[0] == '@') { p = 8; }
+        else { return false; }
+        if (s.size() < p + 19) { return false; }
+        const char* a = s.c_str() + p;
+        auto num = [](const char* q, int n, double& v) {
+            char b[16];
+            for (int i = 0; i < n; i++) {
+                if (!((q[i] >= '0' && q[i] <= '9') || q[i] == '.')) { return false; }
+                b[i] = q[i];
+            }
+            b[n] = 0;
+            v = atof(b);
+            return true;
+        };
+        double ld, lm, od, om;
+        if (a[4] != '.' || a[14] != '.') { return false; }
+        if (!num(a, 2, ld) || !num(a + 2, 5, lm) || !num(a + 9, 3, od) || !num(a + 12, 5, om)) { return false; }
+        if ((a[7] != 'N' && a[7] != 'S') || (a[17] != 'E' && a[17] != 'W')) { return false; }
+        if (lm >= 60.0 || om >= 60.0) { return false; }
+        lat = (ld + lm / 60.0) * (a[7] == 'S' ? -1.0 : 1.0);
+        lon = (od + om / 60.0) * (a[17] == 'W' ? -1.0 : 1.0);
+        return std::fabs(lat) <= 90.0 && std::fabs(lon) <= 180.0;
+    }
 }

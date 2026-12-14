@@ -977,7 +977,8 @@ def test_m17():
     AES encrypted voice (not played), voice+data at 1600 bit/s with lost frames,
     a late join from the LICH, carrier offset and noise; transmitter measurements
     (deviation, carrier, symbol rate, FSK error, 1.3 / 1.5), BERT mode with PRBS9
-    (2.10, Appendix G) and the 1.2 kHz calibration tone (1.3)."""
+    (2.10, Appendix G), the 1.2 kHz calibration tone (1.3) and packet mode with
+    SMS and APRS (2.9, 3.3.2)."""
     stats.test_start("test_m17")
     import subprocess
     here = os.path.dirname(os.path.abspath(__file__))
@@ -1000,7 +1001,7 @@ def test_m17():
         bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
         stats.test_fail("test_m17", "; ".join(bad[:10]) or "failed")
         return False
-    stats.test_pass("test_m17", "coding as specified; transmissions, LSF, META text, speech payloads, encryption and Codec 2 rate rules, lost frames and late join as sent; deviation, carrier, symbol rate, BERT and calibration tone measured")
+    stats.test_pass("test_m17", "coding as specified; transmissions, LSF, META text, speech payloads, encryption and Codec 2 rate rules, lost frames and late join as sent; deviation, carrier, symbol rate, BERT and calibration tone measured; SMS and APRS packets as sent")
     return True
 
 

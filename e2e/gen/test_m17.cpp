@@ -62,6 +62,24 @@ struct Tx {
     void bertFrame(const uint8_t* bits197) { word(m17::SYNC_BERT); add(m17::payloadSymbols(m17::encodeBertFrame(bits197))); }
     // calibration pattern (1.3): repeating +3 +3 -3 -3 (outer) or +1 +1 -1 -1
     void tone(bool outer, int nsym) { int v = outer ? 3 : 1; std::vector<int> p; for (int i = 0; i < nsym; i++) { p.push_back((i & 2) ? -v : v); } add(p); }
+    // packet mode (2.9): single packet (data type specifier + data) + CRC in 25-byte frames;
+    // skip: number of a frame not sent
+    void packet(const std::vector<uint8_t>& data, int skip = -1) {
+        std::vector<uint8_t> d = data;
+        uint16_t c = m17::crc16(d.data(), d.size());
+        d.push_back((uint8_t)(c >> 8));
+        d.push_back((uint8_t)c);
+        int nf = ((int)d.size() + 24) / 25;
+        for (int f = 0; f < nf; f++) {
+            uint8_t ch[25] = {};
+            int nb = (std::min)(25, (int)d.size() - 25 * f);
+            memcpy(ch, d.data() + 25 * f, (size_t)nb);
+            bool last = f == nf - 1;
+            if (f == skip) { lostFrame(); continue; }
+            word(m17::SYNC_PACKET);
+            add(m17::payloadSymbols(m17::encodePacketFrame(ch, last, last ? nb : f)));
+        }
+    }
     // frame period without a signal (lost frame)
     void lostFrame() { gap(192); }
     std::vector<std::complex<float>> render(double devPerUnit, double offsetHz, double snrDb, unsigned seed) {
@@ -283,6 +301,48 @@ int main() {
             CHECK(std::fabs(m.devOuter - 2496.0) < 25.0 && std::fabs(m.devInner - 832.0) < 9.0, "meas: deviation outer %.1f / inner %.1f Hz (2496 / 832)", m.devOuter, m.devInner);
             CHECK(m.rateValid && std::fabs(m.ratePpm - 60.0) < 5.0, "meas: symbol rate %+.2f ppm (+60)", m.ratePpm);
             CHECK(std::fabs(m.carrierHz - (-120.0)) < 10.0, "meas: carrier %.1f Hz (-120)", m.carrierHz);
+        }
+    }
+
+    // ---- packet mode (2.9, 3.3): SMS of 3 frames, APRS of 1 frame, a packet with a frame missing ----
+    {
+        uint32_t v = 0;
+        const uint8_t e1[] = { 0xC2, 0x80 }, e2[] = { 0xF7, 0xBF, 0xBF, 0xBF }, bad[] = { 0xC1, 0xBF };
+        CHECK(m17::decodeDataType(e1, 2, v) == 2 && v == 0x80 && m17::decodeDataType(e2, 4, v) == 4 && v == 0x1FFFFF && m17::decodeDataType(bad, 2, v) == 0,
+              "data type specifier: C2 80 = 0x80, F7 BF BF BF = 0x1FFFFF, overlong C1 BF invalid (Table 3.19)");
+        Tx t5;
+        t5.gap(300);
+        uint8_t lP[30], noMeta2[14] = {};
+        makeLsf(lP, "TEST5", "DB0XYZ", (uint16_t)(0 | (3 << 7)), noMeta2);   // packet mode, CAN 3
+        const char* sms = "Hallo M17, das ist eine SMS ueber mehr als zwei Rahmen.";
+        std::vector<uint8_t> p1{ 0x05 };
+        p1.insert(p1.end(), sms, sms + strlen(sms) + 1);
+        t5.preamble(true); t5.lsfFrame(lP); t5.packet(p1); t5.eot(); t5.gap(300);
+        const char* aprs = "!4903.50N/07201.75W-";
+        std::vector<uint8_t> p2{ 0x02 };
+        p2.insert(p2.end(), aprs, aprs + strlen(aprs));
+        t5.preamble(true); t5.lsfFrame(lP); t5.packet(p2); t5.eot(); t5.gap(300);
+        t5.preamble(true); t5.lsfFrame(lP); t5.packet(p1, 1); t5.eot(); t5.gap(300);
+        auto y = t5.render(800.0, 150.0, 25.0, 13);
+        m17::Receiver r5;
+        m17::Link l5;
+        std::vector<m17::Transmission> d5;
+        l5.setEvents([&](const m17::Transmission& t, int k) { if (k == m17::Link::EV_END) { d5.push_back(t); } });
+        r5.setCallback([&](const m17::RxFrame& f) { l5.onFrame(f, r5); });
+        r5.process(y.data(), (int)y.size());
+        l5.reset();
+        CHECK(d5.size() == 3, "packets: 3 transmissions (%d)", (int)d5.size());
+        if (d5.size() == 3) {
+            const m17::Transmission& a = d5[0];
+            CHECK(a.packet && a.pktComplete && a.pktCrcOk && a.pktTypeValid && a.pktType == 5 && a.pktText == sms && a.frames == 3,
+                  "SMS: 3 frames, CRC ok, protocol 0x05, text \"%s\"", a.pktText.c_str());
+            CHECK(m17::decodeAddress(a.lsf.src) == "TEST5" && a.lsf.can == 3, "SMS: LSF TEST5, CAN 3");
+            const m17::Transmission& b = d5[1];
+            CHECK(b.pktCrcOk && b.pktType == 2 && b.pktData == aprs && b.frames == 1, "APRS: 1 frame, protocol 0x02, \"%s\"", b.pktData.c_str());
+            double la = 0, lo = 0;
+            CHECK(m17::parseAprsPosition(b.pktData, la, lo) && std::fabs(la - 49.0583333) < 1e-6 && std::fabs(lo + 72.0291667) < 1e-6, "APRS position %.5f, %.5f (49.05833, -72.02917)", la, lo);
+            const m17::Transmission& c = d5[2];
+            CHECK(c.pktComplete && !c.pktCrcOk && c.pktText.empty(), "packet with a frame missing: not taken (CRC)");
         }
     }
 

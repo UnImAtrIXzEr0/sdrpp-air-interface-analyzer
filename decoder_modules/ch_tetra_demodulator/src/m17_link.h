@@ -6,8 +6,10 @@
 // supported encryption, here only "none"; Voice+Data: only the first 64 bits are
 // Codec 2 at 1600 bit/s), lost frames (3.2.4: substitute audio is never passed
 // on as a received frame, a stream never starts from an undecodable frame) and
-// META text / GNSS. No SDR++ dependencies, no codec: speech payloads go to a
+// META text / GNSS, packet mode (2.9: single packet from up to 33 frames, CRC;
+// 3.3.2: data type specifier, SMS text) and BERT mode (2.10, Appendix G). No SDR++ dependencies, no codec: speech payloads go to a
 // callback. Unit-testable.
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +17,7 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <vector>
 #include "m17_phy.h"
 #include "m17_rx.h"
 #include "m17_meas.h"
@@ -27,7 +30,15 @@ namespace m17 {
         bool lsfFromLich = false;     // LSF only from the LICH (late join, no LSF frame received)
         bool lsfValid = false;
         Lsf lsf;
-        bool packet = false;          // packet mode LSF (contents not decoded in this stage)
+        bool packet = false;          // packet mode (2.9)
+        bool pktComplete = false;     // last packet frame (EOF) received
+        bool pktGap = false;          // a packet frame missing or not decodable
+        bool pktCrcOk = false;        // CRC of the single packet correct (2.9)
+        bool pktTypeValid = false;
+        uint32_t pktType = 0;         // data type specifier / protocol (3.3.2, Table 3.20)
+        int pktBytes = 0;             // application packet data incl. the data type specifier
+        std::string pktData;          // payload after the data type specifier
+        std::string pktText;          // SMS (0x05): text up to the terminating null byte
         int frames = 0;               // stream frames decoded
         int lost = 0;                 // stream frames missing or not decodable (by frame number / timeout)
         int fecFail = 0;              // frames with a sync burst whose contents could not be decoded
@@ -204,9 +215,48 @@ namespace m17 {
                 rx.confirm(f, FT_BERT);
                 return FT_BERT;
             }
-            case FT_PACKET:
-                // packet contents are not evaluated in this stage
+            case FT_PACKET: {
+                // packet mode starts with an LSF (2.9): frames without one are not taken
+                if (!tx.active || !tx.packet || tx.pktComplete) { return FT_NONE; }
+                PacketFrameResult pr = decodePacketFrame(f.soft);
+                lastStreamT = t;
+                if (!pr.fec || pr.bitErrors >= 60) {
+                    tx.fecFail++;
+                    tx.lost++;
+                    tx.pktGap = true;
+                    pktNext++;
+                    rx.confirm(f, FT_PACKET);
+                    if (events) { events(tx, EV_UPDATE); }
+                    return FT_PACKET;
+                }
+                tx.frames++;
+                addMeas(f);
+                tx.bitErrors += pr.bitErrors;
+                tx.bitsTotal += 368;
+                if (pr.bitErrors <= MEAS_MAX_ERRORS) { measure(f, SYNC_PACKET, encodePacketFrame(pr.data, pr.eof, pr.counter)); }
+                if (!pr.eof) {
+                    if (pr.counter != pktNext) { tx.pktGap = true; }
+                    size_t at = (size_t)pr.counter * 25;
+                    if (pktBuf.size() < at + 25) { pktBuf.resize(at + 25, 0); }
+                    memcpy(pktBuf.data() + at, pr.data, 25);
+                    pktNext = pr.counter + 1;
+                    if (events) { events(tx, EV_UPDATE); }
+                    rx.confirm(f, FT_PACKET);
+                    return FT_PACKET;
+                }
+                // last frame: counter = valid bytes in it (1..25); complete with a correct CRC,
+                // with or without the end of transmission marker (2.9.1)
+                int nb = std::clamp(pr.counter, 1, 25);
+                size_t at = (size_t)pktNext * 25;
+                pktBuf.resize(at + 25, 0);
+                memcpy(pktBuf.data() + at, pr.data, 25);
+                pktBuf.resize(at + (size_t)nb);
+                tx.pktComplete = true;
+                finishPacket();
+                endTx(1);
+                rx.unlock();
                 return FT_NONE;
+            }
             case FT_EOT:
                 eots++;
                 if (tx.active) { tx.eotSeen = true; endTx(2); }
@@ -218,6 +268,7 @@ namespace m17 {
                     tx.lost++;
                     lostSince++;
                     if (tx.bert) { prbs.skip(BERT_BITS); }
+                    if (tx.packet) { tx.pktGap = true; pktNext++; }
                     if (tx.playable && voice) { voice(nullptr, tx.codecRate); }
                     if (rx.missedFrames() >= 6 || !rx.isLocked()) { endTx(3); }   // 240 ms without a stream burst
                 }
@@ -243,6 +294,8 @@ namespace m17 {
             lich.fill(LichSlot());
             meter.reset();
             prbs = Prbs9();
+            pktBuf.clear();
+            pktNext = 0;
             if (!fromLich) { setLsf(l); }
             if (events) { events(tx, EV_START); }
         }
@@ -319,6 +372,19 @@ namespace m17 {
             meter.addFrame(f, ideal);
             tx.meas = meter.result();
         }
+        void finishPacket() {
+            const int n = (int)pktBuf.size();
+            tx.pktCrcOk = !tx.pktGap && n >= 3 && crc16(pktBuf.data(), (size_t)n) == 0;
+            tx.pktBytes = n >= 2 ? n - 2 : 0;
+            if (!tx.pktCrcOk) { return; }
+            uint32_t v = 0;
+            int k = decodeDataType(pktBuf.data(), tx.pktBytes, v);
+            if (k == 0) { return; }
+            tx.pktTypeValid = true;
+            tx.pktType = v;
+            tx.pktData.assign((const char*)pktBuf.data() + k, (size_t)(tx.pktBytes - k));
+            if (v == 0x05) { tx.pktText = std::string(tx.pktData.c_str()); }   // up to the null byte
+        }
         void addMeas(const RxFrame& f) {
             tx.devSum += f.devPerUnit;
             tx.freqSum += f.freqHz;
@@ -337,6 +403,8 @@ namespace m17 {
         TextAssembler text;
         Meter meter;
         Prbs9 prbs;
+        std::vector<uint8_t> pktBuf;  // single packet being assembled (2.9)
+        int pktNext = 0;              // next packet frame number
         int lostSince = 0;            // frames counted as lost since the last decoded one
         uint64_t txCounter = 0;
         double lastStreamT = 0.0;

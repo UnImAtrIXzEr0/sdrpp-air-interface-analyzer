@@ -50,6 +50,7 @@
 #include "vem_analyzer.h"
 #include "dmo_receiver.h"
 #include "m17_receiver.h"
+#include "m17_map.h"
 #include "tetra_help.h"
 #include <gui/touch.h>
 #include <gui/menus/source.h>
@@ -4199,7 +4200,7 @@ private:
     // source section also opens from the "RF / Gain" softkey.
 
     enum InstMode { IM_MONITOR = 0, IM_MEASURE, IM_DRIVE, IM_ALIGN, IM_COUNT };
-    enum InstView { IV_SPECTRUM = 0, IV_CONST, IV_TXA, IV_BURST, IV_CARR, IV_TREND, IV_MP, IV_AUDIO, IV_M17MOD, IV_COUNT };
+    enum InstView { IV_SPECTRUM = 0, IV_CONST, IV_TXA, IV_BURST, IV_CARR, IV_TREND, IV_MP, IV_AUDIO, IV_M17MOD, IV_M17MAP, IV_COUNT };
     enum InstState { ST_NONE = 0, ST_OK, ST_WARN, ST_BAD };
 
     static const char* instModeName(int m) {
@@ -4207,7 +4208,7 @@ private:
         return n[std::clamp(m, 0, IM_COUNT - 1)];
     }
     static const char* instViewName(int v) {
-        static const char* n[IV_COUNT] = { "Spectrum", "Constellation", "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality", "4FSK modulation" };
+        static const char* n[IV_COUNT] = { "Spectrum", "Constellation", "TX spectrum (ACP)", "Burst (uplink)", "Carriers", "Trends", "Multipath", "Audio quality", "4FSK modulation", "Station map" };
         return n[std::clamp(v, 0, IV_COUNT - 1)];
     }
     static ImVec4 instColor(int st) {
@@ -4349,8 +4350,8 @@ private:
     bool opM17() { return decoder_mode == 0 && radioStd == 1; }
     bool modeOffered(int m) { return !(opDmo() || opM17()) || m == IM_MONITOR || m == IM_MEASURE; }
     bool viewOffered(int v) {
-        if (opM17()) { return v == IV_SPECTRUM || v == IV_M17MOD; }
-        if (v == IV_M17MOD) { return false; }
+        if (opM17()) { return v == IV_SPECTRUM || v == IV_M17MOD || v == IV_M17MAP; }
+        if (v == IV_M17MOD || v == IV_M17MAP) { return false; }
         return !opDmo() || v == IV_SPECTRUM || v == IV_TXA || v == IV_AUDIO;
     }
     int viewsOffered() { int n = 0; for (int v = 0; v < IV_COUNT; v++) { if (viewOffered(v)) { n++; } } return n; }
@@ -5227,6 +5228,9 @@ private:
             case IV_AUDIO:
                 if (softkey("Clear talkers", "aqclear")) { aqLive.resetAll(); }
                 break;
+            case IV_M17MAP:
+                if (softkey("Fit map", "m17fit")) { m17Map.requestFit(); }
+                break;
             default: break;
             }
             if (softkey(logging ? "Stop CSV log" : "Start CSV log", "log")) { if (logging) { instStopLog(); } else { instStartLog(); } }
@@ -5365,6 +5369,28 @@ private:
         default: return ui_text::T("other / reserved");
         }
     }
+    // packet mode: protocol (3.3.2, Table 3.20) and contents in one line
+    static const char* m17ProtoName(uint32_t p) {
+        static const char* n[7] = { "RAW", "AX.25", "APRS", "6LoWPAN", "IPv4", "SMS", "Winlink" };
+        return p < 7 ? n[p] : nullptr;
+    }
+    static std::string m17PacketText(const m17::Transmission& t) {
+        if (!t.pktComplete) { return ui_text::T("packet incomplete"); }
+        if (!t.pktCrcOk) { return ui_text::T("packet with CRC error"); }
+        if (!t.pktTypeValid) { return ui_text::T("invalid data type specifier"); }
+        char b[48];
+        const char* pn = m17ProtoName(t.pktType);
+        if (pn) { snprintf(b, sizeof(b), "[%s] ", pn); } else { snprintf(b, sizeof(b), "[0x%X] ", (unsigned)t.pktType); }
+        std::string r = b;
+        if (t.pktType == 0x05) { return r + t.pktText; }
+        // printable text as it is, otherwise hex (first 48 bytes)
+        bool txt = !t.pktData.empty();
+        for (unsigned char c : t.pktData) { if (c != 0 && (c < 0x20 || c == 0x7F) && c != '\r' && c != '\n') { txt = false; break; } }
+        if (txt) { std::string d(t.pktData.c_str()); for (char& c : d) { if (c == '\r' || c == '\n') { c = ' '; } } return r + d; }
+        for (size_t i = 0; i < t.pktData.size() && i < 48; i++) { snprintf(b, sizeof(b), "%02X ", (unsigned char)t.pktData[i]); r += b; }
+        snprintf(b, sizeof(b), "(%d %s)", (int)t.pktData.size(), ui_text::T("bytes"));
+        return r + b;
+    }
     static const char* m17EndText(const m17::Transmission& t) {
         switch (t.endReason) {
         case 0: return t.active ? "running" : "";
@@ -5437,6 +5463,13 @@ private:
                     snprintf(tip, sizeof(tip), "%s %.1f m | %s %.1f km/h | %s %d deg", ui_text::T("altitude"), t.gnss.alt, ui_text::T("speed"), t.gnss.speedKmh, ui_text::T("bearing"), t.gnss.bearing);
                     ImGui::SetTooltip("%s", tip);
                 }
+            }
+            if (t.packet && (t.pktComplete || t.frames > 0)) {
+                lbl("Packet data");
+                ImGui::PushTextWrapPos(0.0f);
+                std::string pt = t.pktComplete ? m17PacketText(t) : std::string(ui_text::T("receiving ..."));
+                ImGui::TextColored(t.pktComplete && !t.pktCrcOk ? tc::warn() : c, "%s", pt.c_str());
+                ImGui::PopTextWrapPos();
             }
             lbl("Frames");
             ImGui::TextColored(c, "%d %s | %d %s", t.frames, ui_text::T("received"), t.lost, ui_text::T("lost"));
@@ -5679,12 +5712,123 @@ private:
         tw::TextDisabled("%s", ui_text::T("Eye: RRC output of the last two frames against the carrier of each frame; bands: nominal level +-5 % (M17 1.3)."));
     }
 
+    // stations with a position: the newest position of each source (META GNSS of the
+    // current and the logged transmissions, APRS position reports in packet mode)
+    std::vector<m17map::Station> m17Stations(const TetraM17Receiver::Snapshot& sn) {
+        std::vector<m17map::Station> st;
+        auto take = [&](const m17::Transmission& t, time_t when, bool live) {
+            if (!t.lsfValid) { return; }
+            m17map::Station s;
+            s.call = m17::decodeAddress(t.lsf.src);
+            s.heard = when;
+            s.live = live;
+            if (t.gnssValid && t.gnss.posValid) {
+                s.lat = t.gnss.lat;
+                s.lon = t.gnss.lon;
+                s.altValid = t.gnss.altValid;
+                s.alt = t.gnss.alt;
+            }
+            else if (t.packet && t.pktCrcOk && t.pktType == 0x02 && m17::parseAprsPosition(t.pktData, s.lat, s.lon)) { s.aprs = true; }
+            else { return; }
+            for (auto& o : st) {
+                if (o.call == s.call) {
+                    if (s.heard >= o.heard) { o = s; }
+                    return;
+                }
+            }
+            st.push_back(s);
+        };
+        for (const auto& e : sn.log) { take(e.tx, e.end, false); }
+        if (sn.hasCur && sn.active) { take(sn.cur, time(nullptr), true); }
+        return st;
+    }
+
+    // main view "Station map": positions sent by M17 stations on the map of the drive test
+    void drawM17Map(float w) {
+        TetraM17Receiver::Snapshot sn = m17Rx.get();
+        std::vector<m17map::Station> st = m17Stations(sn);
+        const tiles::Provider* prov = currentMapProvider();
+        tw::Text("%s", ui_text::T("Stations with position:"));
+        tw::SameTextColored(tc::val(), "%d", (int)st.size());
+        std::string ts = mapTiles.status();
+        if (prov && ts == "offline") { ImGui::SameLine(); tw::TextColored(tc::warn(), "%s", ui_text::T("Map: offline")); }
+        std::string mapBtn = std::string(ui_text::T("Map")) + ": " + (prov ? std::string(ui_text::T(prov->name.c_str())) : std::string(ui_text::T("Off")));
+        ImGui::SameLine();
+        float xr = ImGui::GetWindowContentRegionMax().x - tw::buttonWidth(mapBtn.c_str());
+        if (xr > ImGui::GetCursorPosX()) { ImGui::SetCursorPosX(xr); }
+        if (ImGui::Button((mapBtn + "##_m17_mapsel_" + name).c_str())) { ImGui::OpenPopup(CONCAT("##_m17_mappop_", name)); }
+        if (ImGui::BeginPopup(CONCAT("##_m17_mappop_", name))) {
+            std::string sel = mapTileKey;
+            if (ImGui::Selectable(ui_text::T("Off"), sel.empty())) { sel.clear(); }
+            tw::TextDisabled("%s", ui_text::T("Online (only the tiles in view, cached 30 days)"));
+            for (auto& p : mapProviders) {
+                if (ImGui::Selectable(ui_text::T(p.name.c_str()), sel == p.key)) { sel = p.key; }
+            }
+            if (!savedProviders.empty()) {
+                ImGui::Separator();
+                tw::TextDisabled("%s", ui_text::T("Saved maps (offline)"));
+                for (size_t i = 0; i < savedProviders.size(); i++) {
+                    if (ImGui::Selectable((savedProviders[i].name + "##_m17_saved_" + std::to_string(i)).c_str(), sel == savedProviders[i].key)) { sel = savedProviders[i].key; }
+                }
+            }
+            if (sel != mapTileKey) {
+                mapTileKey = sel;
+                config.acquire();
+                config.conf[name]["mapTiles"] = mapTileKey;
+                config.release(true);
+            }
+            ImGui::EndPopup();
+        }
+        prov = currentMapProvider();
+        mapTiles.setProvider(prov);
+        m17Map.tiles = &mapTiles;
+        m17Map.attribution = prov ? prov->attribution : std::string();
+        GpsFix g = posFix();
+        // the list of stations below the map: newest first, as many as fit in a third of the view
+        const float rowH = ImGui::GetTextLineHeightWithSpacing();
+        int nList = (int)(std::min)(st.size(), (size_t)(std::max)(1.0f, ImGui::GetContentRegionAvail().y / 3.0f / rowH));
+        float mapH = ImGui::GetContentRegionAvail().y - (st.empty() ? 0.0f : (nList + 0.5f) * rowH);
+        m17Map.draw(CONCAT("##_m17_map_", name), ImVec2(w, mapH), st, g.valid, g.lat, g.lon);
+        std::vector<m17map::Station> so = st;
+        std::sort(so.begin(), so.end(), [](const m17map::Station& a, const m17map::Station& b) { return a.heard > b.heard; });
+        for (int i = 0; i < nList; i++) {
+            const m17map::Station& s = so[i];
+            std::string l = dmoClock(s.heard) + "  " + s.call + "  " + M17StationMap::fmtPos(s.lat, s.lon);
+            if (g.valid) { l += "  |  " + M17StationMap::distText(g.lat, g.lon, s.lat, s.lon); }
+            l += std::string("  |  ") + ui_text::T(s.aprs ? "APRS" : "GNSS (META)");
+            tw::TextColored(s.live ? tc::good() : tc::val(), "%s", l.c_str());
+        }
+    }
+
     // transmissions (newest first)
     void drawM17Details(float w) {
         TetraM17Receiver::Snapshot sn = m17Rx.get();
         instHeader(ui_text::T("M17 transmissions"), w);
         if (ImGui::SmallButton(ui_text::L("Clear", "_m17_clear_" + name).c_str())) { m17Rx.clear(); }
         if (sn.log.empty()) { tw::TextDisabled("%s", ui_text::T("No transmission received yet.")); return; }
+        // packet mode messages (SMS, APRS, ...), newest first; at most a third of the page
+        {
+            int np = 0;
+            for (const auto& e : sn.log) { if (e.tx.packet) { np++; } }
+            if (np > 0) {
+                ImGui::Spacing();
+                tw::Text("%s", ui_text::T("Packets and SMS:"));
+                const float lim = ImGui::GetCursorPosY() + ImGui::GetContentRegionAvail().y / 3.0f;
+                int n = 0;
+                for (auto it = sn.log.rbegin(); it != sn.log.rend() && ImGui::GetCursorPosY() < lim; ++it) {
+                    const m17::Transmission& t = it->tx;
+                    if (!t.packet) { continue; }
+                    n++;
+                    std::string l = dmoClock(it->start) + "  " + (t.lsfValid ? m17::decodeAddress(t.lsf.src) : std::string("--")) + " > " +
+                                    (t.lsfValid ? m17::decodeAddress(t.lsf.dst) : std::string("--")) + ":  " + m17PacketText(t);
+                    ImGui::PushTextWrapPos(0.0f);
+                    ImGui::TextColored(t.pktCrcOk ? tc::val() : tc::warn(), "%s", l.c_str());
+                    ImGui::PopTextWrapPos();
+                }
+                if (n < np) { tw::TextDisabled("%s %d", ui_text::T("more packets:"), np - n); }
+                ImGui::Spacing();
+            }
+        }
         ImGuiTableFlags tf = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
         if (!ImGui::BeginTable(CONCAT("##_m17_log_", name), 9, tf, ImVec2(w, ImGui::GetContentRegionAvail().y))) { return; }
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -5699,9 +5843,11 @@ private:
             ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted(t.lsfValid ? m17::decodeAddress(t.lsf.src).c_str() : "--");
             ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(t.lsfValid ? m17::decodeAddress(t.lsf.dst).c_str() : "--");
             ImGui::TableSetColumnIndex(4);
-            if (t.lsfValid) {
+            if (t.bert) { ImGui::TextUnformatted("BERT"); }
+            else if (t.lsfValid) {
                 std::string ty = m17TypeText(t.lsf);
                 if (t.lsf.encType != 0) { ty += " | " + m17EncText(t.lsf); }
+                if (t.packet && t.pktTypeValid && t.pktCrcOk) { const char* pn = m17ProtoName(t.pktType); ty += std::string(" | ") + (pn ? pn : "?"); }
                 ImGui::TextUnformatted(ty.c_str());
             }
             else { ImGui::TextDisabled("--"); }
@@ -5794,7 +5940,7 @@ private:
             ImGui::TextColored(enc ? tc::warn() : tc::val(), "%s", ui_text::T(st.e2e && st.enc == 0 ? "end-to-end encrypted" : dmoEncText(st.enc)));
         }
         if (st.lastMsg >= 0) {
-            lbl("Message");
+            lbl("Packet data");
             ImGui::TextColored(tc::val(), "%s", dmo::msgName(st.lastMsg));
         }
         if (sn.lastBurst != 0) {
@@ -6506,6 +6652,7 @@ private:
             case IV_MP: { bool was = mpRun; drawMultipath(a.x); if (was != mpRun) { saveMpConfig(); } break; }
             case IV_AUDIO: drawAudioQuality(a.x); break;
             case IV_M17MOD: drawM17Mod(a.x); break;
+            case IV_M17MAP: drawM17Map(a.x); break;
             default: break;
             }
             if (mainFlexUsed > 0.0f) { mainFlexRest[instView] = ImGui::GetCursorPosY() - fy0 - mainFlexUsed; }
@@ -10511,6 +10658,7 @@ private:
     TetraVemAnalyzer vemAn;
     TetraDmoReceiver dmoRx;
     TetraM17Receiver m17Rx;
+    M17StationMap m17Map;
     m17::EyeData m17Eye;                // eye diagram / histogram shown (copy of the receiver's)
     uint64_t m17EyeSerial = 0;
     int radioStd = 0;         // standard on the VFO frequency: 0 TETRA, 1 M17
