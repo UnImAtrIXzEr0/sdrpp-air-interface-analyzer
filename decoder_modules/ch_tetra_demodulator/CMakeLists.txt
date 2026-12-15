@@ -248,6 +248,11 @@ target_include_directories(ch_tetra_demodulator PRIVATE "../../misc_modules/reco
 
 target_link_libraries(ch_tetra_demodulator PRIVATE etsi_codec)
 
+# main.cpp has more sections than the default COFF object allows (MSVC C1128)
+if (MSVC)
+    target_compile_options(ch_tetra_demodulator PRIVATE /bigobj)
+endif ()
+
 # Codec 2 for M17 speech (as in the m17_decoder module)
 if (MSVC)
     target_include_directories(ch_tetra_demodulator PRIVATE "C:/Program Files/codec2/include/")
