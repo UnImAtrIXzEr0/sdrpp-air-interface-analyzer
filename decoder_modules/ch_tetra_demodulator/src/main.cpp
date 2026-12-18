@@ -2500,8 +2500,6 @@ private:
         ImGui::Spacing();
         drawPeiConnect(w);
         ImGui::Separator();
-        drawPeiConsole(w);
-        ImGui::Separator();
         drawRadioStreamConnect(w);
         ImGui::Separator();
         drawPingSettings(w);
@@ -3090,22 +3088,24 @@ private:
         }
     }
 
-    // AT console: free AT commands to the radio, sent unchanged; the answers are listed
-    void drawPeiConsole(float w) {
-        (void)w;
-        ImGui::Spacing(); instHeader(ui_text::T("AT commands"), ImGui::GetContentRegionAvail().x);
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", ui_text::T("Sent unchanged over the PEI, one at a time. Some commands make the radio\n"
-                                               "transmit (ATD, AT+CMGS) or change its settings (AT+CTSP, AT+CTGS)."));
-        }
+    // AT console (own window, opened on the page TETRA radio): free AT commands to the radio, sent unchanged; the answers are listed
+    void drawAtConsoleWindow() {
+        if (!atConsoleOpen) { return; }
+        ImVec2 vs = ImGui::GetMainViewport()->Size;
+        ImGui::SetNextWindowSize(ImVec2((std::min)(vs.x * 0.9f, 760.0f * style::uiScale), (std::min)(vs.y * 0.8f, 480.0f * style::uiScale)), ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowPos(ImVec2(vs.x * 0.5f, vs.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+        if (!winBegin(ui_text::T("AT commands"), std::string("###_tetra_atconwin_") + name, &atConsoleOpen)) { return; }
+        tw::TextDisabled("%s", ui_text::T("Sent unchanged over the PEI, one at a time. Some commands make the radio\n"
+                                          "transmit (ATD, AT+CMGS) or change its settings (AT+CTSP, AT+CTGS)."));
         PeiState p = pei.get();
         bool can = pei.isRunning() && p.connected;
         if (!can) { style::beginDisabled(); }
         static const char* presets[] = { "AT+GCLI?", "AT+CSQ?", "AT+CSQ", "AT+CBC?", "AT+GMI", "AT+GMM", "AT+GMR", "AT+CNUMF?",
                                          "AT+CREG?", "AT+CTBCT?", "AT+CTOM?", "AT+CTGS?", "AT+CTSP?", "AT+GCAP", "AT+CCLK?", "AT+GPSPOS?" };
         bool send = false;
+        float sp = ImGui::GetStyle().ItemSpacing.x;
         float bw = tw::buttonWidth(ui_text::T("Send"));
-        ImGui::SetNextItemWidth((std::max)(ImGui::GetFontSize() * 8.0f, ImGui::GetContentRegionAvail().x - bw - ImGui::GetFontSize() * 7.5f));
+        ImGui::SetNextItemWidth((std::max)(ImGui::GetFontSize() * 8.0f, ImGui::GetContentRegionAvail().x - bw - ImGui::GetFontSize() * 7.0f - 2.0f * sp));
         if (ImGui::InputTextWithHint(("##_tetra_atcon_in_" + name).c_str(), "AT+GCLI?", atConsoleBuf, sizeof(atConsoleBuf),
                                      ImGuiInputTextFlags_EnterReturnsTrue)) {
             send = true;
@@ -3129,7 +3129,7 @@ private:
         uint64_t ver = 0;
         std::vector<std::string> lines = pei.consoleLines(ver);
         if (ver != atConsoleVer) { atConsoleVer = ver; atConsoleFollow = true; }
-        ImGui::BeginChild(CONCAT("##_tetra_atcon_log_", name), ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 10.0f), true,
+        ImGui::BeginChild(CONCAT("##_tetra_atcon_log_", name), ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), true,
                           ImGuiWindowFlags_HorizontalScrollbar);
         for (auto& l : lines) {
             // "hh:mm:ss.mmm >> ..." sent, "<< " received, "-- " note
@@ -3152,6 +3152,7 @@ private:
         ImGui::SameLine();
         if (ImGui::SmallButton(ui_text::L("Clear", "_tetra_atcon_clear_" + name).c_str())) { pei.clearConsole(); }
         dlgNote(ui_text::T("not saved"));
+        winEnd();
     }
 
     // TETRA radio on its PEI (EN 300 392-5): port, baud rate, connect and state
@@ -3218,6 +3219,12 @@ private:
             if (r.mcc >= 0) { tw::SameTextDisabled("  MCC %d MNC %d", r.mcc, r.mnc); }
             if (r.aiMode >= 0) { tw::SameTextDisabled("  %s", pei::aiModeText(r.aiMode)); }
             if (!r.itsi.empty()) { tw::TextDisabled("ITSI %s", r.itsi.c_str()); }
+        }
+        // AT console: only with a connected radio (no extra row otherwise)
+        if (running && r.connected) {
+            const char* al = ui_text::T("AT commands...");
+            tw::SameLineFor(tw::buttonWidth(al));
+            if (ImGui::Button(ui_text::L("AT commands...", "_tetra_atcon_open_" + name).c_str())) { atConsoleOpen = true; }
         }
     }
 
@@ -5083,6 +5090,7 @@ private:
         drawMapsDialog();
         drawRfWindow();
         drawMsgWindow();
+        drawAtConsoleWindow();
         msgTick();
     }
 
@@ -10210,6 +10218,7 @@ private:
     char atConsoleBuf[260] = {};    // AT console: input line
     uint64_t atConsoleVer = ~0ull;  // AT console: shown version of the list
     bool atConsoleFollow = false;   // AT console: scroll to the newest line
+    bool atConsoleOpen = false;     // AT console window open (not saved)
     PeiRadio::MsgConfig msgCfg;     // messenger (switched on only by the user)
     bool msgLog = false;            // messages in the drive file: only by explicit choice, off at every start
     bool msgOpen = false;

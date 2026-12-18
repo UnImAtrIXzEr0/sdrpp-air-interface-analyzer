@@ -469,6 +469,7 @@ namespace ui_text {
               "Empfangsbestätigung anfordern (nach jedem Start aus).\nNur wenn das empfangende Gerät und das Netz sie senden:\nohne Bestätigung wiederholt die Zelle oder das Gerät die Nachricht eventuell." },
             { "Send", "Senden" },
             { "AT commands", "AT-Befehle" },
+            { "AT commands...", "AT-Befehle..." },
             { "Sent unchanged over the PEI, one at a time. Some commands make the radio\ntransmit (ATD, AT+CMGS) or change its settings (AT+CTSP, AT+CTGS).",
               "Werden unverändert über die PEI gesendet, einer nach dem anderen. Manche Befehle lassen das Funkgerät\nsenden (ATD, AT+CMGS) oder ändern seine Einstellungen (AT+CTSP, AT+CTGS)." },
             { "Presets", "Vorlagen" },
