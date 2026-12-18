@@ -31,6 +31,10 @@
 // the values read before are written back when it is switched off. The radio also
 // changes an entry by itself after sending with that PID over the PEI (seen: 220 -> 1),
 // so the table is read again after every message.
+//
+// AT console (settings, page TETRA radio): commands typed by the user are sent unchanged, one at a
+// time when nothing else is under way, and every line up to the final result code is listed.
+// Some commands make the radio transmit (ATD, +CMGS) or change its settings (+CTSP, +CTGS).
 
 #include <atomic>
 #include <chrono>
@@ -206,6 +210,12 @@ namespace pei {
         return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
     }
 
+    // final result code of a command (V.250 verbose results, +CME ERROR of EN 300 392-5 6.16.3)
+    inline bool isFinal(const std::string& s) {
+        return s == "OK" || s == "ERROR" || s.rfind("+CME ERROR", 0) == 0 || s == "NO CARRIER" || s == "BUSY" ||
+               s == "NO ANSWER" || s == "NO DIALTONE" || s.rfind("CONNECT", 0) == 0;
+    }
+
     // "N: 48_08.2200" / "E: 011_34.5000" (degrees_minutes) or "N: 4808.2200" (ddmm.mmmm) -> degrees
     inline bool gpsCoord(const std::string& f, double& deg) {
         std::string s = trim(f);
@@ -277,6 +287,9 @@ public:
             ctspSaved.clear();
             cmgsTested = false;
             sdsrAi = -1;
+            consoleQ.clear();
+            consoleSending.clear();
+            consoleActive = false;
         }
         if (!openPort(port, baud)) { return false; }
         running = true;
@@ -336,6 +349,35 @@ public:
     bool busy() {
         std::lock_guard<std::mutex> lck(mtx);
         return !pending.empty();
+    }
+
+    // ---- AT console ----
+    // queue a command typed by the user (one line; control characters are removed)
+    bool sendConsole(const std::string& cmd) {
+        std::string c;
+        for (char ch : cmd) { if ((unsigned char)ch >= 0x20 && ch != 0x7f) { c += ch; } }
+        c = pei::trim(c);
+        if (c.empty() || c.size() > 256) { return false; }
+        std::lock_guard<std::mutex> lck(mtx);
+        if (consoleQ.size() >= 16) { return false; }
+        consoleQ.push_back(c);
+        return true;
+    }
+    // the listed lines (">> " sent, "<< " received, "-- " note), each with the local time; ver changes with every line
+    std::vector<std::string> consoleLines(uint64_t& ver) {
+        std::lock_guard<std::mutex> lck(mtx);
+        ver = consoleVer;
+        return std::vector<std::string>(consoleLog.begin(), consoleLog.end());
+    }
+    void clearConsole() {
+        std::lock_guard<std::mutex> lck(mtx);
+        consoleLog.clear();
+        consoleVer++;
+    }
+    // commands waiting to be sent
+    int consoleWaiting() {
+        std::lock_guard<std::mutex> lck(mtx);
+        return (int)consoleQ.size() + (consoleActive ? 1 : 0);
     }
 
     // poll the radio's GPS position once per second (radio as position source)
@@ -494,6 +536,10 @@ private:
         lastLine = std::chrono::steady_clock::now();
         auto after = [&](const char* tag) { return pei::trim(s.substr(strlen(tag))); };
         if (s.rfind("AT", 0) == 0) { return; }   // command echo
+        if (consoleActive) {
+            consoleAdd("<< " + s);
+            if (pei::isFinal(s)) { consoleActive = false; }
+        }
         if (sdsrNext) {
             // data line of +CTSDSR: the echo of the running ping?
             sdsrNext = false;
@@ -668,6 +714,24 @@ private:
         }
     }
 
+    // a line for the AT console (called with mtx held)
+    void consoleAdd(const std::string& l) {
+        char tb[16];
+        auto now = std::chrono::system_clock::now();
+        time_t tt = std::chrono::system_clock::to_time_t(now);
+        int ms = (int)(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
+        struct tm lt;
+#ifdef _WIN32
+        localtime_s(&lt, &tt);
+#else
+        localtime_r(&tt, &lt);
+#endif
+        snprintf(tb, sizeof(tb), "%02d:%02d:%02d.%03d ", lt.tm_hour, lt.tm_min, lt.tm_sec, ms);
+        consoleLog.push_back(tb + l);
+        while (consoleLog.size() > 500) { consoleLog.pop_front(); }
+        consoleVer++;
+    }
+
     // a ping has ended (called with mtx held)
     void finishPing(int result, double ms) {
         if (pingStage == PS_IDLE) { return; }
@@ -835,9 +899,12 @@ private:
             }
             if (n > 0) { feed(buf, (size_t)n); }
             auto now = clk::now();
-            if (waiting && (!busy() || now - sentAt > std::chrono::seconds(3))) {
+            if (waiting && (!busy() || now - sentAt > std::chrono::seconds(consoleWait ? 10 : 3))) {
                 waiting = false;
                 sent("");   // timeout: forget the command
+                std::lock_guard<std::mutex> l2(mtx);
+                if (consoleActive) { consoleActive = false; consoleAdd("-- no final result code within 10 s"); }
+                consoleWait = false;
             }
             // position once per second when the radio is the position source
             if (gpsPoll && queue.empty() && !waiting && now - lastGpsPoll > std::chrono::seconds(1)) {
@@ -977,6 +1044,15 @@ private:
                     else { jobDone(false, -1, "no answer of the radio"); }
                 }
             }
+            // AT console: one command when nothing else is under way
+            if (!waiting && queue.empty()) {
+                std::lock_guard<std::mutex> l2(mtx);
+                if (!consoleQ.empty() && pingStage == PS_IDLE && msgStage == MS_IDLE) {
+                    consoleSending = consoleQ.front();
+                    consoleQ.pop_front();
+                    queue.push_back(consoleSending);
+                }
+            }
             if (!waiting && !queue.empty()) {
                 std::string cmd = queue.front();
                 queue.pop_front();
@@ -986,6 +1062,14 @@ private:
                     continue;
                 }
                 sent(cmd);
+                {
+                    std::lock_guard<std::mutex> l2(mtx);
+                    if (!consoleSending.empty() && cmd == consoleSending) {
+                        consoleSending.clear();
+                        consoleActive = consoleWait = true;
+                        consoleAdd(">> " + cmd);
+                    }
+                }
                 if (!writeAll(cmd + "\r")) {
                     setError("Cannot write to the radio");
                     running = false;
@@ -1053,4 +1137,10 @@ private:
     // +CTSP entries: (service layer1, layer2) -> profile
     std::map<std::pair<int, int>, int> ctspNow, ctspSaved;
     bool ctspCheck = false, ctspRead = false, ctspNext = false, ctspHaveSaved = false;
+    // AT console
+    std::deque<std::string> consoleQ, consoleLog;
+    std::string consoleSending;
+    bool consoleActive = false;
+    std::atomic<bool> consoleWait { false };
+    uint64_t consoleVer = 0;
 };
