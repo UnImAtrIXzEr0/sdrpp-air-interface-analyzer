@@ -670,7 +670,7 @@ def test_instrument_ui():
         if not st().get("menuDisabled"):
             stats.test_fail("test_instrument_ui", "SDR menu still available in the instrument UI")
             return False
-        for page in range(12):
+        for page in range(16):
             ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
             ctx.sleep(0.6)
         ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -777,7 +777,7 @@ def test_instrument_ui():
         if not m or m.get("rx_state") != 2:
             stats.test_fail("test_instrument_ui", f"decoder not locked after the UI run: {m}")
             return False
-    stats.test_pass("test_instrument_ui", "4 modes, 7 views, EN/DE, frame work with module view, waterfall back, 12 settings pages, RF window, drive map with tiles, saved map and map image, no SDR menu, classic and back")
+    stats.test_pass("test_instrument_ui", "4 modes, 7 views, EN/DE, frame work with module view, waterfall back, 16 settings pages, RF window, drive map with tiles, saved map and map image, no SDR menu, classic and back")
     return True
 
 
@@ -970,6 +970,43 @@ def test_dmo():
     return True
 
 
+def test_m17():
+    """M17 receiver (m17_phy.h, m17_rx.h, m17_link.h; M17 Protocol Specification
+    2.2.0): CRC test vectors, Golay generator, interleaver and address encoding
+    from the specification, then a synthetic 4FSK channel with voice + META text,
+    AES encrypted voice (not played), voice+data at 1600 bit/s with lost frames,
+    a late join from the LICH, carrier offset and noise; transmitter measurements
+    (deviation, carrier, symbol rate, FSK error, 1.3 / 1.5), BERT mode with PRBS9
+    (2.10, Appendix G), the 1.2 kHz calibration tone (1.3), packet mode with
+    SMS and APRS (2.9, 3.3.2), preamble (1.4.1), end marker (1.4.5), transmit
+    filter response (1.3), course over the transmission and adjacent channel
+    power / transients against EN 300 113 (reference)."""
+    stats.test_start("test_m17")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    d = os.path.join(root, "decoder_modules", "ch_tetra_demodulator", "src")
+    cxx = os.environ.get("CXX", "g++")
+    if shutil.which(cxx) is None:
+        stats.test_pass("test_m17", f"skipped (no compiler '{cxx}')")
+        return True
+    tmpdir = tempfile.mkdtemp(prefix="tetra_m17_")
+    exe = os.path.join(tmpdir, "test_m17")
+    r = subprocess.run([cxx, "-O2", "-std=c++17", "-I" + d, os.path.join(here, "gen", "test_m17.cpp"), "-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        stats.test_fail("test_m17", "compile error: " + r.stderr[-400:])
+        return False
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    stats.info("\n".join(l for l in r.stdout.splitlines() if not l.startswith("ok:")))
+    if r.returncode != 0:
+        bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        stats.test_fail("test_m17", "; ".join(bad[:10]) or "failed")
+        return False
+    stats.test_pass("test_m17", "coding as specified; transmissions, LSF, META text, speech payloads, encryption and Codec 2 rate rules, lost frames and late join as sent; deviation, carrier, symbol rate, BERT and calibration tone measured; SMS and APRS packets as sent; preamble, end marker, transmit filter, course, adjacent channel power and transients")
+    return True
+
+
 def test_map_export():
     """Map export for Google Earth (map_export.h): KMZ and KML with one
     folder per value, no-service points, route, time stamps in UTC and the
@@ -1114,7 +1151,7 @@ def test_no_scrollbars():
                         ctx.module_cmd("TETRA Analyzer", "inst", "page " + page)
                         check(f"{lang} mode {mode} page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "page 0")
-                for page in range(15):
+                for page in range(16):
                     ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
                     check(f"{lang} settings page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1399,7 +1436,8 @@ if __name__ == "__main__":
     r14 = test_vem_gaps()
     r15 = test_voice_recorder()
     r16 = test_dmo()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16]
+    r17 = test_m17()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)

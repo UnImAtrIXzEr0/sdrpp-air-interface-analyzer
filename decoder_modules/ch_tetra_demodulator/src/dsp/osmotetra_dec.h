@@ -200,6 +200,13 @@ namespace dsp {
             if (dmoQueue.size() < 64) { dmoQueue.push_back(s); }
         }
 
+        // Speech of another receiver (M17), 8 kHz 16 bit, from another thread: queued and
+        // written to the output here, paced like the speech of the built-in codec
+        void pushExternalPcm(const int16_t* pcm, int n) {
+            std::lock_guard<std::mutex> lck(dmoMtx);
+            if (extQueue.size() < 8000) { extQueue.insert(extQueue.end(), pcm, pcm + n); }
+        }
+
         inline int process(int count, const uint8_t* in, float* out)  {
             int outcnt = 0;
 
@@ -218,6 +225,18 @@ namespace dsp {
                     dmoQuietSyms = 0;
                 }
                 if (q.empty() && dmoQuietSyms < (1 << 30)) { dmoQuietSyms += count; }
+                std::vector<int16_t> ext;
+                {
+                    std::lock_guard<std::mutex> lck(dmoMtx);
+                    ext.swap(extQueue);
+                }
+                if (!ext.empty()) {
+                    extQuietSyms = 0;
+                    std::vector<float> f(ext.size());
+                    volk_16i_s32f_convert_32f(f.data(), ext.data(), 32768.0f, (unsigned int)ext.size());
+                    if (out_tmp_buff.getWritable(false) >= (int)f.size()) { out_tmp_buff.write(f.data(), (int)f.size()); }
+                }
+                else if (extQuietSyms < (1 << 30)) { extQuietSyms += count; }
             }
 
             // Unpack dibits into bits in chunks. Previously a fixed 8192-bit
@@ -252,7 +271,8 @@ namespace dsp {
                             (tms->t_display_st->timeslot_content[1] == 4) | 
                             (tms->t_display_st->timeslot_content[2] == 4) | 
                             (tms->t_display_st->timeslot_content[3] == 4) |
-                            (dmoQuietSyms < 3600);   // DMO speech within the last 0.2 s
+                            (dmoQuietSyms < 3600) |  // DMO speech within the last 0.2 s
+                            (extQuietSyms < 3600);   // M17 speech within the last 0.2 s
                             
             if(remainingOut > 0 && !decoding) {
                 ::memset(&(out[outcnt]), 0, remainingOut * sizeof(float));
@@ -306,6 +326,8 @@ private:
         std::mutex dmoMtx;
         std::vector<DmoSlot> dmoQueue;
         int dmoQuietSyms = 1 << 30;
+        std::vector<int16_t> extQueue;
+        int extQuietSyms = 1 << 30;
         int inSymsCtr = 0;
         int outSymsCtr = 0;
         void *tetra_tall_ctx = NULL;
