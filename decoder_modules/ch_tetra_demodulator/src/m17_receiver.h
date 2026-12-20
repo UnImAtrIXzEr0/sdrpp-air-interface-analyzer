@@ -53,6 +53,8 @@ public:
     void setTap(TetraAnalysisTap* t) { tap = t; }
     // decoded speech, 8 kHz 16 bit (called in the worker thread)
     void setAudioSink(std::function<void(const int16_t*, int)> f) { audio = std::move(f); }
+    // speech output: off, or only transmissions with this channel access number (-1: all)
+    void setVoice(bool on, int can) { voiceOn.store(on); canFilter.store(can); }
     bool isRunning() const { return running; }
 
     void loop(bool enable, double freq) {
@@ -154,6 +156,11 @@ private:
                 float g = fade == 1 ? 0.5f : 0.0f;
                 for (int i = 0; i < 320; i++) { s[i] = (int16_t)(last[i] * g * (1.0f - (float)i / 320.0f)); }
             }
+            // filters of the settings page "M17": the display still shows every transmission
+            const m17::Transmission& t = link.current();
+            if (!voiceOn.load()) { return; }
+            int can = canFilter.load();
+            if (can >= 0 && (!t.lsfValid || t.lsf.can != can)) { return; }
             if (audio) { audio(s, 320); }
         });
         uint64_t eyeLinkSerial = ~(uint64_t)0;
@@ -228,6 +235,8 @@ private:
     std::vector<std::complex<float>> in;
     uint64_t breaksSeen = 0;
     std::atomic<bool> resetReq{ false }, gapReq{ false }, clearReq{ false };
+    std::atomic<bool> voiceOn{ true };
+    std::atomic<int> canFilter{ -1 };
     std::thread worker;
     Snapshot snap;
     m17::EyeData eyeSnap;

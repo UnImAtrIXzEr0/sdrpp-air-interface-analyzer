@@ -314,6 +314,8 @@ public:
         }
         if (config.conf[name].contains("dmoMode")) { dmoMode = std::clamp((int)config.conf[name]["dmoMode"], 0, 2); }
         if (config.conf[name].contains("radioStd")) { radioStd = std::clamp((int)config.conf[name]["radioStd"], 0, 1); }
+        if (config.conf[name].contains("m17Voice")) { m17Voice = config.conf[name]["m17Voice"]; }
+        if (config.conf[name].contains("m17Can")) { m17Can = std::clamp((int)config.conf[name]["m17Can"], -1, 15); }
         if (config.conf[name].contains("dmoClass45")) { dmoClass45 = config.conf[name]["dmoClass45"]; }
         if (config.conf[name].contains("dmoPowerKnown")) { dmoPowerKnown = config.conf[name]["dmoPowerKnown"]; }
         if (config.conf[name].contains("dmoPowerDbm") && config.conf[name]["dmoPowerDbm"].is_number()) {
@@ -376,6 +378,7 @@ public:
             m17Rx.setTap(&anaTap);
             // M17 speech (Codec 2) to the audio output of the decoder
             m17Rx.setAudioSink([this](const int16_t* pcm, int n) { osmotetradecoder.pushExternalPcm(pcm, n); });
+            m17Rx.setVoice(m17Voice, m17Can);
             txa.setTap(&anaTap);
             fftRedrawHandler.handler = fftRedraw;
             fftRedrawHandler.ctx = this;
@@ -661,7 +664,7 @@ public:
             else if (k == "settings") {
                 int pg = atoi(v.c_str());
                 if (pg < 0) { settingsCloseReq = true; }
-                else { settingsPage = std::clamp(pg, 0, 14); settingsOpen = true; }
+                else { settingsPage = std::clamp(pg, 0, 15); settingsOpen = true; }
             }
             else if (k == "rf") { rfOpen = (v == "1"); }
             else if (k == "iqrec") { iqRecReq = (v == "1") ? 1 : 2; }   // I/Q recording softkey (done in the GUI thread)
@@ -5341,6 +5344,53 @@ private:
     }
 
     // ---------------- M17 ----------------
+    // standard on the VFO frequency; on the decoder pages of TETRA and M17 (also the key of the status bar)
+    void drawRadioStdSelector() {
+        instHeader(ui_text::T("Standard"), ImGui::GetContentRegionAvail().x);
+        static const char* stips[2] = { nullptr, nullptr };
+        stips[0] = ui_text::T("TETRA (EN 300 392 / EN 300 396): cell and direct mode.");
+        stips[1] = ui_text::T("M17 (M17 Protocol Specification 2.2.0): 4FSK voice and data, Codec 2.");
+        std::string sitems = std::string("TETRA") + '\0' + "M17" + '\0';
+        int rs = radioStd;
+        if (tw::Segmented(CONCAT("_inst_radiostd_", name), &rs, sitems.c_str(), stips)) { setRadioStd(rs); }
+    }
+    // settings page "M17 receiver"
+    void drawM17Settings() {
+        drawRadioStdSelector();
+        ImGui::Spacing();
+        instHeader(ui_text::T("Speech"), ImGui::GetContentRegionAvail().x, "Codec 2");
+        bool ch = false;
+        if (tw::Toggle(ui_text::L("Play speech", "_inst_m17voice_" + name).c_str(), &m17Voice)) { ch = true; }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Codec 2 speech of unencrypted stream transmissions to the audio output.\n"
+                                               "Display and measurements do not depend on it."));
+        }
+        if (m17Voice) {
+            int ci = m17Can + 1;
+            std::string items = std::string(ui_text::T("All")) + '\0';
+            for (int c = 0; c < 16; c++) { items += std::to_string(c) + '\0'; }
+            ImGui::LeftLabel(ui_text::T("Only channel access number"));
+            ImGui::SetNextItemWidth(200.0f * style::uiScale);
+            if (ImGui::Combo(CONCAT("##_inst_m17can_", name), &ci, items.c_str())) { m17Can = std::clamp(ci - 1, -1, 15); ch = true; }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", ui_text::T("Channel access number CAN of the link setup frame (M17 2.2.0, TYPE field):\n"
+                                                   "plays only transmissions with this number. The display shows all of them\n"
+                                                   "with their CAN."));
+            }
+        }
+        if (ch) {
+            config.acquire();
+            config.conf[name]["m17Voice"] = m17Voice;
+            config.conf[name]["m17Can"] = m17Can;
+            config.release(true);
+            m17Rx.setVoice(m17Voice, m17Can);
+        }
+        ImGui::Spacing();
+        instHeader(ui_text::T("Measurement"), ImGui::GetContentRegionAvail().x, "M17 2.2.0 1.5");
+        tw::TextDisabled("%s", ui_text::T("Deviation, carrier and symbol rate are judged against the limits of the\n"
+                                          "specification (1.5). Carrier and symbol rate only with an external\n"
+                                          "reference or a calibrated SDR (page Calibration & reference)."));
+    }
     void setRadioStd(int v) {
         radioStd = std::clamp(v, 0, 1);
         config.acquire(); config.conf[name]["radioStd"] = radioStd; config.release(true);
@@ -7761,10 +7811,10 @@ private:
         ImGui::TextDisabled("%s", txt);
     }
     // left page list as softkeys with group headings in capitals
-    bool dlgNavKey(const char* label, const std::string& id, bool on) {
+    bool dlgNavKey(const char* label, const std::string& id, bool on, float h = 0.0f) {
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.0f, 0.5f));
         if (on) { ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive)); }
-        bool r = ImGui::Button((std::string(label) + "###" + id).c_str(), ImVec2(-1.0f, ImGui::GetFrameHeight() * 1.3f));
+        bool r = ImGui::Button((std::string(label) + "###" + id).c_str(), ImVec2(-1.0f, h > 0.0f ? h : ImGui::GetFrameHeight() * 1.3f));
         if (on) { ImGui::PopStyleColor(); }
         ImGui::PopStyleVar();
         return r;
@@ -7781,11 +7831,12 @@ private:
         static const char* pages[] = { "Display & operation", "Spectrum & waterfall", "SDR", "Audio & recording", "Station & time",
                                        "Calibration & reference", "Limits & alarms", "Logging & report",
                                        "Duplex tables", "Name lists", "Decoder / NETSYMS",
-                                       "Modules", "GPS receiver", "TETRA radio", "Audio quality" };
+                                       "Modules", "GPS receiver", "TETRA radio", "Audio quality", "M17 receiver" };
         // order in the list (GPS and radio beside the SDR); the numbers stay those of the remote control
-        static const int order[] = { 0, 1, 2, 12, 13, 3, 4, 5, 6, 14, 7, 8, 9, 10, 11 };
+        static const int order[] = { 0, 1, 2, 12, 13, 3, 4, 5, 6, 14, 7, 8, 9, 10, 15, 11 };
         static const struct { int first; const char* title; const char* caps; } groups[] = { { 0, "Device", "DEVICE" }, { 5, "Measurement", "MEASUREMENT" },
-                                                                             { 8, "Application TETRA", "APPLICATION TETRA" }, { 11, "Advanced", "ADVANCED" } };
+                                                                             { 8, "Application TETRA", "APPLICATION TETRA" }, { 15, "Application M17", "APPLICATION M17" },
+                                                                             { 11, "Advanced", "ADVANCED" } };
         const int nPages = (int)(sizeof(order) / sizeof(order[0]));
         // where in the dialog: group and page
         int curOi = 0;
@@ -7794,7 +7845,7 @@ private:
         for (int oi = 0; oi <= curOi && oi < nPages; oi++) {
             for (const auto& g : groups) { if (g.first == order[oi]) { curGroup = g.title; } }
         }
-        std::string where = std::string(ui_text::T(curGroup)) + "  >  " + ui_text::T(pages[(std::max)(0, (std::min)(settingsPage, 14))]);
+        std::string where = std::string(ui_text::T(curGroup)) + "  >  " + ui_text::T(pages[(std::max)(0, (std::min)(settingsPage, 15))]);
         int hr = dlgHeader(ui_text::T("Settings"), where.c_str(), true);
         if (hr == 2) { openManual(); }
         if (hr == 1 || settingsCloseReq.exchange(false)) { ImGui::CloseCurrentPopup(); }
@@ -7802,11 +7853,16 @@ private:
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
         ImGui::BeginChild(CONCAT("##_inst_set_nav_", name), ImVec2(navW, 0), true);
         ImGui::PopStyleColor();
-        // spacing of the list: as much air as the height allows (15 keys, 4 headings,
-        // 3 gaps between the groups), closer on small screens
+        // spacing of the list: as much air as the height allows (16 keys, 5 headings,
+        // 4 gaps between the groups), closer on small screens; there the keys get lower too
         const int nGroups = (int)(sizeof(groups) / sizeof(groups[0]));
-        float navFix = nPages * ImGui::GetFrameHeight() * 1.3f + nGroups * ImGui::GetTextLineHeight();
         int navGaps = nPages + nGroups - 1 + 3 * (nGroups - 1);
+        float navKeyH = ImGui::GetFrameHeight() * 1.3f;
+        {
+            float room = ImGui::GetContentRegionAvail().y - nGroups * ImGui::GetTextLineHeight() - navGaps * 1.0f * style::uiScale;
+            navKeyH = (std::clamp)((std::floor)(room / nPages), ImGui::GetFrameHeight(), navKeyH);
+        }
+        float navFix = nPages * navKeyH + nGroups * ImGui::GetTextLineHeight();
         float navSp = (std::clamp)((std::floor)((ImGui::GetContentRegionAvail().y - navFix) / navGaps), 1.0f * style::uiScale, 5.0f * style::uiScale);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, navSp));
         for (int oi = 0; oi < nPages; oi++) {
@@ -7816,7 +7872,7 @@ private:
                 if (oi > 0) { ImGui::Dummy(ImVec2(0.0f, 2.0f * navSp)); }
                 ImGui::TextDisabled("%s", ui_text::T(g.caps));
             }
-            if (dlgNavKey(ui_text::T(pages[i]), std::string("_inst_setp_") + std::to_string(i) + name, settingsPage == i)) { settingsPage = i; }
+            if (dlgNavKey(ui_text::T(pages[i]), std::string("_inst_setp_") + std::to_string(i) + name, settingsPage == i, navKeyH)) { settingsPage = i; }
         }
         ImGui::PopStyleVar();
         ImGui::EndChild();
@@ -7824,7 +7880,7 @@ private:
         ImGui::BeginChild(CONCAT("##_inst_set_body_", name), ImVec2(0, 0), true);
         // line spacing per page: generous where the page has room, closer where it
         // would not fit (small screens); measured on the previous frame
-        const int spPage = (std::max)(0, (std::min)(settingsPage, 14));
+        const int spPage = (std::max)(0, (std::min)(settingsPage, 15));
         const float spMax = 8.0f * style::uiScale, spMin = 1.0f * style::uiScale;
         float spY = setSpacing[spPage] > 0.0f ? setSpacing[spPage] : spMax;
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, spY));
@@ -7938,15 +7994,7 @@ private:
         case 10:
             {
                 // standard on the VFO frequency: TETRA or M17; also the key of the status bar
-                instHeader(ui_text::T("Standard"), ImGui::GetContentRegionAvail().x);
-                {
-                    static const char* stips[2] = { nullptr, nullptr };
-                    stips[0] = ui_text::T("TETRA (EN 300 392 / EN 300 396): cell and direct mode.");
-                    stips[1] = ui_text::T("M17 (M17 Protocol Specification 2.2.0): 4FSK voice and data, Codec 2.");
-                    std::string sitems = std::string("TETRA") + '\0' + "M17" + '\0';
-                    int rs = radioStd;
-                    if (tw::Segmented(CONCAT("_inst_radiostd_", name), &rs, sitems.c_str(), stips)) { setRadioStd(rs); }
-                }
+                drawRadioStdSelector();
                 ImGui::Spacing();
                 // trunked mode (TMO) and / or direct mode (DMO, EN 300 396); also the TETRA key of the status bar
                 instHeader(ui_text::T("Operating mode"), ImGui::GetContentRegionAvail().x);
@@ -7966,6 +8014,7 @@ private:
             drawNetsyms(w);
             break;
         case 11: drawModulesPage(); break;
+        case 15: drawM17Settings(); break;
         default: break;
         }
         {
@@ -10662,6 +10711,8 @@ private:
     m17::EyeData m17Eye;                // eye diagram / histogram shown (copy of the receiver's)
     uint64_t m17EyeSerial = 0;
     int radioStd = 0;         // standard on the VFO frequency: 0 TETRA, 1 M17
+    bool m17Voice = true;     // M17: play the speech (Codec 2)
+    int m17Can = -1;          // M17: play only this channel access number (-1: all)
     int dmoMode = 0;          // operating mode of the decoder: 0 Auto (TMO and DMO), 1 TMO only, 2 DMO
     // DM transmitter under test (EN 300 396-2 6.4.3.2, 6.4.6): power class 4, 4L, 5 or 5L
     // (other limits), transmit power at the antenna for the -36 dBm rule
@@ -10797,7 +10848,7 @@ private:
     std::string instWorstText;
     bool settingsOpen = false;
     int settingsPage = 0;
-    float setSpacing[15] = {};   // line spacing per settings page (0: not measured yet)
+    float setSpacing[16] = {};   // line spacing per settings page (0: not measured yet)
     // main area of Monitor / Measure: 0 the view, 1 cell details, 2 events (softkeys)
     int instPage = 0;
     int cellSubPage = 0;     // cell details: 0 cell, 1 cell parameters, 2 network broadcast, 3 CRC (narrow)
