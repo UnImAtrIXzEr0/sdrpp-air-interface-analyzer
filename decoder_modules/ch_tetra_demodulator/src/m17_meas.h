@@ -15,6 +15,15 @@
 // Calibration tone (1.3): repeating +3 +3 -3 -3 (or +1 +1 -1 -1) gives a 1.2 kHz tone
 // of 3394 Hz (1131 Hz) peak deviation +-5 %, measured with a frequency demodulator
 // (ToneMeter, from the ToneBlock results of m17_rx.h).
+// Transmit filter (1.3): the response of the transmitter from the symbols to its
+// frequency, identified by least squares on the wideband discriminator output (pulse
+// of 161 taps = +-8 symbols at 48 kS/s, 10 polyphase parts with a constant each)
+// over the frames measured; normalised to 0 Hz and compared with the ideal RRC
+// (alpha 0.5): at most 0.5 dB off from 0 to 2.4 kHz, at least 40 dB down from 4.8 kHz
+// (evaluated up to 10 kHz). The noise of the estimate follows from the residual;
+// a stopband within 10 dB of it is limited by the receiver.
+// Course over the transmission: carrier and FSK error of every frame, and the carrier
+// of the first 200 ms against the rest (from 1 s on) as the settling after keying.
 // Frequencies and the symbol rate are measured against the clock of the SDR.
 // No SDR++ dependencies, unit-testable.
 #include <algorithm>
@@ -22,6 +31,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <vector>
 #include "m17_phy.h"
 #include "m17_rx.h"
 
@@ -32,6 +42,40 @@ namespace m17 {
     constexpr double RATE_TOL_PPM = 100.0;                         // 1.5
     constexpr double TONE_OUTER_HZ = 2400.0 * 1.41421356237, TONE_INNER_HZ = 800.0 * 1.41421356237;   // 1.3
     constexpr int RATE_MIN_FRAMES = 25;                            // 1 s of frames for a symbol rate
+    constexpr double FILT_PASS_DB = 0.5, FILT_PASS_HZ = 2400.0;      // 1.3
+    constexpr double FILT_STOP_DB = -40.0, FILT_STOP_HZ = 4800.0;    // 1.3
+    constexpr double FILT_EVAL_MAX_HZ = 10000.0;                   // stopband evaluated up to
+    constexpr double SETTLE_HEAD_S = 0.2, SETTLE_TAIL_S = 1.0;     // settling: first 200 ms against the rest from 1 s
+
+    // ideal RRC (alpha 0.5, 4800 symbols/s), magnitude normalised to 0 Hz
+    inline double rrcIdeal(double f) {
+        const double a = 0.5, T = 1.0 / 4800.0, f1 = (1.0 - a) / (2.0 * T), f2 = (1.0 + a) / (2.0 * T);
+        f = std::fabs(f);
+        if (f <= f1) { return 1.0; }
+        if (f >= f2) { return 0.0; }
+        return std::sqrt(0.5 * (1.0 + std::cos(M_PI * T / a * (f - f1))));
+    }
+
+    // transmit filter response (1.3)
+    struct FilterResp {
+        static constexpr int PTS = 121;   // 0 .. 12 kHz
+        static constexpr double DF = 100.0;
+        bool valid = false;
+        int frames = 0;
+        float magDb[PTS] = {};        // measured, against 0 Hz
+        double noiseDb = 0.0;         // noise of the estimate against 0 Hz
+        double passDevDb = 0.0;       // largest deviation from the ideal RRC, 0 .. 2.4 kHz
+        double passAtHz = 0.0;
+        double stopDb = 0.0;          // highest response 4.8 .. 10 kHz
+        double stopAtHz = 0.0;
+        bool stopLimited = true;      // noise within 10 dB of -40 dB
+    };
+    // one frame of the course over the transmission
+    struct TracePoint {
+        float t = 0.0f;               // s from the first frame measured
+        float carrierHz = 0.0f;
+        float fskErrPct = 0.0f;
+    };
 
     // results of a transmission (kept with it in the log)
     struct MeasResult {
@@ -48,6 +92,11 @@ namespace m17 {
         double ratePpm = 0.0;         // symbol rate against 4800 symbols/s
         double rateSdPpm = 0.0;       // standard error of the estimate
         double rateSpanS = 0.0;       // time over which it was measured
+        FilterResp filt;              // transmit filter (1.3)
+        std::vector<TracePoint> trace;// course (at most TRACE_MAX frames)
+        bool settleValid = false;
+        double settleHz = 0.0;        // carrier first 200 ms minus carrier from 1 s on
+        static constexpr int TRACE_MAX = 3000;   // 2 min
         bool valid() const { return nFrames > 0; }
     };
 
@@ -74,6 +123,9 @@ namespace m17 {
             tn = 0;
             tx0 = txMax = 0.0; tsx = tsy = tsxx = tsxy = tsyy = 0.0;
             eye.clear();
+            for (auto& ph : fp) { ph = Phase(); }
+            filtFrames = 0;
+            hSum = hHead = 0.0; hN = hHeadN = 0;
         }
         const MeasResult& result() const { return r; }
         const EyeData& eyeData() const { return eye; }
@@ -115,12 +167,14 @@ namespace m17 {
             if (!(a > 100.0)) { return; }
 
             // levels against the carrier of the frame (the carrier may drift over a transmission)
+            double errFrame = 0.0;
             for (int q = 0; q < FRAME_SYMS; q++) {
                 double vc = v[q] - d;
                 int li = levelIndex(ideal[q]);
                 ls[li] += vc; lss[li] += vc * vc; ln[li]++;
                 double e = vc - a * ideal[q];
                 errSq += e * e;
+                errFrame += e * e;
                 // histogram of the symbol centres
                 int b = (int)std::floor((vc - EyeData::HMIN) / EyeData::HBIN);
                 if (b >= 0 && b < EyeData::BINS) { eye.hist[b]++; }
@@ -137,6 +191,21 @@ namespace m17 {
                 eye.nTr = (std::min)(eye.nTr + 1, EyeData::TRACES);
             }
             eye.serial++;
+
+            // transmit filter: wideband discriminator at the refined timing, carrier of the frame removed
+            addFilter(f, ideal, frac, d);
+            // course
+            if (r.nFrames == 0) { t0 = pos; }
+            double tp = (pos - t0) / Receiver::FS;
+            if ((int)r.trace.size() < MeasResult::TRACE_MAX) {
+                TracePoint p;
+                p.t = (float)tp;
+                p.carrierHz = (float)d;
+                p.fskErrPct = (float)(100.0 * std::sqrt(errFrame / FRAME_SYMS) / (3.0 * a));
+                r.trace.push_back(p);
+            }
+            if (tp < SETTLE_HEAD_S) { hHead += d; hHeadN++; }
+            else if (tp >= SETTLE_TAIL_S) { hSum += d; hN++; }
 
             carrSum += d;
             carrSq += d * d;
@@ -158,6 +227,117 @@ namespace m17 {
         }
 
     private:
+        // polyphase part p of the pulse: taps t = p + 10 j, j = -8 .. 8 (p = 0) or -8 .. 7,
+        // plus a constant; normal equations over all frames
+        static constexpr int JMIN = -8, NJ_MAX = 17, NU_MAX = NJ_MAX + 1;
+        struct Phase {
+            double G[NU_MAX][NU_MAX] = {};
+            double b[NU_MAX] = {};
+            double yy = 0.0;
+            long neq = 0;
+        };
+        static int nTaps(int p) { return p == 0 ? 17 : 16; }
+        void addFilter(const RxFrame& f, const int* ideal, double frac, double d) {
+            for (int p = 0; p < RX_SPS; p++) {
+                Phase& P = fp[p];
+                const int nj = nTaps(p), nu = nj + 1;
+                double x[NU_MAX];
+                for (int m = 8; m < FRAME_SYMS - 8; m++) {
+                    double pos = (double)((RAW_PAD + m) * RX_SPS + p) + frac;
+                    double z = interp(f.raw, pos) - d;
+                    for (int j = 0; j < nj; j++) { x[j] = ideal[m - (JMIN + j)]; }
+                    x[nj] = 1.0;
+                    for (int i = 0; i < nu; i++) {
+                        P.b[i] += x[i] * z;
+                        for (int k = 0; k <= i; k++) { P.G[i][k] += x[i] * x[k]; }
+                    }
+                    P.yy += z * z;
+                    P.neq++;
+                }
+            }
+            filtFrames++;
+        }
+        // Cholesky solution of G x = rhs (lower triangle of G filled); false if not positive definite
+        static bool cholSolve(const double G[NU_MAX][NU_MAX], int nu, double L[NU_MAX][NU_MAX], bool factor, const double* rhs, double* x) {
+            if (factor) {
+                for (int i = 0; i < nu; i++) {
+                    for (int k = 0; k <= i; k++) {
+                        double s = G[i][k];
+                        for (int j = 0; j < k; j++) { s -= L[i][j] * L[k][j]; }
+                        if (i == k) {
+                            if (s <= 1e-9) { return false; }
+                            L[i][i] = std::sqrt(s);
+                        }
+                        else { L[i][k] = s / L[k][k]; }
+                    }
+                }
+            }
+            double z[NU_MAX];
+            for (int i = 0; i < nu; i++) {
+                double s = rhs[i];
+                for (int j = 0; j < i; j++) { s -= L[i][j] * z[j]; }
+                z[i] = s / L[i][i];
+            }
+            for (int i = nu - 1; i >= 0; i--) {
+                double s = z[i];
+                for (int j = i + 1; j < nu; j++) { s -= L[j][i] * x[j]; }
+                x[i] = s / L[i][i];
+            }
+            return true;
+        }
+        void solveFilter() {
+            FilterResp& fr = r.filt;
+            if (filtFrames < 1) { return; }
+            double h[161] = {};
+            double varH = 0.0;
+            for (int p = 0; p < RX_SPS; p++) {
+                const Phase& P = fp[p];
+                const int nj = nTaps(p), nu = nj + 1;
+                double L[NU_MAX][NU_MAX] = {}, xs[NU_MAX];
+                if (!cholSolve(P.G, nu, L, true, P.b, xs)) { return; }
+                double res = P.yy;
+                for (int i = 0; i < nu; i++) { res -= xs[i] * P.b[i]; }
+                double s2 = (std::max)(0.0, res / (double)(std::max)(1L, P.neq - nu));
+                for (int j = 0; j < nj; j++) {
+                    int t = p + 10 * (JMIN + j);
+                    h[t + 80] = xs[j];
+                    double e[NU_MAX] = {}, col[NU_MAX];
+                    e[j] = 1.0;
+                    cholSolve(P.G, nu, L, false, e, col);
+                    varH += s2 * col[j];
+                }
+            }
+            double h0 = 0.0;
+            for (int t = 0; t < 161; t++) { h0 += h[t]; }
+            if (!(std::fabs(h0) > 1e-6)) { return; }
+            fr.valid = true;
+            fr.frames = filtFrames;
+            fr.noiseDb = 20.0 * std::log10((std::max)(1e-12, std::sqrt(varH) / std::fabs(h0)));
+            fr.passDevDb = 0.0;
+            fr.stopDb = -300.0;
+            for (int i = 0; i < FilterResp::PTS; i++) {
+                double f = i * FilterResp::DF, re = 0.0, im = 0.0;
+                for (int t = 0; t < 161; t++) {
+                    double w = 2.0 * M_PI * f * (double)(t - 80) / Receiver::FS;
+                    re += h[t] * std::cos(w);
+                    im -= h[t] * std::sin(w);
+                }
+                // the discriminator averages over one sample: response sinc(f / 48 kHz), removed
+                double xs = M_PI * f / Receiver::FS;
+                double mag = std::sqrt(re * re + im * im) / std::fabs(h0) / (xs > 0.0 ? std::sin(xs) / xs : 1.0);
+                fr.magDb[i] = (float)(20.0 * std::log10((std::max)(1e-9, mag)));
+                if (f <= FILT_PASS_HZ + 1.0) {
+                    double dev = fr.magDb[i] - 20.0 * std::log10(rrcIdeal(f));
+                    if (std::fabs(dev) > std::fabs(fr.passDevDb)) { fr.passDevDb = dev; fr.passAtHz = f; }
+                }
+                if (f >= FILT_STOP_HZ - 1.0 && f <= FILT_EVAL_MAX_HZ + 1.0 && fr.magDb[i] > fr.stopDb) {
+                    fr.stopDb = fr.magDb[i];
+                    fr.stopAtHz = f;
+                }
+            }
+            fr.stopLimited = fr.noiseDb > FILT_STOP_DB - 10.0;
+        }
+
         // cubic (4 point Lagrange) interpolation of the wave at x (1 <= x <= WAVE_LEN - 3)
         static double interp(const float* w, double x) {
             int i = (int)std::floor(x);
@@ -176,6 +356,10 @@ namespace m17 {
             r.devOuter = (ln[0] > 0 && ln[3] > 0) ? 0.5 * (r.level[3] - r.level[0]) : 0.0;
             r.devInner = (ln[1] > 0 && ln[2] > 0) ? 0.5 * (r.level[2] - r.level[1]) : 0.0;
             r.carrierHz = carrSum / r.nFrames;
+            r.settleValid = hHeadN > 0 && hN > 0;
+            r.settleHz = r.settleValid ? hHead / hHeadN - hSum / hN : 0.0;
+            // transmit filter: solved every 5th frame (and the first ones)
+            if (filtFrames <= 5 || filtFrames % 5 == 0) { solveFilter(); }
             r.carrierSdHz = std::sqrt((std::max)(0.0, carrSq / r.nFrames - r.carrierHz * r.carrierHz));
             double rms = std::sqrt(errSq / (double)r.nSym);
             r.fskErrPct = r.devOuter > 0 ? 100.0 * rms / r.devOuter : 0.0;
@@ -202,6 +386,10 @@ namespace m17 {
         long tn = 0;
         double tx0 = 0.0, txMax = 0.0, tsx = 0.0, tsy = 0.0, tsxx = 0.0, tsxy = 0.0, tsyy = 0.0;
         EyeData eye;
+        Phase fp[RX_SPS];
+        int filtFrames = 0;
+        double t0 = 0.0, hSum = 0.0, hHead = 0.0;
+        int hN = 0, hHeadN = 0;
     };
 
     // calibration tone (1.3) from consecutive ToneBlocks: amplitude, carrier and the

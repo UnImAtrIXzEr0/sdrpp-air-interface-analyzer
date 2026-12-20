@@ -22,10 +22,15 @@
 #include <functional>
 #include <vector>
 #include "m17_phy.h"
+#include "m17_rf.h"
 
 namespace m17 {
     constexpr int RX_SPS = 10;                                   // samples per symbol at 48 kS/s
     constexpr int WAVE_LEN = (FRAME_SYMS + 1) * RX_SPS + 1;      // RRC output over a frame +-1 symbol
+    constexpr int RAW_PAD = 9;                                   // symbols before / after the frame in raw[]
+    constexpr int RAW_LEN = (FRAME_SYMS + 2 * RAW_PAD) * RX_SPS; // wideband discriminator over a frame +-9 symbols
+    constexpr int RRC_DELAY = 81;                                // samples (163 taps: RRC + discriminator correction)
+    constexpr int PRE_SYMS_TOL = 4;                              // preamble symbols at keying the receive filter cannot read
 
     struct RxFrame {
         FrameType type = FT_NONE;
@@ -40,6 +45,17 @@ namespace m17 {
         // RRC output in Hz from one symbol before the sync burst to one symbol after the
         // payload: symbol q of the frame (0..7 sync, 8..191 payload) is at wave[(q + 1) * RX_SPS]
         float wave[WAVE_LEN];
+        // wideband discriminator output (no RRC; for the transmit filter, 1.3): symbol q
+        // of the frame is centred at raw[(RAW_PAD + q) * RX_SPS]
+        float raw[RAW_LEN];
+        // preamble before an LSF or BERT sync burst found while not locked (1.4.1, 2.4):
+        // alternating outer symbols counted back from the burst; -1: not looked at
+        int preSyms = -1;
+        bool preLastOk = false;   // last preamble symbol opposite to the first sync symbol
+        float preDevHz = 0.0f;    // peak deviation of the preamble symbols (nominal 2400 Hz)
+        float preCarrierHz = 0.0f;
+        // FT_EOT: symbols of the end of transmission marker found in a row (1.4.5: 192)
+        int eotSyms = 0;
     };
 
     // 1.2 kHz calibration tone (1.3: repeating symbols +3 +3 -3 -3 or +1 +1 -1 -1) in a
@@ -58,17 +74,38 @@ namespace m17 {
         static constexpr double FS = 48000.0;
         static constexpr int SPS = RX_SPS;
         static constexpr int TONE_BLOCK = 2400;   // 50 ms, 60 periods of 1.2 kHz
+        static constexpr int EOT_SYMS = 192;      // 1.4.5
+        // input sample (144 kS/s, RfMeter) of RRC output sample k: RRC delay 81, channel
+        // filters centred 72 input samples back, decimation output after 3 inputs
+        static int64_t inputIndex(double k) { return (int64_t)std::llround(3.0 * (k - RRC_DELAY) + 2.0 - 72.0); }
 
         Receiver() {
-            // channel filter at 144 kS/s before the decimation by 3: flat to 6.5 kHz
-            // (2.4 kHz deviation + half the 4FSK bandwidth + 1 kHz carrier tolerance),
-            // down from 12 kHz
-            chTaps = lowpass(73, 9000.0 / FS_IN, 7.0);
+            // channel filter at 144 kS/s before the decimation by 3: flat to about 8.3 kHz
+            // (2.4 kHz deviation + the 4FSK sidebands + 1 kHz carrier tolerance; a narrower
+            // filter cuts the second sidebands of the preamble and reads its deviation
+            // low), down from 12.7 kHz
+            chTaps = lowpass(145, 10500.0 / FS_IN, 7.0);
+            // wideband channel filter for the transmit filter measurement (1.3, up to 10 kHz
+            // of the baseband): flat to about 12.8 kHz, down from 17 kHz
+            wideTaps = lowpass(145, 15000.0 / FS_IN, 7.0);
             // receive RRC over 16 symbols (the specification asks for at least 8, 1.3): the
             // measurement of the deviation is defined after an ideal RRC; 8 symbols read
             // about 0.2 % low
             rrcTaps = rrc(161, 0.5, SPS);
-            chHist.assign(chTaps.size() - 1, std::complex<float>(0, 0));
+            // the discriminator (phase step over one sample) averages the frequency over a
+            // sample: response sinc(f / 48 kHz), -0.41 % at 2.4 kHz. Compensated with
+            // [-1/24, 1 + 1/12, -1/24] (1 + w^2/24 against 1 - w^2/24) in the RRC: 163 taps
+            {
+                const double c = 1.0 / 24.0;
+                std::vector<float> t(rrcTaps.size() + 2, 0.0f);
+                for (size_t k = 0; k < rrcTaps.size(); k++) {
+                    t[k] += (float)(-c * rrcTaps[k]);
+                    t[k + 1] += (float)((1.0 + 2.0 * c) * rrcTaps[k]);
+                    t[k + 2] += (float)(-c * rrcTaps[k]);
+                }
+                rrcTaps.swap(t);
+            }
+            chHist.assign(wideTaps.size() - 1, std::complex<float>(0, 0));
             // gain of the receive RRC at 1.2 kHz (the edge of its flat part): the calibration
             // tone is measured in front of it (1.3), so its amplitude is divided by this
             double re = 0.0, im = 0.0;
@@ -85,10 +122,18 @@ namespace m17 {
         }
         void setCallback(std::function<void(const RxFrame&)> cb) { onFrame = std::move(cb); }
         void setToneCallback(std::function<void(const ToneBlock&)> cb) { onTone = std::move(cb); }
+        // switching off of a finished transmission analysed (RfMeter::requestOff, tag)
+        void setRfCallback(std::function<void(uint64_t, const RfResult&)> cb) { onRf = std::move(cb); }
+        RfMeter& rf() { return rfm; }
         void reset() {
             std::fill(chHist.begin(), chHist.end(), std::complex<float>(0, 0));
             ph = 0;
-            prev = std::complex<float>(0, 0);
+            prev = prevW = std::complex<float>(0, 0);
+            rfm.reset();
+            yw.assign(BUF, 0.0f);
+            eotPending = false;
+            idleNext = 0;
+            lastTxK = 0;
             rrcHist.assign(rrcTaps.size(), 0.0f);
             rrcPos = 0;
             y.assign(BUF, 0.0f);
@@ -100,36 +145,48 @@ namespace m17 {
             missed = 0;
             lastSearch = 0;
         }
-        // the caller ends a transmission (stream end / decode failure)
-        void unlock() { locked = false; lockType = FT_NONE; }
+        // the caller ends a transmission (stream end bit, last packet frame): the end of
+        // transmission marker is looked for one frame after the last frame
+        void unlock() {
+            locked = false;
+            lockType = FT_NONE;
+            startEot(lastK + (uint64_t)FRAME_SYMS * SPS);
+        }
         // the caller confirms a decoded frame: the next burst is expected one frame later
         void confirm(const RxFrame& f, FrameType next) {
             locked = true;
             lockType = next;
             expect = f.sample + (uint64_t)FRAME_SYMS * SPS;
             missed = 0;
+            lastTxK = f.sample;
         }
         bool isLocked() const { return locked; }
         int missedFrames() const { return missed; }
         uint64_t samples() const { return n; }
 
         void process(const std::complex<float>* in, int count) {
+            rfm.push(in, count);
             for (int i = 0; i < count; i++) {
-                // channel filter + decimation by 3
+                // channel filters (both centred on the same sample) + decimation by 3
                 chHist.push_back(in[i]);
                 if (++ph < 3) { continue; }
                 ph = 0;
-                std::complex<float> acc(0, 0);
-                const size_t L = chTaps.size();
-                const std::complex<float>* p = &chHist[chHist.size() - L];
+                std::complex<float> acc(0, 0), accW(0, 0);
+                const size_t L = chTaps.size(), LW = wideTaps.size();
+                const std::complex<float>* p = &chHist[chHist.size() - LW];
+                for (size_t t = 0; t < LW; t++) { accW += p[t] * wideTaps[t]; }
+                p += (LW - L) / 2;
                 for (size_t t = 0; t < L; t++) { acc += p[t] * chTaps[t]; }
-                chHist.erase(chHist.begin(), chHist.end() - (long)(L - 1));
-                sample48(acc);
+                chHist.erase(chHist.begin(), chHist.end() - (long)(LW - 1));
+                sample48(acc, accW);
             }
+            uint64_t tag;
+            RfResult rr;
+            if (rfm.poll(tag, rr) && onRf) { onRf(tag, rr); }
         }
 
     private:
-        static constexpr int BUF = 8192;   // ring buffer of RRC output (power of 2)
+        static constexpr int BUF = 16384;  // ring buffers of RRC / wideband output (power of 2, 341 ms)
 
         static std::vector<float> lowpass(int N, double fcNorm, double beta) {
             auto i0 = [](double x) {
@@ -175,10 +232,12 @@ namespace m17 {
         }
 
         // 48 kS/s: discriminator, RRC, sync search
-        void sample48(std::complex<float> x) {
+        void sample48(std::complex<float> x, std::complex<float> xw) {
             float p = std::norm(x);
             float fd = std::arg(x * std::conj(prev)) * (float)(FS / (2.0 * M_PI));
             prev = x;
+            yw[n & (BUF - 1)] = std::arg(xw * std::conj(prevW)) * (float)(FS / (2.0 * M_PI));
+            prevW = xw;
             rrcHist[rrcPos] = fd;
             rrcPos = (rrcPos + 1) % rrcHist.size();
             float acc = 0.0f;
@@ -190,7 +249,14 @@ namespace m17 {
             if (n < (uint64_t)(rrcTaps.size() + 8 * SPS)) { return; }
             const uint64_t cur = n - 1;   // newest RRC output; its group delay is irrelevant to frame sync
             // calibration tone (no frames): every 50 ms while no transmission is locked
-            if (!locked && pend.empty() && onTone && n % TONE_BLOCK == 0) { toneCheck(); }
+            if (!locked && pend.empty() && !eotPending && onTone && n % TONE_BLOCK == 0) { toneCheck(); }
+            // end of transmission marker complete
+            if (eotPending && cur >= eotAt + (uint64_t)(EOT_SYMS - 8) * SPS + 5) { checkEot(); }
+            // receiver noise between transmissions (RfMeter), every 250 ms
+            if (!locked && pend.empty() && !eotPending && n >= idleNext) {
+                idleNext = n + (uint64_t)(FS / 4);
+                if (cur > lastTxK + (uint64_t)FS) { rfm.idle(); }
+            }
 
             // frames whose payload is complete; unlocked, several candidates may be open at
             // once (a sync-like pattern in the payload must not hide the real burst after it)
@@ -214,16 +280,12 @@ namespace m17 {
                     Fit ft2 = fit(k, w);
                     if (ft2.r > best) { best = ft2.r; bi = k; bf = ft2; }
                 }
-                // end of transmission marker at the expected position
+                // end of transmission marker at the expected position: counted when complete
                 Fit eot = fit(expect, EOT_WORD);
                 if (eot.r > 0.9f && eot.r > best && eot.a > 0.0f) {
-                    RxFrame fr;
-                    fr.type = FT_EOT;
-                    fr.sample = expect;
-                    fr.corr = eot.r;
                     locked = false;
                     lockType = FT_NONE;
-                    if (onFrame) { onFrame(fr); }
+                    startEot(expect);
                     return;
                 }
                 if (best >= 0.6f && bf.a > 300.0f && bf.a < 1500.0f) {
@@ -318,6 +380,16 @@ namespace m17 {
                 fr.sym[i] = (v - fr.freqHz) / fr.devPerUnit;
             }
             for (int m = 0; m < WAVE_LEN; m++) { fr.wave[m] = y[(k - 8 * SPS + (uint64_t)m) & (BUF - 1)]; }
+            const uint64_t rawBase = k - 7 * SPS - RRC_DELAY - RAW_PAD * SPS;
+            for (int m = 0; m < RAW_LEN; m++) { fr.raw[m] = yw[(rawBase + (uint64_t)m) & (BUF - 1)]; }
+            fr.preSyms = -1;
+            fr.preLastOk = false;
+            fr.preDevHz = fr.preCarrierHz = 0.0f;
+            fr.eotSyms = 0;
+            if (!pf.locked && (pf.type == FT_LSF || pf.type == FT_BERT)) { preamble(fr, pf.type == FT_LSF ? SYNC_LSF : SYNC_BERT); }
+            lastK = k;
+            lastA = pf.fit.a;
+            lastD = pf.fit.d;
             for (uint64_t j = k - 7 * SPS; j <= k + (uint64_t)PAYLOAD_SYMS * SPS; j++) { sp += pw[j & (BUF - 1)]; }
             sp /= (double)(FRAME_SYMS * SPS);
             fr.levelDbfs = sp > 0 ? (float)(10.0 * std::log10(sp)) : -200.0f;
@@ -332,6 +404,104 @@ namespace m17 {
                 locked = true;
                 expect = k + (uint64_t)FRAME_SYMS * SPS;
             }
+        }
+
+        // cubic interpolation of the RRC output at the (fractional) sample x
+        float yAt(double x) const {
+            int64_t i = (int64_t)std::floor(x);
+            double t = x - (double)i;
+            double y0 = y[(uint64_t)(i - 1) & (BUF - 1)], y1 = y[(uint64_t)i & (BUF - 1)];
+            double y2 = y[(uint64_t)(i + 1) & (BUF - 1)], y3 = y[(uint64_t)(i + 2) & (BUF - 1)];
+            return (float)(y1 + t * (0.5 * (y2 - y0) + t * (y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3 + t * (1.5 * (y1 - y2) + 0.5 * (y3 - y0)))));
+        }
+        // preamble (1.4.1): alternating outer symbols right before the sync burst, counted
+        // back from it; its last symbol must be opposite to the first sync symbol, which
+        // gives the pattern of Table 2.3 (LSF +3 -3, BERT -3 +3)
+        void preamble(RxFrame& fr, uint16_t sync) {
+            const uint64_t s0 = fr.sample - 7 * SPS;     // first sync symbol
+            const float a = fr.devPerUnit, d = fr.freqHz;
+            if (!(a > 0.0f)) { return; }
+            const int maxSyms = (int)((BUF - (n - 1 - s0) - 4 * SPS) / SPS);
+            const int first = wordSymbols(sync)[0] > 0 ? 1 : -1;   // sign of the first sync symbol
+            int cnt = 0, prevSign = 0;
+            for (int i = 1; i <= maxSyms; i++) {
+                float v = (y[(s0 - (uint64_t)i * SPS) & (BUF - 1)] - d) / a;
+                int sg = v > 0.0f ? 1 : -1;
+                if (std::fabs(v) < 2.0f || std::fabs(v) > 4.0f) { break; }
+                if (i == 1) { fr.preLastOk = sg == -first; }
+                else if (sg == prevSign) { break; }
+                prevSign = sg;
+                cnt++;
+            }
+            fr.preSyms = cnt;
+            // deviation of the last (up to 192) preamble symbols at their refined centres
+            // the oldest 8 symbols left out: the receive filter still sees the time before keying
+            int m = (std::min)(cnt - 8, EOT_SYMS) & ~1;
+            if (m < 16) { return; }
+            int sg1 = fr.preLastOk ? -first : (y[(s0 - SPS) & (BUF - 1)] > d ? 1 : -1);
+            double c[3] = { 0, 0, 0 }, dm = 0.0;
+            for (int i = 1; i <= m; i++) { dm += y[(s0 - (uint64_t)i * SPS) & (BUF - 1)]; }
+            dm /= m;
+            for (int k = -1; k <= 1; k++) {
+                for (int i = 1; i <= m; i++) {
+                    int sg = (i & 1) ? sg1 : -sg1;
+                    c[k + 1] += sg * (y[(s0 - (uint64_t)i * SPS + (uint64_t)(int64_t)k) & (BUF - 1)] - dm);
+                }
+            }
+            double den = c[0] - 2.0 * c[1] + c[2];
+            double frac = den < 0.0 ? std::clamp(0.5 * (c[0] - c[2]) / den, -0.5, 0.5) : 0.0;
+            double sum = 0.0, sd = 0.0;
+            for (int i = 1; i <= m; i++) {
+                int sg = (i & 1) ? sg1 : -sg1;
+                float v = yAt((double)(s0 - (uint64_t)i * SPS) + frac);
+                sum += sg * v;
+                sd += v;
+            }
+            fr.preCarrierHz = (float)(sd / m);
+            fr.preDevHz = (float)(sum / m - 0.0);
+        }
+        // end of transmission marker (1.4.5): 192 symbols of 0x555D repeated, the first
+        // burst ending at sample k (one frame after the last frame)
+        void startEot(uint64_t k) {
+            eotPending = true;
+            eotAt = k;
+            eotA = lastA;
+            eotD = lastD;
+        }
+        void checkEot() {
+            eotPending = false;
+            const std::array<int, 8> pat = wordSymbols(EOT_WORD);
+            if (!(eotA > 0.0f)) { return; }
+            // timing: +-4 samples around the expected position
+            int bestOff = 0;
+            double best = -1e30;
+            for (int off = -4; off <= 4; off++) {
+                double c = 0.0;
+                for (int i = 0; i < 32; i++) {
+                    uint64_t j = eotAt - 7 * SPS + (uint64_t)(i * SPS) + (uint64_t)(int64_t)off;
+                    c += pat[i % 8] * (y[j & (BUF - 1)] - eotD);
+                }
+                if (c > best) { best = c; bestOff = off; }
+            }
+            // blocks of 8 symbols in a row with at most one wrong symbol
+            int syms = 0;
+            for (int b = 0; b < EOT_SYMS / 8; b++) {
+                int ok = 0;
+                for (int i = 0; i < 8; i++) {
+                    uint64_t j = eotAt - 7 * SPS + (uint64_t)((b * 8 + i) * SPS) + (uint64_t)(int64_t)bestOff;
+                    float v = (y[j & (BUF - 1)] - eotD) / eotA;
+                    if ((v > 0.0f) == (pat[i] > 0) && std::fabs(v) > 1.5f) { ok++; }
+                }
+                if (ok < 7) { break; }
+                syms += 8;
+            }
+            RxFrame& fr = frame;
+            fr.type = FT_EOT;
+            fr.sample = eotAt;
+            fr.locked = false;
+            fr.eotSyms = syms;
+            fr.preSyms = -1;
+            if (onFrame) { onFrame(fr); }
         }
 
         // least squares fit of a 1.2 kHz tone + constant over the last TONE_BLOCK samples
@@ -360,16 +530,16 @@ namespace m17 {
             onTone(tb);
         }
 
-        std::vector<float> chTaps, rrcTaps;
+        std::vector<float> chTaps, wideTaps, rrcTaps;
         float rrcGain1200 = 1.0f;
         float toneCos[40], toneSin[40];
         std::function<void(const ToneBlock&)> onTone;
         std::vector<std::complex<float>> chHist;
         int ph = 0;
-        std::complex<float> prev;
+        std::complex<float> prev, prevW;
         std::vector<float> rrcHist;
         size_t rrcPos = 0;
-        std::vector<float> y, pw;
+        std::vector<float> y, pw, yw;
         uint64_t n = 0;
         std::deque<Pending> pend;
         RxFrame frame;
@@ -383,5 +553,14 @@ namespace m17 {
         Fit candFit;
         bool candLsfPair = true;
         std::function<void(const RxFrame&)> onFrame;
+        std::function<void(uint64_t, const RfResult&)> onRf;
+        RfMeter rfm;
+        uint64_t lastK = 0;           // sync position of the last frame given to the caller
+        float lastA = 0.0f, lastD = 0.0f;
+        bool eotPending = false;
+        uint64_t eotAt = 0;
+        float eotA = 0.0f, eotD = 0.0f;
+        uint64_t idleNext = 0;
+        uint64_t lastTxK = 0;         // last frame confirmed by the caller
     };
 }

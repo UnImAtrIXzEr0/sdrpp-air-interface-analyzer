@@ -167,6 +167,15 @@ private:
         link.setEvents([&](const m17::Transmission& t, int kind) {
             std::lock_guard<std::mutex> lck(resMtx);
             time_t now = time(nullptr);
+            if (kind == m17::Link::EV_LATE) {
+                // results of a finished transmission that come later (end of transmission
+                // marker, switching off): into its log entry
+                for (auto it = snap.log.rbegin(); it != snap.log.rend(); ++it) {
+                    if (it->tx.id == t.id) { it->tx = t; break; }
+                }
+                if (snap.hasCur && snap.cur.id == t.id && !snap.cur.active) { snap.cur = t; }
+                return;
+            }
             if (kind == m17::Link::EV_START) { snap.curStart = now; }
             snap.cur = t;
             snap.hasCur = true;
@@ -198,6 +207,7 @@ private:
             snap.toneT = time(nullptr);
         });
         rx.setCallback([&](const m17::RxFrame& f) { link.onFrame(f, rx); });
+        rx.setRfCallback([&](uint64_t id, const m17::RfResult& r) { link.onRf(id, r); });
         std::vector<std::complex<float>> x;
         while (true) {
             {

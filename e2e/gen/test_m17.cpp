@@ -3,7 +3,9 @@
 // vectors, Golay generator rows, interleaver, address example), then a synthetic
 // 4FSK channel at 144 kS/s with several transmissions: voice 3200 bit/s with META
 // text, AES encrypted voice (not played), voice+data (Codec 2 1600), a late join
-// from the LICH without LSF frame, lost frames, end marker, carrier offset and noise.
+// from the LICH without LSF frame, lost frames, end marker, carrier offset and noise;
+// then preamble, end marker, transmit filter, course and the EN 300 113 reference
+// values (adjacent channel power of M17 itself checked independently with an FFT).
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -29,8 +31,9 @@ struct Tx {
     std::vector<float> rrc;
     std::vector<float> sym;          // symbol stream (0 = no signal)
     std::vector<bool> on;            // carrier on for this symbol
-    Tx() {
-        const int N = 8 * SPS + 1, m = N / 2;
+    double rampMs = 0.0;             // raised cosine ramp of the carrier on / off (0: switched hard)
+    explicit Tx(int spanSyms = 8) {
+        const int N = spanSyms * SPS + 1, m = N / 2;
         const double a = 0.5;
         double sum = 0;
         rrc.resize(N);
@@ -88,6 +91,22 @@ struct Tx {
         for (size_t i = 0; i < sym.size(); i++) {
             imp[i * SPS] = sym[i] * (float)SPS;
             for (int k = 0; k < SPS; k++) { env[i * SPS + k] = on[i] ? 1.0f : 0.0f; }
+        }
+        if (rampMs > 0.0) {
+            // ramps inside the carrier-on runs
+            const int R = (int)(rampMs * 144.0);
+            int i = 0;
+            while (i < n) {
+                if (env[i] == 0.0f) { i++; continue; }
+                int j = i;
+                while (j < n && env[j] != 0.0f) { j++; }
+                for (int k = 0; k < R && i + k < j; k++) {
+                    float w = (float)(0.5 - 0.5 * std::cos(M_PI * (k + 0.5) / R));
+                    env[i + k] = (std::min)(env[i + k], w);
+                    env[j - 1 - k] = (std::min)(env[j - 1 - k], w);
+                }
+                i = j;
+            }
         }
         std::vector<std::complex<float>> x(n);
         double ph = 0;
@@ -381,6 +400,99 @@ int main() {
         r2.setCallback([&](const m17::RxFrame& f) { l2.onFrame(f, r2); });
         r2.process(y.data(), (int)y.size());
         CHECK(ev == 0, "noise: no transmission (%d)", ev);
+    }
+    // ---- preamble (1.4.1), end marker (1.4.5), transmit filter (1.3), course, EN 300 113 reference ----
+    {
+        // run one channel; results by transmission id, with the ones that come later
+        auto runAll = [](std::vector<std::complex<float>>& y, std::vector<m17::Transmission>& out) {
+            m17::Receiver r;
+            m17::Link l;
+            l.setEvents([&](const m17::Transmission& t, int k) {
+                if (k == m17::Link::EV_END) { out.push_back(t); }
+                if (k == m17::Link::EV_LATE) { for (auto& o : out) { if (o.id == t.id) { o = t; } } }
+            });
+            r.setCallback([&](const m17::RxFrame& f) { l.onFrame(f, r); });
+            r.setRfCallback([&](uint64_t id, const m17::RfResult& rr) { l.onRf(id, rr); });
+            for (size_t i = 0; i < y.size(); i += 4096) { r.process(y.data() + i, (int)std::min<size_t>(4096, y.size() - i)); }
+            l.reset();
+        };
+        uint8_t lE[30], noMeta2[14] = {};
+        makeLsf(lE, "TEST5", "ECHO", (uint16_t)(1 | (2 << 1)), noMeta2);
+        auto voice = [&](Tx& t, int nf) {
+            t.lsfFrame(lE);
+            for (int i = 0; i < nf; i++) { uint8_t p[16] = { 0xE0, (uint8_t)i }; t.streamFrame(lE, i % 6, (uint16_t)(i | (i == nf - 1 ? 0x8000 : 0)), p); }
+        };
+        // E: correct, RRC over 16 symbols, ramps of 5 ms; F: BERT preamble before an LSF, 100 symbols, no end marker
+        Tx t6(16);
+        t6.rampMs = 5.0;
+        t6.gap(7200);                  // 1.5 s of noise: receiver noise measured
+        t6.preamble(true);
+        voice(t6, 60);
+        t6.eot();
+        t6.gap(4800);
+        {
+            std::vector<int> p;
+            for (int i = 0; i < 100; i++) { p.push_back((i & 1) ? +3 : -3); }   // ends with +3 = first LSF sync symbol
+            t6.add(p);
+        }
+        voice(t6, 30);
+        t6.gap(4800);
+        auto y6 = t6.render(800.0, 150.0, 90.0, 21);
+        std::vector<m17::Transmission> d6;
+        runAll(y6, d6);
+        CHECK(d6.size() == 2, "E/F: 2 transmissions (%d)", (int)d6.size());
+        if (d6.size() == 2) {
+            const m17::Transmission& e = d6[0];
+            const m17::Transmission& f = d6[1];
+            CHECK(e.preValid && e.preSyms >= 192 - m17::PRE_SYMS_TOL && e.preSyms <= 192 && e.preLastOk, "E: preamble %d symbols, last symbol opposite to the sync burst (1.4.1)", e.preSyms);
+            CHECK(std::fabs(e.preDevHz - 2400.0) < 24.0, "E: preamble deviation %.1f Hz (2400)", e.preDevHz);
+            CHECK(e.eotChecked && e.eotSyms == 192, "E: end marker %d symbols (192, 1.4.5)", e.eotSyms);
+            CHECK(f.preValid && f.preSyms >= 100 - m17::PRE_SYMS_TOL && f.preSyms <= 100 && !f.preLastOk, "F: preamble %d symbols, wrong pattern", f.preSyms);
+            CHECK(f.eotChecked && f.eotSyms == 0, "F: no end marker (%d)", f.eotSyms);
+            const m17::FilterResp& h = e.meas.filt;
+            CHECK(h.valid && std::fabs(h.passDevDb) < 0.2, "E: transmit filter %.2f dB from the ideal RRC at %.0f Hz (1.3: 0.5 dB)", h.passDevDb, h.passAtHz);
+            CHECK(!h.stopLimited && h.stopDb < -40.0, "E: stopband %.1f dB at %.0f Hz, noise of the estimate %.1f dB", h.stopDb, h.stopAtHz, h.noiseDb);
+            CHECK((int)e.meas.trace.size() == 61 && std::fabs(e.meas.trace[30].carrierHz - 150.0) < 5.0, "E: course of 61 frames, carrier %.1f Hz", e.meas.trace.empty() ? 0.0 : e.meas.trace[30].carrierHz);
+            CHECK(e.meas.settleValid && std::fabs(e.meas.settleHz) < 3.0, "E: settling %.1f Hz (0)", e.meas.settleHz);
+            const m17::RfResult& rf = e.rf;
+            CHECK(rf.frames == 61 && rf.floorValid, "E: adjacent channel power over %d frames, receiver noise measured", rf.frames);
+            printf("   E: ACP %.1f / %.1f / %.1f / %.1f dBc, floor %.1f / %.1f dBc, switching on %.1f / %.1f, off %.1f / %.1f dBc (floor %.1f)\n",
+                   rf.acpDbc[0], rf.acpDbc[1], rf.acpDbc[2], rf.acpDbc[3], rf.floorDbc[1], rf.floorDbc[2], rf.onDbc[0], rf.onDbc[1], rf.offDbc[0], rf.offDbc[1], rf.transFloorDbc);
+            // M17 itself (4FSK +-2400 Hz, RRC alpha 0.5): about -49.5 dBc in the adjacent
+            // channel through the annex C filter (independent FFT check of the same signal)
+            CHECK(std::fabs(rf.acpAdj() + 49.5) < 1.5 && rf.acpAlt() < -80.0, "E: adjacent %.1f (-49.5), alternate %.1f dBc", rf.acpAdj(), rf.acpAlt());
+            CHECK(rf.onValid && rf.offValid && rf.modPeakValid && rf.trans() < rf.modPeakDbc + 3.0, "E: transients with 5 ms ramps %.1f dBc, peaks of the modulation alone %.1f dBc", rf.trans(), rf.modPeakDbc);
+            CHECK(f.rf.onValid && f.rf.offValid, "F: switching on and off found");
+        }
+        // G: the same switched hard (no ramp): transients well above
+        Tx t7(16);
+        t7.gap(7200);
+        t7.preamble(true);
+        voice(t7, 30);
+        t7.eot();
+        t7.gap(4800);
+        auto y7 = t7.render(800.0, 150.0, 90.0, 22);
+        std::vector<m17::Transmission> d7;
+        runAll(y7, d7);
+        if (d7.size() == 1 && d6.size() == 2) {
+            CHECK(d7[0].rf.transValid() && d7[0].rf.trans() > d6[0].rf.trans() + 10.0, "G: switched hard %.1f dBc against %.1f with ramps", d7[0].rf.trans(), d6[0].rf.trans());
+        }
+        else { CHECK(false, "G: one transmission (%d)", (int)d7.size()); }
+        // H: RRC over 8 symbols only (truncated): stopband above -40 dB
+        Tx t8(4);
+        t8.gap(300);
+        t8.preamble(true);
+        voice(t8, 50);
+        t8.eot();
+        t8.gap(300);
+        auto y8 = t8.render(800.0, 0.0, 45.0, 23);
+        std::vector<m17::Transmission> d8;
+        runAll(y8, d8);
+        if (!d8.empty()) {
+            const m17::FilterResp& h = d8[0].meas.filt;
+            CHECK(h.valid && h.stopDb > -40.0 && !h.stopLimited, "H: RRC over 4 symbols: stopband %.1f dB at %.0f Hz (fails 1.3)", h.stopDb, h.stopAtHz);
+        }
+        else { CHECK(false, "H: one transmission"); }
     }
     printf("%s\n", fails ? "M17 test FAILED" : "M17 test passed");
     return fails ? 1 : 0;

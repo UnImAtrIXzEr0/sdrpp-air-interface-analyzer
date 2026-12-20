@@ -62,6 +62,15 @@ namespace m17 {
         int nMeas = 0;
         double startT = 0.0, endT = 0.0;   // seconds of input
         MeasResult meas;              // transmitter measurements (m17_meas.h)
+        // preamble (1.4.1, 2.4): only for a transmission received from its start
+        bool preValid = false;
+        int preSyms = 0;              // alternating outer symbols (at least 192 = 40 ms)
+        bool preLastOk = false;       // last symbol opposite to the first sync symbol (Table 2.3)
+        double preDevHz = 0.0;        // peak deviation of the preamble symbols (2400 Hz +-5 %)
+        // end of transmission marker (1.4.5): looked for after the last frame
+        bool eotChecked = false;
+        int eotSyms = 0;              // symbols found in a row (192 complete, 0 missing)
+        RfResult rf;                  // adjacent channel power and transients (m17_rf.h)
         bool bert = false;            // BERT mode (2.10)
         bool bertSynced = false;      // PRBS9 receiver synchronised (G.2.1)
         long bertBits = 0, bertErrors = 0;   // counted after the FEC (G.2.2)
@@ -79,7 +88,9 @@ namespace m17 {
         // payload == nullptr: a lost frame (substitute audio for 40 ms)
         using VoiceFn = std::function<void(const uint8_t* payload, int rate)>;
         using EventFn = std::function<void(const Transmission&, int kind)>;   // 0 start, 1 update, 2 end
-        enum { EV_START = 0, EV_UPDATE = 1, EV_END = 2 };
+        // EV_LATE: a finished transmission got results afterwards (end of transmission
+        // marker, switching off); identified by its id
+        enum { EV_START = 0, EV_UPDATE = 1, EV_END = 2, EV_LATE = 3 };
 
         void setVoice(VoiceFn f) { voice = std::move(f); }
         void setEvents(EventFn f) { events = std::move(f); }
@@ -95,6 +106,7 @@ namespace m17 {
         // one frame from the receiver; returns the frame type that is expected next
         // (for Receiver::confirm) or FT_NONE if the frame is not accepted
         FrameType onFrame(const RxFrame& f, Receiver& rx) {
+            rxp = &rx;
             double t = (double)f.sample / Receiver::FS;
             switch (f.type) {
             case FT_LSF: {
@@ -103,6 +115,7 @@ namespace m17 {
                 lsfOk++;
                 if (tx.active) { endTx(4); }   // a new LSF ends the stream (2.8)
                 beginTx(r.lsf, false, t);
+                startedBy(f);
                 addMeas(f);
                 tx.bitErrors += r.bitErrors;
                 tx.bitsTotal += 368;
@@ -190,6 +203,7 @@ namespace m17 {
                     if (tx.active) { endTx(4); }
                     Lsf none;
                     beginTx(none, false, t);
+                    startedBy(f);
                     tx.bert = true;
                 }
                 lastStreamT = t;
@@ -258,8 +272,20 @@ namespace m17 {
                 return FT_NONE;
             }
             case FT_EOT:
-                eots++;
-                if (tx.active) { tx.eotSeen = true; endTx(2); }
+                if (f.eotSyms > 0) { eots++; }
+                if (tx.active) {
+                    tx.eotChecked = true;
+                    tx.eotSyms = f.eotSyms;
+                    tx.eotSeen = f.eotSyms > 0;
+                    endTx(2);
+                }
+                else if (done.id != 0 && !done.eotChecked && t - done.endT < 0.2) {
+                    // after the last frame (end bit / last packet frame)
+                    done.eotChecked = true;
+                    done.eotSyms = f.eotSyms;
+                    done.eotSeen = f.eotSyms > 0;
+                    if (events) { events(done, EV_LATE); }
+                }
                 return FT_NONE;
             case FT_NONE:
             default:
@@ -274,6 +300,11 @@ namespace m17 {
                 }
                 return FT_NONE;
             }
+        }
+
+        // switching off of a finished transmission analysed (Receiver::setRfCallback)
+        void onRf(uint64_t id, const RfResult& res) {
+            if (done.id == id) { done.rf = res; if (events) { events(done, EV_LATE); } }
         }
 
     private:
@@ -296,8 +327,19 @@ namespace m17 {
             prbs = Prbs9();
             pktBuf.clear();
             pktNext = 0;
+            lastSym = 0;
             if (!fromLich) { setLsf(l); }
+            if (rxp) { rxp->rf().beginTx(tx.id); }
             if (events) { events(tx, EV_START); }
+        }
+        // a transmission received from its start (LSF or BERT frame after the preamble)
+        void startedBy(const RxFrame& f) {
+            if (f.preSyms < 0) { return; }
+            tx.preValid = true;
+            tx.preSyms = f.preSyms;
+            tx.preLastOk = f.preLastOk;
+            tx.preDevHz = f.preDevHz;
+            if (rxp) { rxp->rf().requestOn(Receiver::inputIndex((double)f.sample - 7.0 * RX_SPS - (double)f.preSyms * RX_SPS)); }
         }
         void setLsf(const Lsf& l) {
             bool first = !tx.lsfValid;
@@ -371,6 +413,12 @@ namespace m17 {
             for (int i = 0; i < PAYLOAD_SYMS; i++) { ideal[8 + i] = ps[i]; }
             meter.addFrame(f, ideal);
             tx.meas = meter.result();
+            // adjacent channel power over the frame (input samples of its 192 symbols)
+            if (rxp) {
+                double s0 = (double)f.sample - 7.0 * RX_SPS;
+                rxp->rf().steady(Receiver::inputIndex(s0), Receiver::inputIndex(s0 + (FRAME_SYMS - 1) * RX_SPS), f.freqHz);
+                tx.rf = rxp->rf().result();
+            }
         }
         void finishPacket() {
             const int n = (int)pktBuf.size();
@@ -391,15 +439,21 @@ namespace m17 {
             tx.levelSum += f.levelDbfs;
             tx.nMeas++;
             tx.endT = (double)f.sample / Receiver::FS;
+            lastSym = f.sample + (uint64_t)PAYLOAD_SYMS * RX_SPS;
         }
         void endTx(int reason) {
             if (!tx.active) { return; }
             tx.active = false;
             tx.endReason = reason;
+            if (rxp && lastSym > 0) { rxp->rf().requestOff(Receiver::inputIndex((double)lastSym)); }
+            done = tx;
             if (events) { events(tx, EV_END); }
         }
 
         Transmission tx;
+        Transmission done;            // the last finished one (results that come later)
+        Receiver* rxp = nullptr;
+        uint64_t lastSym = 0;         // last symbol of the last frame measured (48 kS/s)
         TextAssembler text;
         Meter meter;
         Prbs9 prbs;
