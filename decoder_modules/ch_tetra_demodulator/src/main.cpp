@@ -6008,20 +6008,20 @@ private:
                                                    "the M17 specification). Course in the view 4FSK modulation."));
             }
         }
-        // EN 300 113 V2.2.1, 12.5 kHz, reference only
+        // EN 300 113 V3.1.1, 12.5 kHz, reference only
         const m17::RfResult& rf = t.rf;
         if (rf.frames > 0) {
             measSection(ui_text::T("EN 300 113 (reference)"));
-            double acpLim = m17::EN113_ACP_DBC, trLim = m17::EN113_TRANS_DBC;
+            double acpLim = fsk4::EN113_ACP_DBC, trLim = fsk4::EN113_TRANS_DBC;
             if (m17PowerKnown) {
-                acpLim = (std::max)(acpLim, m17::EN113_ACP_DBM - (double)m17PowerDbm);
-                trLim = (std::max)(trLim, m17::EN113_TRANS_DBM - (double)m17PowerDbm);
+                acpLim = (std::max)(acpLim, fsk4::EN113_ACP_DBM - (double)m17PowerDbm);
+                trLim = (std::max)(trLim, fsk4::EN113_TRANS_DBM - (double)m17PowerDbm);
             }
             char lim[48];
             const double adj = rf.acpAdj(), alt = rf.acpAlt();
             const double fl = rf.floorValid ? (std::max)((std::max)(rf.floorDbc[1], rf.floorDbc[2]), (std::max)(rf.floorDbc[0], rf.floorDbc[3])) : 0.0;
-            bool lim1 = rf.floorValid && (adj < rf.floorDbc[1] + m17::EN113_LIMITED_DB || adj < rf.floorDbc[2] + m17::EN113_LIMITED_DB) && adj <= acpLim;
-            bool lim2 = rf.floorValid && alt < (std::max)(rf.floorDbc[0], rf.floorDbc[3]) + m17::EN113_LIMITED_DB && alt <= acpLim;
+            bool lim1 = rf.floorValid && (adj < rf.floorDbc[1] + fsk4::EN113_LIMITED_DB || adj < rf.floorDbc[2] + fsk4::EN113_LIMITED_DB) && adj <= acpLim;
+            bool lim2 = rf.floorValid && alt < (std::max)(rf.floorDbc[0], rf.floorDbc[3]) + fsk4::EN113_LIMITED_DB && alt <= acpLim;
             int st = !rf.floorValid ? ST_NONE : (adj > acpLim || alt > acpLim) ? ST_BAD : (lim1 || lim2) ? ST_NONE : ST_OK;
             if (!rf.floorValid) { snprintf(lim, sizeof(lim), "%s", ui_text::T("no noise value")); }
             else if (lim1 || lim2) { snprintf(lim, sizeof(lim), "%.0f / %s", acpLim, ui_text::T("receiver")); }
@@ -6039,7 +6039,7 @@ private:
             }
             if (rf.transValid()) {
                 const double tr = rf.trans();
-                bool limT = rf.floorValid && tr < rf.transFloorDbc + m17::EN113_LIMITED_PEAK_DB && tr <= trLim;
+                bool limT = rf.floorValid && tr < rf.transFloorDbc + fsk4::EN113_LIMITED_PEAK_DB && tr <= trLim;
                 int st2 = !rf.floorValid ? ST_NONE : tr > trLim ? ST_BAD : limT ? ST_NONE : ST_OK;
                 snprintf(lim, sizeof(lim), "%.0f dBc", trLim);
                 measRow("Transients 7.9", st2, limT ? ui_text::T("receiver") : lim, "%.1f dBc", tr);

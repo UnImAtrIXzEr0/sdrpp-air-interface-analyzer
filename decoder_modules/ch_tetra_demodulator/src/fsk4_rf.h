@@ -1,8 +1,9 @@
 #pragma once
-// M17 transmitter on RF, measured as ETSI EN 300 113 V2.2.1 does for a 12.5 kHz
-// channel (land mobile, constant envelope angle modulation). M17 2.2.0 sets no
-// limits for this; amateur radio equipment is not subject to EN 300 113, so the
-// program rates against it as a reference only ("Bezug EN 300 113"):
+// 4FSK transmitters (M17, DMR) on RF, measured as ETSI EN 300 113 V3.1.1 does for a
+// 12.5 kHz channel (land mobile, constant envelope angle modulation). DMR refers to this
+// standard (TS 102 361-1 10.1.0); M17 2.2.0 sets no limits for this. Amateur radio
+// equipment is not subject to EN 300 113, so the program rates against it as a reference
+// only ("Bezug EN 300 113"):
 //  - adjacent and alternate channel power (7.4): rms power through the filter of
 //    annex C (-6 dB at +-4.25 kHz, table C.1) centred +-12.5 / +-25 kHz from the
 //    nominal frequency (-6 dB points at 8.25 / 20.75 kHz, table 3), against the 0 dB
@@ -23,7 +24,7 @@
 #include <functional>
 #include <vector>
 
-namespace m17 {
+namespace fsk4 {
     constexpr double EN113_SPACING_HZ = 12500.0;      // channel separation
     constexpr double EN113_ACP_DBC = -60.0;           // 7.4.3
     constexpr double EN113_ACP_DBM = -37.0;           // 0.2 uW
@@ -42,7 +43,7 @@ namespace m17 {
         bool onValid = false, offValid = false;
         double onDbc[2] = { 0, 0 }, offDbc[2] = { 0, 0 };   // peak at -12.5 / +12.5 kHz
         double transFloorDbc = 0.0;   // mean noise at +-12.5 kHz against the 0 dB response
-        // M17 keys with modulation (preamble), so the window around switching holds peaks
+        // M17 and DMR key with modulation, so the window around switching holds peaks
         // of the modulation too: their peak in steady frames, for comparison
         bool modPeakValid = false;
         double modPeakDbc = 0.0;

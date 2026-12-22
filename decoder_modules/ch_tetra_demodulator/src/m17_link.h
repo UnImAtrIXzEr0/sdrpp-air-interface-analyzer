@@ -70,7 +70,7 @@ namespace m17 {
         // end of transmission marker (1.4.5): looked for after the last frame
         bool eotChecked = false;
         int eotSyms = 0;              // symbols found in a row (192 complete, 0 missing)
-        RfResult rf;                  // adjacent channel power and transients (m17_rf.h)
+        RfResult rf;                  // adjacent channel power and transients (fsk4_rf.h)
         bool bert = false;            // BERT mode (2.10)
         bool bertSynced = false;      // PRBS9 receiver synchronised (G.2.1)
         long bertBits = 0, bertErrors = 0;   // counted after the FEC (G.2.2)
