@@ -152,7 +152,7 @@ namespace fm {
     }
 
     // ---- results ----
-    struct TracePoint { float t = 0.0f, fMin = 0.0f, fMax = 0.0f, sub = 0.0f; };   // Hz against the VFO
+    struct TracePoint { float t = 0.0f, fMin = 0.0f, fMax = 0.0f, mean = 0.0f, car = 0.0f; };   // Hz against the VFO; car: carrier at that time
 
     struct Spectrum {                       // of the discriminator output, peak deviation per line
         static constexpr int N = 16384;
@@ -184,12 +184,15 @@ namespace fm {
         double carrierHz = 0.0;
         double carrierSec = 0.0;
         double meanHz = 0.0;                // mean frequency with modulation (indicative)
-        // peak deviation, signalling included, against carrierRef()
-        bool peakValid = false;
-        double fMax = 0.0, fMin = 0.0;      // Hz against the VFO, only blocks with enough C/N
         double carrierRef() const { return carrierValid ? carrierHz : meanHz; }
-        double devPos() const { return fMax - carrierRef(); }
-        double devNeg() const { return carrierRef() - fMin; }
+        // peak deviation, signalling included, against the carrier at that time (mean over
+        // 1 s): a carrier drifting after switching on is no modulation. Only blocks with
+        // enough C/N.
+        bool peakValid = false;
+        double devUp = 0.0, devDown = 0.0;  // Hz against the mean frequency
+        double dcsOffHz = 0.0;              // DCS: middle of the two levels minus mean of the code word
+        double devPos() const { return devUp - dcsOffHz; }
+        double devNeg() const { return devDown + dcsOffHz; }
         double devPeak() const { return (std::max)(devPos(), devNeg()); }
         // CTCSS
         bool ctcssValid = false;
@@ -440,6 +443,8 @@ namespace fm {
             powSum = noiseSum = fSum = carrSum = 0.0;
             carrN = 0;
             residMin = humMin = 1e9;
+            devUp0 = devDown0 = -1e9;
+            peakOk.clear();
             cand = Sub();
             toneRun = Tone();
             toneN = 0;
@@ -474,11 +479,6 @@ namespace fm {
             for (float v : b.af) { mn = (std::min)(mn, (double)v); mx = (std::max)(mx, (double)v); sum += v; }
             fSum += sum / BLK;
             if (!tx.dcsValid) { tx.meanHz = fSum / n; }
-            if (db(b.cnr) >= PEAK_CNR_DB) {
-                if (!tx.peakValid) { tx.fMax = mx; tx.fMin = mn; tx.peakValid = true; }
-                tx.fMax = (std::max)(tx.fMax, mx);
-                tx.fMin = (std::min)(tx.fMin, mn);
-            }
             // frequency noise of the discriminator up to W: sigma^2 = W^3 / 3 * N0 / C
             const double n0c = 1.0 / (std::max)(std::pow(10.0, tx.cnrDb / 10.0), 1e-3) / noiseBw;
             tx.noisePeakHz = 4.0 * std::sqrt(AF_NW * AF_NW * AF_NW / 3.0 * n0c);
@@ -489,8 +489,11 @@ namespace fm {
             tp.t = (float)(tx.endT - tx.startT);
             tp.fMin = (float)mn;
             tp.fMax = (float)mx;
-            tp.sub = (float)(sum / BLK);
+            tp.mean = (float)(sum / BLK);
             tx.trace.push_back(tp);
+            peakOk.push_back(db(b.cnr) >= PEAK_CNR_DB);
+            if (peakOk.size() > CAR_N) { peakOk.pop_front(); }
+            peakDeviation();
             if (tx.trace.size() > 3000) { tx.trace.erase(tx.trace.begin(), tx.trace.begin() + 500); }
             hist.push_back(std::move(b));
             while (hist.size() > 100) { hist.pop_front(); }
@@ -499,6 +502,30 @@ namespace fm {
             // 1 s every 0.5 s: CTCSS and DCS
             if (n % 25 == 0 && hist.size() >= 50) { signalling(); }
             if (n % 8 == 0) { event(EV_UPDATE); }
+        }
+        // carrier at the time of each block: straight line through the block means of the 1 s
+        // around it. The blocks of the last 0.5 s are preliminary (tx only, not devUp0).
+        void peakDeviation() {
+            const int n = (int)peakOk.size();
+            TracePoint* q = &tx.trace[tx.trace.size() - (size_t)n];
+            const double c = 0.5 * (n - 1);
+            double m = 0.0, sl = 0.0, sq = 0.0;
+            for (int i = 0; i < n; i++) { m += q[i].mean / n; sl += (i - c) * q[i].mean; sq += (i - c) * (i - c); }
+            sl = n >= 15 ? sl / sq : 0.0;
+            const bool full = n == (int)CAR_N;
+            const int last = full ? n / 2 : -1;            // final up to here
+            const int first = tx.blocks > n ? n / 2 : 0;   // the ones before are final already
+            tx.devUp = devUp0;
+            tx.devDown = devDown0;
+            for (int i = first; i < n; i++) {
+                q[i].car = (float)(m + sl * (i - c));
+                if (!peakOk[(size_t)i]) { continue; }
+                tx.peakValid = true;
+                const double u = q[i].fMax - q[i].car, d = q[i].car - q[i].fMin;
+                tx.devUp = (std::max)(tx.devUp, u);
+                tx.devDown = (std::max)(tx.devDown, d);
+                if (i <= last) { devUp0 = (std::max)(devUp0, u); devDown0 = (std::max)(devDown0, d); }
+            }
         }
         void addAcp(Transmission::Acp& a, size_t from, size_t to) {
             for (size_t i = from; i < to; i++) {
@@ -654,6 +681,7 @@ namespace fm {
                 tx.ctcssHz = bf;
                 tx.ctcssDev = ba;
                 tx.dcsValid = false;
+                tx.dcsOffHz = 0.0;
             }
             cand.ctcss = hit;
             cand.f = bf;
@@ -754,6 +782,9 @@ namespace fm {
                 tx.dcsRate = br;
                 tx.dcsDev = 0.5 * (sh - sl);
                 tx.meanHz = 0.5 * (sh + sl);   // carrier: middle of the two levels
+                double fm = 0.0;
+                for (double v : f.v) { fm += v / 23.0; }
+                tx.dcsOffHz = tx.meanHz - fm;
             }
             dcsCand = code;
             return true;
@@ -780,6 +811,9 @@ namespace fm {
         double powSum = 0.0, noiseSum = 0.0, fSum = 0.0, carrSum = 0.0;
         int carrN = 0;
         double residMin = 1e9, humMin = 1e9;
+        static constexpr size_t CAR_N = 51;     // blocks of the carrier line
+        std::deque<bool> peakOk;                // the last CAR_N blocks: C/N enough for the peak deviation
+        double devUp0 = -1e9, devDown0 = -1e9;  // final part of devUp, devDown
         Sub cand;
         int dcsCand = -1;
         Tone toneRun;

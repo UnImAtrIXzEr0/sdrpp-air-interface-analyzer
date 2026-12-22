@@ -115,6 +115,19 @@ int main() {
             CHECK(t.acp[2].adj() < -70 && t.acp[1].alt() < -70, "A: unmodulated %.1f, alternate %.1f dBc", t.acp[2].adj(), t.acp[1].alt());
         }
     }
+    // ---- A2: carrier drifting by 190 Hz after switching on, as seen with a real hand portable ----
+    {
+        auto drift = [](double t) { return 410.0 + 190.0 * std::exp(-t / 0.7); };
+        for (int m = 0; m < 2; m++) {
+            Channel c;
+            c.idle(0.5);
+            c.add(4.0, 0.1, [&](double t) { return drift(t) + (m ? tone(t, 67.0, 374.0) : 0.0); });
+            c.idle(0.5);
+            auto r = run(c, fm::R12_5);
+            const double want = m ? 374.0 : 0.0;
+            CHECK(r.size() == 1 && r[0].devPos() < want + 25 && r[0].devNeg() < want + 25 && r[0].devPos() > want - 5 && r[0].devNeg() > want - 5, "A2: drift of the carrier not in the deviation: +%.0f / -%.0f Hz (%.0f)", r.empty() ? 0 : r[0].devPos(), r.empty() ? 0 : r[0].devNeg(), want);
+        }
+    }
     // ---- B: 25 kHz: 1 kHz 3 kHz deviation with 2nd harmonic 3 % + CTCSS 88.7 Hz 600 Hz; 8 dB hotter speech ----
     {
         Channel c;

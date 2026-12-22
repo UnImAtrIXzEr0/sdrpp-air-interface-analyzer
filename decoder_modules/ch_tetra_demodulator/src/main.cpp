@@ -6456,8 +6456,8 @@ private:
         }
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(ui_text::T("Largest deviation from the carrier up and down, CTCSS / DCS and harmonics up to 6 kHz\n"
-                                         "included (EN 300 086 7.4, TS 103 236 6.8). The first and last 0.1 s of a\n"
-                                         "transmission are left out. Noise can add up to %.0f Hz here (C/N %.1f dB); marked as\n"
+                                         "included (EN 300 086 7.4, TS 103 236 6.8). Carrier: mean over 1 s, so that its drift\n"
+                                         "does not count. The first and last 0.1 s of a transmission are left out. Noise can add up to %.0f Hz here (C/N %.1f dB); marked as\n"
                                          "exceeded only beyond that. Judged as kept only with a test tone as in the standard\n"
                                          "(switch on the settings page FM receiver): speech does not reach the limiter."),
                               t.noisePeakHz, t.cnrDb);
@@ -6587,8 +6587,7 @@ private:
             // full scale 1.6 x limit, further when needed
             double fsHz = 1.6 * mp;
             const float tEnd = have && !t.trace.empty() ? t.trace.back().t : 0.0f;
-            const double c0 = have ? t.carrierRef() : 0.0;
-            if (have) { for (const auto& q : t.trace) { if (q.t > tEnd - T) { fsHz = (std::max)(fsHz, 1.05 * (std::max)(q.fMax - c0, c0 - q.fMin)); } } }
+            if (have) { for (const auto& q : t.trace) { if (q.t > tEnd - T) { fsHz = (std::max)(fsHz, 1.05 * (std::max)(q.fMax - q.car, q.car - q.fMin)); } } }
             fsHz = (std::min)(fsHz, 12000.0);
             auto yOf = [&](double hz) { return (float)(0.5 * (top + bot) - 0.5 * (bot - top) * std::clamp(hz / fsHz, -1.0, 1.0)); };
             text(x0, o.y + 0.2f * fs, p.text, ui_text::T("Deviation from the carrier (range of every 20 ms)"), 0.0f, 0.0f);
@@ -6611,6 +6610,7 @@ private:
                 for (const auto& q : t.trace) {
                     if (q.t <= tEnd - T) { continue; }
                     const float x = x1 - (x1 - x0) * (tEnd - q.t) / T;
+                    const float c0 = q.car + (float)t.dcsOffHz;   // carrier at that time
                     const bool over = (std::max)(q.fMax - c0, c0 - q.fMin) > mp + t.noisePeakHz;
                     dl->AddRectFilled(ImVec2(x - bw, yOf(q.fMax - c0)), ImVec2(x, yOf(q.fMin - c0) + 1.0f), over ? cBad : cVal);
                 }
