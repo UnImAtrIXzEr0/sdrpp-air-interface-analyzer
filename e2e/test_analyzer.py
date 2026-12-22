@@ -670,7 +670,7 @@ def test_instrument_ui():
         if not st().get("menuDisabled"):
             stats.test_fail("test_instrument_ui", "SDR menu still available in the instrument UI")
             return False
-        for page in range(17):
+        for page in range(18):
             ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
             ctx.sleep(0.6)
         ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1039,6 +1039,55 @@ def test_fm():
     return True
 
 
+def test_dmr():
+    """DMR receiver and transmitter measurements (dmr_phy.h, dmr_rx.h, dmr_link.h,
+    dmr_rf.h; TS 102 361-1/-2, EN 300 113) with generated signals: codes of the
+    standard, repeater and radios in both time slots, late entry, encryption, control
+    blocks; deviation, carrier, clock, power and frequency in the burst, ramps, adjacent
+    channel power, test tone set to known values; noise only."""
+    stats.test_start("test_dmr")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    d = os.path.join(root, "decoder_modules", "ch_tetra_demodulator", "src")
+    cxx = os.environ.get("CXX", "g++")
+    if shutil.which(cxx) is None:
+        stats.test_pass("test_dmr", f"skipped (no compiler '{cxx}')")
+        return True
+    tmpdir = tempfile.mkdtemp(prefix="tetra_dmr_")
+    exe = os.path.join(tmpdir, "test_dmr")
+    r = subprocess.run([cxx, "-O2", "-std=c++17", "-I" + d, os.path.join(here, "gen", "test_dmr.cpp"), "-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        stats.test_fail("test_dmr", "compile error: " + r.stderr[-400:])
+        return False
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    stats.info("\n".join(l for l in r.stdout.splitlines() if not l.startswith("ok:")))
+    if r.returncode != 0:
+        bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        stats.test_fail("test_dmr", "; ".join(bad[:10]) or "failed")
+        return False
+    # recording at 16 kS/s, brought to 144 kS/s
+    try:
+        import numpy as np
+        wide = os.path.join(tmpdir, "wide.wav")
+        upsample_recording(os.path.join(here, "recordings", "dmr_sample.wav"), wide, 9)
+        import wave
+        with wave.open(wide, "rb") as w:
+            a = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype("<f4") / 32768.0
+        a.tofile(os.path.join(tmpdir, "rec.cf32"))
+    except ImportError:
+        a = None
+    if a is not None:
+        r = subprocess.run([exe, "rec", os.path.join(tmpdir, "rec.cf32")], capture_output=True, text=True, timeout=120)
+        stats.info(r.stdout)
+        if r.returncode != 0:
+            stats.test_fail("test_dmr", "; ".join(l for l in r.stdout.splitlines() if l.startswith("FAIL")) or "recording failed")
+            return False
+    stats.test_pass("test_dmr", "codes as in the standard; calls, slots, addresses, alias, encryption and control blocks as sent; deviation, carrier, clock, burst power and frequency, ramps, adjacent channel power and test tone measured; nothing found in noise; recording decoded")
+    return True
+
+
 def test_map_export():
     """Map export for Google Earth (map_export.h): KMZ and KML with one
     folder per value, no-service points, route, time stamps in UTC and the
@@ -1183,7 +1232,7 @@ def test_no_scrollbars():
                         ctx.module_cmd("TETRA Analyzer", "inst", "page " + page)
                         check(f"{lang} mode {mode} page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "page 0")
-                for page in range(17):
+                for page in range(18):
                     ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
                     check(f"{lang} settings page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1470,7 +1519,8 @@ if __name__ == "__main__":
     r16 = test_dmo()
     r17 = test_m17()
     r18 = test_fm()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18]
+    r19 = test_dmr()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)

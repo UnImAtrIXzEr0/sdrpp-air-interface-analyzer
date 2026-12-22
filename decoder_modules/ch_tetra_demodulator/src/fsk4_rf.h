@@ -207,7 +207,7 @@ namespace fsk4 {
         }
         const RfResult& result() const { return r; }
 
-    private:
+    protected:
         struct Floor { double ch = 0.0, acp[4] = { 0, 0, 0, 0 }; };
         static double db(double p) { return p > 0.0 ? 10.0 * std::log10(p) : -300.0; }
         void tune(std::vector<cf>& h, double hz) {

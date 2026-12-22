@@ -8,6 +8,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <vector>
 
@@ -75,11 +76,17 @@ namespace fsk4 {
         int rrcSyms = 16;          // span of the receive RRC in symbols
         double chHz = 10500.0;     // -6 dB of the channel filter before the discriminator
         double wideHz = 15000.0;   // the same of the wideband discriminator (transmitter measurements)
+        // bursts (TDMA): the discriminator noise between them must not reach their first and
+        // last symbols through the RRC. Samples weaker than the strongest within +-gateLen
+        // samples by gateDb are replaced by the frequency last set with setGateHz(). 0: off
+        double gateDb = 0.0;
+        int gateLen = 0;
     };
 
     // 144 kS/s -> channel filters, decimation by 3, discriminators, RRC. Results in ring
     // buffers, index = sample number at 48 kS/s:
-    //   y   RRC output of the discriminator (Hz), late by rrcDelay() against fd, yw, pw
+    //   y   RRC output of the discriminator (Hz), late by rrcDelay() (+ the look ahead of the
+    //       gate) against fd, yw, pw
     //   yw  wideband discriminator (Hz), no RRC
     //   pw  power in the channel filter
     class FrontEnd {
@@ -106,9 +113,11 @@ namespace fsk4 {
             }
             rrcTaps.swap(t);
             chHist.assign(wideTaps.size() - 1, std::complex<float>(0, 0));
+            if (p.gateDb > 0.0 && p.gateLen > 0) { gateLen = p.gateLen; gateLin = (float)std::pow(10.0, -p.gateDb / 10.0); }
             resetFrontEnd();
         }
-        int rrcDelay() const { return (int)(rrcTaps.size() - 1) / 2; }
+        int rrcDelay() const { return (int)(rrcTaps.size() - 1) / 2 + gateLen; }
+        void setGateHz(double hz) { gateHz = (float)hz; }
         // input sample (144 kS/s) of RRC output sample k: RRC delay, channel filters centred
         // 72 input samples back, decimation output after 3 inputs
         int64_t inputIndexOf(double k) const { return (int64_t)std::llround(3.0 * (k - rrcDelay()) + 2.0 - 72.0); }
@@ -134,6 +143,10 @@ namespace fsk4 {
             y.assign(BUF, 0.0f);
             pw.assign(BUF, 0.0f);
             n = 0;
+            gateFd.assign(2 * gateLen + 1, 0.0f);
+            gatePw.assign(2 * gateLen + 1, 0.0f);
+            gateMax.clear();
+            gateHz = 0.0f;
         }
         // one input sample; true when a new sample at 48 kS/s (number n - 1) is there
         bool feed(std::complex<float> in) {
@@ -153,6 +166,7 @@ namespace fsk4 {
             prev = acc;
             yw[n & (BUF - 1)] = std::arg(accW * std::conj(prevW)) * (float)(FS / (2.0 * M_PI));
             prevW = accW;
+            if (gateLen > 0) { fd = gated(fd, std::norm(acc)); }
             rrcHist[rrcPos] = fd;
             rrcPos = (rrcPos + 1) % rrcHist.size();
             float s = 0.0f;
@@ -175,6 +189,23 @@ namespace fsk4 {
         uint64_t n = 0;
 
     private:
+        // sample n goes in, sample n - gateLen comes out, gated against the largest power of
+        // the samples n - 2 gateLen .. n (deque: indices with falling power)
+        float gated(float fd, float power) {
+            const uint64_t W = (uint64_t)(2 * gateLen + 1);
+            gateFd[n % W] = fd;
+            gatePw[n % W] = power;
+            while (!gateMax.empty() && gatePw[gateMax.back() % W] <= power) { gateMax.pop_back(); }
+            gateMax.push_back(n);
+            while (gateMax.front() + W <= n) { gateMax.pop_front(); }
+            if (n < (uint64_t)gateLen) { return gateHz; }
+            const uint64_t k = (n - (uint64_t)gateLen) % W;
+            return gatePw[k] < gateLin * gatePw[gateMax.front() % W] ? gateHz : gateFd[k];
+        }
+        int gateLen = 0;
+        float gateLin = 0.0f, gateHz = 0.0f;
+        std::vector<float> gateFd, gatePw;
+        std::deque<uint64_t> gateMax;
         std::vector<std::complex<float>> chHist;
         int ph = 0;
         std::complex<float> prev, prevW;

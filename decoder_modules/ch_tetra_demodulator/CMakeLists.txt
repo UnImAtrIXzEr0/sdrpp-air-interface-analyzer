@@ -248,6 +248,29 @@ target_include_directories(ch_tetra_demodulator PRIVATE "../../misc_modules/reco
 
 target_link_libraries(ch_tetra_demodulator PRIVATE etsi_codec)
 
+# mbelib for DMR speech: the target of ch_extravhf_decoder when that module is built,
+# otherwise the same version prepared the same way
+if (NOT TARGET mbe-static)
+    set(MBELIB_DIR ${CMAKE_BINARY_DIR}/mbelib)
+    if (NOT EXISTS ${MBELIB_DIR})
+        file(DOWNLOAD https://codeload.github.com/szechyjs/mbelib/tar.gz/9a04ed5c78176a9965f3d43f7aa1b1f5330e771f ${CMAKE_BINARY_DIR}/mbelib.tar.gz)
+        execute_process(COMMAND ${CMAKE_COMMAND} -E tar xfz mbelib.tar.gz WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+        file(GLOB MBELIB_CONTENT ${CMAKE_BINARY_DIR}/mbelib-9*)
+        file(RENAME ${MBELIB_CONTENT} ${MBELIB_DIR})
+        file(READ "${MBELIB_DIR}/CMakeLists.txt" MBELIB_CMAKE)
+        string(REGEX REPLACE "add_custom_target.uninstall" "add_custom_target(mbelib_uninstall" MBELIB_CMAKE "${MBELIB_CMAKE}")
+        string(REGEX REPLACE "OUTPUT_NAME mbe" "" MBELIB_CMAKE "${MBELIB_CMAKE}")
+        string(REGEX REPLACE " OFF" " ON" MBELIB_CMAKE "${MBELIB_CMAKE}")  # disable test
+        string(REPLACE "VERSION 2.6" "VERSION 3.5" MBELIB_CMAKE "${MBELIB_CMAKE}")
+        file(WRITE "${MBELIB_DIR}/CMakeLists.txt" "${MBELIB_CMAKE}")
+    endif ()
+    file(REMOVE ${MBELIB_DIR}/config.h)
+    add_subdirectory(${MBELIB_DIR} ${CMAKE_BINARY_DIR}/mbelib-build)
+    set_target_properties(mbe-static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif ()
+target_include_directories(ch_tetra_demodulator PRIVATE ${CMAKE_BINARY_DIR}/mbelib)
+target_link_libraries(ch_tetra_demodulator PRIVATE mbe-static)
+
 # main.cpp has more sections than the default COFF object allows (MSVC C1128)
 if (MSVC)
     target_compile_options(ch_tetra_demodulator PRIVATE /bigobj)
