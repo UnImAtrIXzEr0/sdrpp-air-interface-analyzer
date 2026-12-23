@@ -670,7 +670,7 @@ def test_instrument_ui():
         if not st().get("menuDisabled"):
             stats.test_fail("test_instrument_ui", "SDR menu still available in the instrument UI")
             return False
-        for page in range(18):
+        for page in range(19):
             ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
             ctx.sleep(0.6)
         ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1088,6 +1088,37 @@ def test_dmr():
     return True
 
 
+def test_ysf():
+    """C4FM (System Fusion) receiver and transmitter measurements (ysf_phy.h, ysf_rx.h,
+    ysf_link.h; Yaesu Amateur Radio Digital Standards 1.02, EN 300 113) with generated
+    signals: channel coding, all data types wide and narrow, call signs, speech frames,
+    late entry, fading; deviation, carrier, symbol rate, transmit filter, largest
+    deviation, adjacent channel power and switching set to known values; noise only."""
+    stats.test_start("test_ysf")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    d = os.path.join(root, "decoder_modules", "ch_tetra_demodulator", "src")
+    cxx = os.environ.get("CXX", "g++")
+    if shutil.which(cxx) is None:
+        stats.test_pass("test_ysf", f"skipped (no compiler '{cxx}')")
+        return True
+    exe = os.path.join(tempfile.mkdtemp(prefix="tetra_ysf_"), "test_ysf")
+    r = subprocess.run([cxx, "-O2", "-std=c++17", "-I" + d, os.path.join(here, "gen", "test_ysf.cpp"), "-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        stats.test_fail("test_ysf", "compile error: " + r.stderr[-400:])
+        return False
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
+    stats.info("\n".join(l for l in r.stdout.splitlines() if not l.startswith("ok:")))
+    if r.returncode != 0:
+        bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        stats.test_fail("test_ysf", "; ".join(bad[:10]) or "failed")
+        return False
+    stats.test_pass("test_ysf", "coding as sent by a radio; all data types, call signs and speech frames as sent; deviation, carrier, symbol rate, transmit filter, largest deviation, adjacent channel power and switching measured; nothing found in noise")
+    return True
+
+
 def test_map_export():
     """Map export for Google Earth (map_export.h): KMZ and KML with one
     folder per value, no-service points, route, time stamps in UTC and the
@@ -1232,7 +1263,7 @@ def test_no_scrollbars():
                         ctx.module_cmd("TETRA Analyzer", "inst", "page " + page)
                         check(f"{lang} mode {mode} page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "page 0")
-                for page in range(18):
+                for page in range(19):
                     ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
                     check(f"{lang} settings page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1520,7 +1551,8 @@ if __name__ == "__main__":
     r17 = test_m17()
     r18 = test_fm()
     r19 = test_dmr()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19]
+    r20 = test_ysf()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)
