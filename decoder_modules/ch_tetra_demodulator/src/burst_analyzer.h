@@ -322,7 +322,7 @@ public:
         }
         if (pgTrans) {
             if (inst) { floorPeak(); drawFloorLine(r, levelCal); }
-            if (st.transients) { drawModAcp(r, st, f); drawTransientPeak(r, st); drawTransients(id, width, r); }
+            if (st.transients) { drawTransientPeak(r, st); drawTransients(id, width, r, st, f); }
             else if (inst) { tw::TextDisabled("%s", ui_text::T("Ramp spectrum is off (softkey).")); }
             if (inst) { drawFloorHistory(id, width, pal, st, levelCal, changed); }
         }
@@ -436,16 +436,15 @@ private:
         tw::SameTextColored(val, "%+.1f Hz", u.freqMean); tw::SameTextDisabled("%s", ui_text::T("mean, std"));
         tw::SameTextColored(val, "%.1f Hz", u.freqStd); tw::SameTextDisabled("%s", ui_text::T(", max |df|"));
         tw::SameTextColored(val, "%.1f Hz", u.freqMaxAbs);
-        if (ref) { tw::SameTextDisabled("%s", ui_text::T("(includes the error of the base station)")); }
+        if (ref) { tw::SameTextDisabled("%s", ui_text::T("(BS error included)")); }
         else { tw::SameTextDisabled("%s", ui_text::T("(indicative: SDR internal reference)")); }
         if (fref.dlValid && fref.dlFreqHz > 1e6 && tapHz > 1e6) {
             double sdr = fref.dlErrHz * tapHz / fref.dlFreqHz;
             double worst = (std::max)(std::fabs(u.freqHi - sdr), std::fabs(u.freqLo - sdr));   // any burst
             tw::Text("%s", ui_text::T("  MS vs. BS:")); tw::SameTextColored(val, "%+.1f Hz", u.freqMean - sdr);
             tw::SameTextDisabled("%s", ui_text::T(", max |df|")); tw::SameTextColored(mark(worst <= 100.0), "%.1f Hz", worst);
-            tw::SameTextDisabled(ui_text::T("(+-100 Hz; downlink error %+.1f Hz removed)"), fref.dlErrHz);
+            tw::SameTextDisabled("%s", ui_text::T("(+-100 Hz)"));
         }
-        else { tw::TextDisabled("%s", ui_text::T("  MS vs. BS: needs the downlink of the cell in the SDR span (limit +-100 Hz).")); }
     }
 
     // time mask of TS 100 392-2 V3.10.1 6.4.5 (figure 6.3, table 6.8) on the
@@ -492,7 +491,8 @@ private:
         bool haveAfter = i3 < n - 1, haveBefore = i1 > 0;
         float fl = std::isnan(r.floorDbc) ? -200.0f : r.floorDbc;
         bool floorLimited = fl + 3.0f > lmin;
-        tw::Text("%s", ui_text::T("Time mask (TS 100 392-2 6.4.5):"));
+        // mobile station without a decoded burst: SN0 / SNmax are only estimated
+        tw::Text("%s", ui_text::T(st.station == 0 && !symTimed ? "Time mask (6.4.5, SN0 from the -3 dB points):" : "Time mask (TS 100 392-2 6.4.5):"));
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip(ui_text::T("Table 6.8 / figure 6.3: ramp-up within t1 = %d symbols before SN0, ramp-down\n"
                               "within t3 = %d symbols after SNmax (useful part t2 = %d symbols). During t1\n"
@@ -517,9 +517,6 @@ private:
         tw::SameTextDisabled("(Lmin %.0f dBc)", lmin);
         if (st.station == 0 && !st.msPowerKnown) {
             tw::TextDisabled("%s", ui_text::T("  Lmin -70 dBc: enter the transmit power (Time mask settings) for the -36 dBm rule."));
-        }
-        if (st.station == 0 && !symTimed) {
-            tw::TextDisabled("%s", ui_text::T("  No burst decoded: SN0 / SNmax estimated from the -3 dB points."));
         }
         if (floorLimited) {
             tw::TextDisabled(ui_text::T("  Measurement floor %.0f dBc is above Lmin: 'outside' can only be checked down to the floor."), fl);
@@ -721,49 +718,20 @@ private:
         }
     }
 
-    // adjacent channel power due to modulation of a mobile station (TS 100 394-1
-    // V4.1.1 7.1.3.2 tables 7.1 / 7.2, method 8.3): useful part of the bursts only
-    void drawModAcp(const TetraBurstResult& r, const TetraBurstSettings& st, double freqHz) {
-        if (st.station != 0) { return; }
-        tw::Text("%s", ui_text::T("Adjacent channel power, useful part (TS 100 394-1 8.3):"));
+    void drawTransients(const std::string& id, float width, const TetraBurstResult& r, const TetraBurstSettings& st, double freqHz) {
+        const bool open = ImGui::TreeNodeEx(ui_text::L("Ramp spectrum (switching transients)", "_ba_trn_" + id).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s", ui_text::T("Average power through the TETRA filter at +-25 / +-50 kHz from the nominal\n"
-                              "frequency, only between SN0 and SNmax of the decoded normal uplink bursts\n"
-                              "(the ramps are judged separately as switching transients), relative to the\n"
-                              "power of the same bursts, mean of the last 200 bursts.\n"
-                              "Limits (below 700 MHz): 25 kHz -60 dBc (power classes 4 and 4L: -55 dBc),\n"
-                              "50 kHz -70 dBc; above 700 MHz -55 / -65 dBc; never below -36 dBm (needs the\n"
-                              "transmit power).\n"
-                              "+-75 kHz is outside the analysed span. Grey: at the measurement floor.\n"
-                              "Orange at 25 kHz: only the limit of power classes 4 and 4L is met."));
+            ImGui::SetTooltip("%s", ui_text::T("Channel power (TETRA filter) in 1.8 ms windows, dBc\nrelative to the own channel in the middle of the burst."));
         }
-        if (r.acpN <= 0) { tw::TextDisabled("%s", ui_text::T("  needs decoded normal uplink bursts")); return; }
-        static const char* lbl[4] = { "  -50 kHz", " -25 kHz", " +25 kHz", " +50 kHz" };
-        static const int fl[4] = { 0, 1, 3, 4 };
-        const float rel = st.msPowerKnown ? -36.0f - st.msPowerDbm : -200.0f;
-        const bool above700 = freqHz > 700e6;   // table 7.3 instead of 7.1 / 7.2
-        for (int o = 0; o < 4; o++) {
-            const float v = r.acpDbc[o];
-            const bool near25 = o == 1 || o == 2;
-            const float lim = (std::max)(above700 ? (near25 ? -55.0f : -65.0f) : (near25 ? -60.0f : -70.0f), rel);
-            const bool atFloor = r.transValid && !std::isnan(r.transFloorDbc[fl[o]]) && v < r.transFloorDbc[fl[o]] + 3.0f;
-            ImVec4 col = tc::good();
-            if (v > lim) { col = (near25 && v <= (std::max)(-55.0f, rel)) ? tc::warn() : tc::bad(); }
-            if (o == 0) { tw::Text("%s", lbl[o]); } else { tw::SameText(lbl[o]); }
-            if (atFloor && v > lim) { tw::SameTextDisabled("%.1f", v); }
-            else { tw::SameTextColored(col, "%.1f", v); }
-        }
-        tw::SameTextDisabled(ui_text::T("dBc (%d bursts)"), r.acpN);
-    }
-
-    void drawTransients(const std::string& id, float width, const TetraBurstResult& r) {
-        if (!ImGui::TreeNodeEx(ui_text::L("Ramp spectrum (switching transients)", "_ba_trn_" + id).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) { return; }
+        if (!open) { return; }
+        // mobile station: one more row, the adjacent channel power due to modulation
+        // (TS 100 394-1 V4.1.1 7.1.3.2 tables 7.1 to 7.3, method 8.3)
+        const bool modAcp = st.station == 0;
         if (!r.transValid) { tw::TextDisabled("%s", ui_text::T("needs full-slot bursts")); ImGui::TreePop(); return; }
-        tw::TextDisabled("%s", ui_text::T("Channel power (TETRA filter) in 1.8 ms windows, dBc\nrelative to the own channel in the middle of the burst."));
         ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
         // width: indented by the tree node; height: header and four rows
         float rowH = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().CellPadding.y;
-        if (ImGui::BeginTable(("##_ba_trt_" + id).c_str(), 6, tf, ImVec2((std::min)(width, ImGui::GetContentRegionAvail().x), rowH * 5.0f + 2.0f))) {
+        if (ImGui::BeginTable(("##_ba_trt_" + id).c_str(), 6, tf, ImVec2((std::min)(width, ImGui::GetContentRegionAvail().x), rowH * (modAcp ? 6.0f : 5.0f) + 2.0f))) {
             tw::CellScope cells;
             ImGui::TableSetupScrollFreeze(1, 1);
             ImGui::TableSetupColumn(ui_text::T("Window"));
@@ -782,6 +750,37 @@ private:
                     if (o == 2) { ImGui::TextColored(tc::lgrey(), "%.1f", v); }
                     else if (nearFloor) { ImGui::TextDisabled("%.1f", v); }
                     else { ImGui::TextColored(w == 1 ? tc::val() : (v > r.transDbc[1][o] + 6.0f ? tc::warn() : tc::val()), "%.1f", v); }
+                }
+            }
+            if (modAcp) {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextUnformatted(ui_text::T("useful part"));
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip(ui_text::T("Adjacent channel power due to modulation (TS 100 394-1 8.3): average power\n"
+                                      "through the TETRA filter at +-25 / +-50 kHz from the nominal frequency, only\n"
+                                      "between SN0 and SNmax of the decoded normal uplink bursts (the ramps are\n"
+                                      "judged separately as switching transients), relative to the power of the\n"
+                                      "same bursts, mean of the last 200 bursts (now %d).\n"
+                                      "Limits (below 700 MHz): 25 kHz -60 dBc (power classes 4 and 4L: -55 dBc),\n"
+                                      "50 kHz -70 dBc; above 700 MHz -55 / -65 dBc; never below -36 dBm (needs the\n"
+                                      "transmit power). +-75 kHz is outside the analysed span.\n"
+                                      "Grey: at the measurement floor. Orange at 25 kHz: only the limit of power\n"
+                                      "classes 4 and 4L is met."), r.acpN);
+                }
+                static const int col[4] = { 0, 1, 3, 4 };
+                const float rel = st.msPowerKnown ? -36.0f - st.msPowerDbm : -200.0f;
+                const bool above700 = freqHz > 700e6;   // table 7.3 instead of 7.1 / 7.2
+                for (int o = 0; o < 4; o++) {
+                    ImGui::TableSetColumnIndex(col[o] + 1);
+                    if (r.acpN <= 0) { ImGui::TextDisabled("--"); continue; }
+                    const float v = r.acpDbc[o];
+                    const bool near25 = o == 1 || o == 2;
+                    const float lim = (std::max)(above700 ? (near25 ? -55.0f : -65.0f) : (near25 ? -60.0f : -70.0f), rel);
+                    const bool atFloor = !std::isnan(r.transFloorDbc[col[o]]) && v < r.transFloorDbc[col[o]] + 3.0f;
+                    if (v <= lim) { ImGui::TextColored(tc::good(), "%.1f", v); }
+                    else if (atFloor) { ImGui::TextDisabled("%.1f", v); }
+                    else { ImGui::TextColored((near25 && v <= (std::max)(-55.0f, rel)) ? tc::warn() : tc::bad(), "%.1f", v); }
                 }
             }
             ImGui::TableNextRow();
