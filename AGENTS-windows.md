@@ -253,7 +253,7 @@ Copy-Item mesa/opengl32.dll $rt\   # single self-contained file, no companion dl
 Launch and diagnose:
 
 ```powershell
-Start-Process "$rt\sdrpp.exe" -WorkingDirectory $rt -RedirectStandardOutput "$rt\sdrpp_out.log" -RedirectStandardError "$rt\sdrpp_err.log"
+Start-Process "$rt\sdrpp.exe" -ArgumentList "--http","8080" -WorkingDirectory $rt -RedirectStandardOutput "$rt\sdrpp_out.log" -RedirectStandardError "$rt\sdrpp_err.log"
 Get-Process sdrpp | Select Id,MainWindowTitle,Responding   # window should appear with title "SDR++Brown v..."
 ```
 
@@ -284,7 +284,7 @@ Get-Process sdrpp | Select Id,MainWindowTitle,Responding   # window should appea
 - **Decimal separator bug:** `setlocale(LC_ALL, ".65001")` inherits the system `LC_NUMERIC`, so on a
   comma-decimal Windows install `std::to_string(double)` emits `150000,000000` and breaks the HTTP
   debug JSON. Fix: `setlocale(LC_NUMERIC, "C")` right after (in `core.cpp`).
-- When it works, the log ends with `Starting HTTP debug server on port 8080` → `Ready. Main loop
+- Started with `--http 8080`, the log ends with `Starting HTTP debug server on port 8080` → `Ready. Main loop
   starts.`, and `http://127.0.0.1:8080/status` returns `{"ready": true, ...}`.
 
 ## 10. E2E tests (Python, no .wav needed)

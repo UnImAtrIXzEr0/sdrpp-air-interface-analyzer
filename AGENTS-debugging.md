@@ -8,7 +8,7 @@ SDR++ includes an embedded HTTP debug server from [EmbeddableWebServer](https://
 
 ### Command Line Options
 
-- `--http <port>` - Start HTTP server on port (0 to disable, default 8080)
+- `--http <port>` - Start HTTP server on port, reachable from this computer only (off without this argument)
 - `--debug-wait <file>` - Wait for file to exist before continuing (for debugger attachment)
 
 ### Endpoints
