@@ -28,7 +28,7 @@
 #include "radio_stream.h"
 #include "trend.h"
 
-#define TETRA_PLUGIN_VERSION "0.26.2-test.10"
+#define TETRA_PLUGIN_VERSION "0.26.2-test.11"
 
 struct TetraMeasSnapshot {
     bool valid = false;
