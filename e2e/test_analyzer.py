@@ -670,7 +670,7 @@ def test_instrument_ui():
         if not st().get("menuDisabled"):
             stats.test_fail("test_instrument_ui", "SDR menu still available in the instrument UI")
             return False
-        for page in range(20):
+        for page in range(21):
             ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
             ctx.sleep(0.6)
         ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1150,6 +1150,37 @@ def test_p25():
     return True
 
 
+def test_nxdn():
+    """NXDN receiver and transmitter measurements (nxdn_phy.h, nxdn_rx.h, nxdn_link.h,
+    nxdn_rf.h; NXDN TS 1-A, TS 2-A) with generated signals of 4800 and 9600 bit/s: channel
+    codes, addresses, speech frames, encryption, late entry, fading, data, control channel;
+    symbol levels, carrier, symbol rate, transmit filter, adjacent channel power ratio,
+    switching and test patterns set to known values; noise only."""
+    stats.test_start("test_nxdn")
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.dirname(here)
+    d = os.path.join(root, "decoder_modules", "ch_tetra_demodulator", "src")
+    cxx = os.environ.get("CXX", "g++")
+    if shutil.which(cxx) is None:
+        stats.test_pass("test_nxdn", f"skipped (no compiler '{cxx}')")
+        return True
+    exe = os.path.join(tempfile.mkdtemp(prefix="tetra_nxdn_"), "test_nxdn")
+    r = subprocess.run([cxx, "-O2", "-std=c++17", "-I" + d, os.path.join(here, "gen", "test_nxdn.cpp"), "-o", exe],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        stats.test_fail("test_nxdn", "compile error: " + r.stderr[-400:])
+        return False
+    r = subprocess.run([exe], capture_output=True, text=True, timeout=240)
+    stats.info("\n".join(l for l in r.stdout.splitlines() if not l.startswith("ok:")))
+    if r.returncode != 0:
+        bad = [l for l in r.stdout.splitlines() if l.startswith("FAIL")]
+        stats.test_fail("test_nxdn", "; ".join(bad[:10]) or "failed")
+        return False
+    stats.test_pass("test_nxdn", "addresses, encryption and speech frames as sent at 4800 and 9600 bit/s; symbol levels, carrier, symbol rate, transmit filter, adjacent channel power ratio, switching and test patterns measured; nothing found in noise")
+    return True
+
+
 def test_map_export():
     """Map export for Google Earth (map_export.h): KMZ and KML with one
     folder per value, no-service points, route, time stamps in UTC and the
@@ -1294,7 +1325,7 @@ def test_no_scrollbars():
                         ctx.module_cmd("TETRA Analyzer", "inst", "page " + page)
                         check(f"{lang} mode {mode} page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "page 0")
-                for page in range(20):
+                for page in range(21):
                     ctx.module_cmd("TETRA Analyzer", "inst", "settings %d" % page)
                     check(f"{lang} settings page {page}")
                 ctx.module_cmd("TETRA Analyzer", "inst", "settings -1")
@@ -1584,7 +1615,8 @@ if __name__ == "__main__":
     r19 = test_dmr()
     r20 = test_ysf()
     r21 = test_p25()
-    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21]
+    r22 = test_nxdn()
+    res = [r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18, r19, r20, r21, r22]
     ok = all(res)
     stats.final_summary(len(res), sum(int(r) for r in res), sum(int(not r) for r in res))
     sys.exit(0 if ok else 1)
