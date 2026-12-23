@@ -56,6 +56,28 @@ namespace fsk4 {
         for (int k = 0; k < N; k++) { h[k] = (float)(d[k] / sum); }
         return h;
     }
+    // linear phase filter with the magnitude H(f), 0 from fMax on: inverse Fourier integral
+    // at the rate fs, Kaiser window; unit gain at 0 Hz
+    inline std::vector<float> fromResponse(int N, double (*H)(double), double fMax, double fs, double beta) {
+        auto i0 = [](double x) {
+            double s = 1.0, t = 1.0;
+            for (int k = 1; k < 50; k++) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; }
+            return s;
+        };
+        const int m = (N - 1) / 2, G = 2000;
+        std::vector<double> d(N);
+        double sum = 0.0;
+        for (int k = 0; k < N; k++) {
+            double s = 0.0;
+            for (int g = 0; g < G; g++) { const double f = (g + 0.5) * fMax / G; s += H(f) * std::cos(2.0 * M_PI * f * (k - m) / fs); }
+            const double r = (double)(k - m) / (m + 1);
+            d[k] = s * i0(beta * std::sqrt((std::max)(0.0, 1.0 - r * r)));
+            sum += d[k];
+        }
+        std::vector<float> h(N);
+        for (int k = 0; k < N; k++) { h[k] = (float)(d[k] / sum); }
+        return h;
+    }
     // magnitude of the ideal RRC (roll-off a, rate symbols/s), normalised to 0 Hz
     inline double rrcIdeal(double f, double a, double rate = 4800.0) {
         const double T = 1.0 / rate, f1 = (1.0 - a) / (2.0 * T), f2 = (1.0 + a) / (2.0 * T);
@@ -74,6 +96,9 @@ namespace fsk4 {
         double alpha = 0.5;        // roll-off of the receive RRC
         int sps = 10;              // samples per symbol at 48 kS/s
         int rrcSyms = 16;          // span of the receive RRC in symbols
+        // receive filter by its magnitude (0 from rxFilterMax on) in place of the RRC
+        double (*rxFilter)(double hz) = nullptr;
+        double rxFilterMax = 0.0;
         double chHz = 10500.0;     // -6 dB of the channel filter before the discriminator
         double wideHz = 15000.0;   // the same of the wideband discriminator (transmitter measurements)
         // bursts (TDMA): the discriminator noise between them must not reach their first and
@@ -100,7 +125,8 @@ namespace fsk4 {
             // channel filter at 144 kS/s before the decimation by 3
             chTaps = lowpass(CH_TAPS, p.chHz / FS_IN, 7.0);
             wideTaps = lowpass(CH_TAPS, p.wideHz / FS_IN, 7.0);
-            rrcTaps = rrc(p.rrcSyms * p.sps + 1, p.alpha, p.sps);
+            rrcTaps = p.rxFilter ? fromResponse(p.rrcSyms * p.sps + 1, p.rxFilter, p.rxFilterMax, FS, 3.0)
+                                 : rrc(p.rrcSyms * p.sps + 1, p.alpha, p.sps);
             // the discriminator (phase step over one sample) averages the frequency over a
             // sample: response sinc(f / 48 kHz), -0.41 % at 2.4 kHz. Compensated with
             // [-1/24, 1 + 1/12, -1/24] (1 + w^2/24 against 1 - w^2/24) in the RRC

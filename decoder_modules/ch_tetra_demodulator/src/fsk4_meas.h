@@ -101,6 +101,7 @@ namespace fsk4 {
     // what a standard asks of the meter
     struct MeterCfg {
         double alpha = 0.5;            // roll-off of the ideal transmit filter
+        double (*ideal)(double hz) = nullptr;   // its magnitude when it is no RRC
         double passHz = 2400.0;        // passband 0 .. passHz (deviation from the ideal RRC)
         double stopHz = 4800.0;        // stopband from here
         double stopDb = -40.0;         // limit of the stopband, only to tell when the noise covers it
@@ -340,7 +341,7 @@ namespace fsk4 {
                 double mag = std::sqrt(re * re + im * im) / std::fabs(h0) / (xs > 0.0 ? std::sin(xs) / xs : 1.0);
                 fr.magDb[i] = (float)(20.0 * std::log10((std::max)(1e-9, mag)));
                 if (f <= cfg.passHz + 1.0) {
-                    double dev = fr.magDb[i] - 20.0 * std::log10(rrcIdeal(f, cfg.alpha));
+                    double dev = fr.magDb[i] - 20.0 * std::log10(cfg.ideal ? cfg.ideal(f) : rrcIdeal(f, cfg.alpha));
                     if (std::fabs(dev) > std::fabs(fr.passDevDb)) { fr.passDevDb = dev; fr.passAtHz = f; }
                 }
                 if (f >= cfg.stopHz - 1.0 && f <= FILT_EVAL_MAX_HZ + 1.0 && fr.magDb[i] > fr.stopDb) {

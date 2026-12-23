@@ -248,7 +248,7 @@ target_include_directories(ch_tetra_demodulator PRIVATE "../../misc_modules/reco
 
 target_link_libraries(ch_tetra_demodulator PRIVATE etsi_codec)
 
-# mbelib for DMR and C4FM speech: the target of ch_extravhf_decoder when that module is built,
+# mbelib for DMR, C4FM and P25 speech: the target of ch_extravhf_decoder when that module is built,
 # otherwise the same version prepared the same way
 if (NOT TARGET mbe-static)
     set(MBELIB_DIR ${CMAKE_BINARY_DIR}/mbelib)
