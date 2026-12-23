@@ -37,7 +37,13 @@ void serverStopWrapper(Server* server) {
 }
 
 int acceptConnectionsWrapper(Server* server, uint16_t port) {
-    return acceptConnectionsUntilStoppedFromEverywhereIPv4(server, port);
+    // the debug interface operates the program: this computer only (127.0.0.1)
+    struct sockaddr_in local;
+    memset(&local, 0, sizeof(local));
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    local.sin_port = htons(port);
+    return acceptConnectionsUntilStopped(server, (struct sockaddr*)&local, sizeof(local));
 }
 
 // Define httpdebug namespace functions here

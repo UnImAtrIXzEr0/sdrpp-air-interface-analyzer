@@ -6,6 +6,7 @@
 // (Linux, Windows 10/11 ship it), so nothing is installed or changed.
 
 #include "user_agent.h"
+#include "win_cmdline.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -116,7 +117,7 @@ private:
         std::filesystem::remove(tmp, ec);
 #ifdef _WIN32
         // CreateProcess with CREATE_NO_WINDOW: no console window pops up
-        std::string cmd = "curl.exe -fsSL --max-time 300 -A \"" + aiaUserAgent() + "\" -o \"" + tmp + "\" \"" + url + "\"";
+        std::string cmd = "curl.exe -fsSL --max-time 300 -A " + winCmdArg(aiaUserAgent()) + " -o " + winCmdArg(tmp) + " " + winCmdArg(url);
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;
         ZeroMemory(&si, sizeof(si));

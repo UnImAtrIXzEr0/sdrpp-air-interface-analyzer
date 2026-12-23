@@ -120,6 +120,10 @@ public:
     int getFftSize() const { return fftSizeReq.load(); }
     void setAverages(int n) { avgReq.store((std::max)(1, (std::min)(200, n))); }
     void setCarrierOffsetHz(double hz) { carrierHz.store(hz); }
+    // centre of the channel for the adjacent channel power, as an offset to the tap
+    // centre: 0 = nominal frequency (SDR with a frequency reference), or the measured
+    // carrier when the SDR's own error is larger than that of the transmitter
+    void setAcpRefHz(double hz) { acpRefHz.store(hz); }
     void resetAverage() { resetReq.store(true); acpResetReq.store(true); }
 
     // reference floor: current averaged spectrum (e.g. with the input terminated)
@@ -200,7 +204,7 @@ private:
                     }
                 }
                 if (acpResetReq.exchange(false)) { acpEng.reset(); }
-                if (!xa.empty()) { acpEng.process(xa, start, carrierHz.load()); }
+                if (!xa.empty()) { acpEng.process(xa, start, carrierHz.load(), acpRefHz.load()); }
             }
             std::vector<double> p;
             double enbw = 2.0;
@@ -234,7 +238,7 @@ private:
                 std::lock_guard<std::mutex> lck(floorMtx);
                 if ((int)floorLin.size() == n) { fl = floorLin; }
             }
-            Metrics m = TxMath::evaluate(avg, fl.empty() ? nullptr : &fl, FS, carrierHz.load());
+            Metrics m = TxMath::evaluate(avg, fl.empty() ? nullptr : &fl, FS, carrierHz.load(), acpRefHz.load());
 
             TxAnalysisResult r;
             r.valid = true;
@@ -294,6 +298,7 @@ private:
     std::atomic<int> fftSizeReq { 8192 };
     std::atomic<int> avgReq { 20 };
     std::atomic<double> carrierHz { 0.0 };
+    std::atomic<double> acpRefHz { 0.0 };
     std::atomic<bool> resetReq { false };
     std::atomic<bool> acpResetReq { false };
     std::atomic<bool> storeFloorReq { false };

@@ -11176,6 +11176,10 @@ private:
         }
         TetraMeasSnapshot m = meas.get();
         txa.setCarrierOffsetHz((m.valid && m.symSync) ? m.carrierOffsetHz : 0.0);
+        // TS 100 394-1 7.1.3.1: adjacent channels from the nominal frequency. Without a
+        // frequency reference the SDR is further off than a base station may be
+        // (+-0.2 ppm), so the received carrier is the better estimate of the nominal frequency
+        txa.setAcpRefHz((freqRef == 0 && m.valid && m.symSync) ? m.carrierOffsetHz : 0.0);
     }
 
     void saveTxaConfig() {

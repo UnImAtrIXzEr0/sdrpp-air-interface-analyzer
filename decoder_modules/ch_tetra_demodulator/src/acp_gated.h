@@ -6,7 +6,8 @@
 // sequence 1, averaged over the last 200 bursts. 0 dB reference (8.1.1.2 b2):
 // average power over the useful part, sampled at the symbol times.
 // Input: 288 kS/s tap centred on the TETRA VFO; the carrier may sit 'carrierHz'
-// off the tap centre (AFC residual), the offsets refer to the carrier.
+// off the tap centre (AFC residual); the adjacent channels sit at 'refHz' + offset
+// (7.1.3.1: offsets from the nominal centre frequency of the allocated channel).
 
 #include <cmath>
 #include <complex>
@@ -39,7 +40,7 @@ namespace etsi_acp {
         size_t margin() const { return h.size() + 4 * (size_t)SPS; }
 
         // x: 288 kS/s, x[0] at absolute sample index 'base' (any even number)
-        void process(const std::vector<cf>& x, uint64_t base, double carrierHz) {
+        void process(const std::vector<cf>& x, uint64_t base, double carrierHz, double refHz) {
             const int n = (int)h.size(), half = n / 2;
             const int W = (int)x.size();
             const int W2 = W / DEC;
@@ -49,7 +50,7 @@ namespace etsi_acp {
             // complex taps: TETRA filter after shifting 'f' to 0 Hz
             std::vector<cf> gc = taps(wc);
             std::vector<std::vector<cf>> go(6);
-            for (int i = 0; i < 6; i++) { go[i] = taps(2.0 * etsi_vem::PI_D * (carrierHz + OFF[i]) / FS); }
+            for (int i = 0; i < 6; i++) { go[i] = taps(2.0 * etsi_vem::PI_D * (refHz + OFF[i]) / FS); }
             // channel at 144 kS/s (every second output of the 288 kS/s TETRA filter), carrier at 0 Hz
             std::vector<cf> y(W2, cf(0.0f, 0.0f));
             for (int m = 0; m < W2; m++) {

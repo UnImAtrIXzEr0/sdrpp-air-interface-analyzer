@@ -229,8 +229,12 @@ namespace fsk4 {
 
             // symbol rate: frame position against the frame number counted from the first
             // frame (frames not received leave gaps); slope = samples per frame
-            if (tn == 0) { tx0 = pos; }
-            double x = std::round((pos - tx0) / cfg.periodSamples);
+            // counted from frame to frame: against the first frame the rounding would
+            // slip by one once the clock error has added up to half a frame
+            if (tn == 0) { tx0 = pos; txLast = pos; txNum = 0.0; }
+            txNum += std::round((pos - txLast) / cfg.periodSamples);
+            txLast = pos;
+            double x = txNum;
             double yv = pos - tx0;
             tsx += x; tsy += yv; tsxx += x * x; tsxy += x * yv; tsyy += yv * yv;
             tn++;
@@ -399,6 +403,7 @@ namespace fsk4 {
         double errSq = 0.0, carrSum = 0.0, carrSq = 0.0;
         long tn = 0;
         double tx0 = 0.0, txMax = 0.0, tsx = 0.0, tsy = 0.0, tsxx = 0.0, tsxy = 0.0, tsyy = 0.0;
+        double txLast = 0.0, txNum = 0.0;   // previous frame: position, number
         EyeData eye;
         Phase fp[MEAS_SPS];
         int filtFrames = 0;

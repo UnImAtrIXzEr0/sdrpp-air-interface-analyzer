@@ -53,6 +53,10 @@ namespace dmo_mask {
             lim[2] = -70.0;
         }
         else {
+            // the note of table 3b (-70 dBc for power classes 1 and 1L) is not tied to a
+            // row in EN 300 396-2 V1.4.1; read as written it holds for the table, so for
+            // 50 and 75 kHz (at 25 kHz it would contradict the -55 dBc). The V+D table
+            // (TS 100 394-1 table 7.3) ties its note to 75 kHz only.
             lim[0] = -55.0;
             lim[1] = class1 ? -70.0 : -65.0;
             lim[2] = class1 ? -70.0 : -65.0;

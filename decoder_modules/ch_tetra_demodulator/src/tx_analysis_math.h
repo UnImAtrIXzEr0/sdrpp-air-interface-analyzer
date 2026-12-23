@@ -80,7 +80,10 @@ struct TxMath {
     };
 
     // p: per-bin power (fft-shifted), floor: optional reference (same layout)
-    static Metrics evaluate(const std::vector<double>& p, const std::vector<double>* floorP, double fs, double carrierHz) {
+    // acpRefHz: frequency the channel and the adjacent channels are centred on, as
+    // an offset in the spectrum. TS 100 394-1 7.1.3.1: offsets from the nominal
+    // centre frequency of the allocated channel.
+    static Metrics evaluate(const std::vector<double>& p, const std::vector<double>* floorP, double fs, double carrierHz, double acpRefHz = 0.0) {
         Metrics m;
         const int n = (int)p.size();
         const double bin = fs / n;
@@ -105,13 +108,13 @@ struct TxMath {
         };
         double wsum = 0;
         for (int k = 0; k < n; k++) { wsum += rcWeight(fOf(k)); }
-        m.chan = weighted(p, 0.0);
+        m.chan = weighted(p, acpRefHz);
         double chan = m.chan > 1e-30 ? m.chan : 1e-30;
         for (int i = 0; i < 6; i++) {
-            double a = weighted(p, ACP_OFF[i]);
+            double a = weighted(p, acpRefHz + ACP_OFF[i]);
             m.acp[i] = 10.0 * std::log10((std::max)(a, 1e-30) / chan);
             double fl = noise * wsum;
-            if (floorP && (int)floorP->size() == n) { fl = (std::max)(fl, weighted(*floorP, ACP_OFF[i])); }
+            if (floorP && (int)floorP->size() == n) { fl = (std::max)(fl, weighted(*floorP, acpRefHz + ACP_OFF[i])); }
             m.acpFloor[i] = 10.0 * std::log10((std::max)(fl, 1e-30) / chan);
         }
         // occupied bandwidth 99 % (noise removed), within +-60 kHz

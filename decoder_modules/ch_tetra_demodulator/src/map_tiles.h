@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <vector>
 #include <imgui.h>
+#include "win_cmdline.h"
 #include <gui/widgets/texture.h>
 #ifdef _WIN32
 #include <windows.h>
@@ -101,8 +102,8 @@ namespace tiles {
     // (short: the destructors wait for it); jobs: (url, output file)
     inline bool curlFetch(const std::vector<std::pair<std::string, std::string>>& jobs, const std::string& ua) {
 #ifdef _WIN32
-        std::string cmd = "curl.exe -fsSL --max-time 15 -A \"" + ua + "\"";
-        for (auto& j : jobs) { cmd += " -o \"" + j.second + "\" \"" + j.first + "\""; }
+        std::string cmd = "curl.exe -fsSL --max-time 15 -A " + winCmdArg(ua);
+        for (auto& j : jobs) { cmd += " -o " + winCmdArg(j.second) + " " + winCmdArg(j.first); }
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;
         ZeroMemory(&si, sizeof(si));
