@@ -298,6 +298,13 @@ int main() {
         printf("-- burst analysis: %d in statistics (%llu measured, %llu rejected), NUB1 %d, CB %d, CRC %d; RMS mean %.4f (put in %.4f) max %.4f, C0 mean %.4f, df mean %.2f Hz std %.2f\n",
                r.n, (unsigned long long)r.measured, (unsigned long long)r.rejected, r.nNub1, r.nCb, r.nCrc, r.rmsMean, sumRms / nb, r.rmsMax, r.c0Mean, r.freqMean, r.freqStd);
         CHECK(r.on && r.cellKnown, "measurement on, cell known");
+        // time mask: SN0 from the training sequences; the bursts have no ramps, so
+        // SN0 lies within one symbol of the -3 dB alignment point of the profile
+        {
+            const double sn0 = dsp.result().sn0S, pre = dsp.result().preS;
+            printf("-- SN0 in the profile: %.3f symbols after the -3 dB point\n", (sn0 - pre) * 18000.0);
+            CHECK(!std::isnan(sn0) && std::fabs(sn0 - pre) * 18000.0 < 1.0, "symbol time of SN0 found for the time mask");
+        }
         CHECK(r.measured == (uint64_t)nb && r.rejected == 0 && r.n == nb, "every burst measured once");
         CHECK(r.nNub1 == nNub && r.nCb == nCb && r.nCrc == nb, "burst types and CRC-checked ideal symbols");
         CHECK(std::fabs(r.rmsMean - sumRms / nb) < 0.003, "mean RMS vector error as put in");

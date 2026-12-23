@@ -322,7 +322,7 @@ public:
         }
         if (pgTrans) {
             if (inst) { floorPeak(); drawFloorLine(r, levelCal); }
-            if (st.transients) { drawTransientPeak(r, st); drawTransients(id, width, r); }
+            if (st.transients) { drawModAcp(r, st, f); drawTransientPeak(r, st); drawTransients(id, width, r); }
             else if (inst) { tw::TextDisabled("%s", ui_text::T("Ramp spectrum is off (softkey).")); }
             if (inst) { drawFloorHistory(id, width, pal, st, levelCal, changed); }
         }
@@ -422,25 +422,30 @@ private:
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", ui_text::T("df of every burst from the fitted frequency, relative to the analysed\n"
                               "uplink frequency, every burst type. Limit for a mobile station\n"
-                              "(7.3.2.2): +-100 Hz in any burst.\n"
-                              "With the SDR's internal reference the SDR error is included (indicative).\n"
+                              "(7.3.2.2): +-100 Hz in any burst, against the signals received from the\n"
+                              "base station (TS 100 392-2 7.8 a): the mobile station follows the cell.\n"
+                              "Against the nominal frequency the errors of the base station and of the\n"
+                              "SDR are included: shown only.\n"
                               "MS vs. BS: the downlink of the cell is received with the same SDR, so\n"
                               "its error, scaled to the uplink frequency, is subtracted. What remains\n"
-                              "is the error of the MS relative to the base station, not to the\n"
-                              "nominal frequency."));
+                              "is the error of the MS relative to the base station; the errors of the\n"
+                              "SDR cancel, no external reference is needed. This value is judged."));
         }
         const bool ref = fref.freqRef != 0;
         tw::Text(ui_text::T("  vs. %.4f MHz:"), tapHz / 1e6);
         tw::SameTextColored(val, "%+.1f Hz", u.freqMean); tw::SameTextDisabled("%s", ui_text::T("mean, std"));
         tw::SameTextColored(val, "%.1f Hz", u.freqStd); tw::SameTextDisabled("%s", ui_text::T(", max |df|"));
-        tw::SameTextColored(ref ? mark(u.freqMaxAbs <= 100.0) : val, "%.1f Hz", u.freqMaxAbs);
-        if (ref) { tw::SameTextDisabled("%s", ui_text::T("(+-100 Hz)")); }
+        tw::SameTextColored(val, "%.1f Hz", u.freqMaxAbs);
+        if (ref) { tw::SameTextDisabled("%s", ui_text::T("(includes the error of the base station)")); }
         else { tw::SameTextDisabled("%s", ui_text::T("(indicative: SDR internal reference)")); }
         if (fref.dlValid && fref.dlFreqHz > 1e6 && tapHz > 1e6) {
             double sdr = fref.dlErrHz * tapHz / fref.dlFreqHz;
+            double worst = (std::max)(std::fabs(u.freqHi - sdr), std::fabs(u.freqLo - sdr));   // any burst
             tw::Text("%s", ui_text::T("  MS vs. BS:")); tw::SameTextColored(val, "%+.1f Hz", u.freqMean - sdr);
-            tw::SameTextDisabled(ui_text::T("(downlink error %+.1f Hz removed)"), fref.dlErrHz);
+            tw::SameTextDisabled("%s", ui_text::T(", max |df|")); tw::SameTextColored(mark(worst <= 100.0), "%.1f Hz", worst);
+            tw::SameTextDisabled(ui_text::T("(+-100 Hz; downlink error %+.1f Hz removed)"), fref.dlErrHz);
         }
+        else { tw::TextDisabled("%s", ui_text::T("  MS vs. BS: needs the downlink of the cell in the SDR span (limit +-100 Hz).")); }
     }
 
     // time mask of TS 100 392-2 V3.10.1 6.4.5 (figure 6.3, table 6.8) on the
@@ -464,6 +469,11 @@ private:
         if (b <= a + 20) { return; }
         double c = 0.5 * (a + b);
         double sn0 = c - 0.5 * t2 * s8, snmax = c + 0.5 * t2 * s8;
+        // mobile station: SN0 from the training sequences of the averaged bursts
+        // (symbol time); without a decoded burst, and for a base station, the
+        // useful part is centred between the -3 dB points
+        const bool symTimed = st.station == 0 && !std::isnan(r.sn0S);
+        if (symTimed) { sn0 = r.sn0S * r.fs; snmax = sn0 + t2 * s8; }
         int i1 = (int)std::floor(sn0 - t1 * s8), i3 = (int)std::ceil(snmax + t3 * s8);
         // Lmin: BS -40 dBc, MS -70 dBc (TS 100 392-2 6.4.5.1 / 6.4.5.2); TS 100 394-1
         // 7.1.1.2 / 7.1.2.2: no requirement below -36 dBm, for MS and BS (needs dBm).
@@ -507,6 +517,9 @@ private:
         tw::SameTextDisabled("(Lmin %.0f dBc)", lmin);
         if (st.station == 0 && !st.msPowerKnown) {
             tw::TextDisabled("%s", ui_text::T("  Lmin -70 dBc: enter the transmit power (Time mask settings) for the -36 dBm rule."));
+        }
+        if (st.station == 0 && !symTimed) {
+            tw::TextDisabled("%s", ui_text::T("  No burst decoded: SN0 / SNmax estimated from the -3 dB points."));
         }
         if (floorLimited) {
             tw::TextDisabled(ui_text::T("  Measurement floor %.0f dBc is above Lmin: 'outside' can only be checked down to the floor."), fl);
@@ -706,6 +719,41 @@ private:
             tw::TextDisabled("%s", ui_text::T("Line: mean, red: maximum per pixel."));
             ImGui::TreePop();
         }
+    }
+
+    // adjacent channel power due to modulation of a mobile station (TS 100 394-1
+    // V4.1.1 7.1.3.2 tables 7.1 / 7.2, method 8.3): useful part of the bursts only
+    void drawModAcp(const TetraBurstResult& r, const TetraBurstSettings& st, double freqHz) {
+        if (st.station != 0) { return; }
+        tw::Text("%s", ui_text::T("Adjacent channel power, useful part (TS 100 394-1 8.3):"));
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", ui_text::T("Average power through the TETRA filter at +-25 / +-50 kHz from the nominal\n"
+                              "frequency, only between SN0 and SNmax of the decoded normal uplink bursts\n"
+                              "(the ramps are judged separately as switching transients), relative to the\n"
+                              "power of the same bursts, mean of the last 200 bursts.\n"
+                              "Limits (below 700 MHz): 25 kHz -60 dBc (power classes 4 and 4L: -55 dBc),\n"
+                              "50 kHz -70 dBc; above 700 MHz -55 / -65 dBc; never below -36 dBm (needs the\n"
+                              "transmit power).\n"
+                              "+-75 kHz is outside the analysed span. Grey: at the measurement floor.\n"
+                              "Orange at 25 kHz: only the limit of power classes 4 and 4L is met."));
+        }
+        if (r.acpN <= 0) { tw::TextDisabled("%s", ui_text::T("  needs decoded normal uplink bursts")); return; }
+        static const char* lbl[4] = { "  -50 kHz", " -25 kHz", " +25 kHz", " +50 kHz" };
+        static const int fl[4] = { 0, 1, 3, 4 };
+        const float rel = st.msPowerKnown ? -36.0f - st.msPowerDbm : -200.0f;
+        const bool above700 = freqHz > 700e6;   // table 7.3 instead of 7.1 / 7.2
+        for (int o = 0; o < 4; o++) {
+            const float v = r.acpDbc[o];
+            const bool near25 = o == 1 || o == 2;
+            const float lim = (std::max)(above700 ? (near25 ? -55.0f : -65.0f) : (near25 ? -60.0f : -70.0f), rel);
+            const bool atFloor = r.transValid && !std::isnan(r.transFloorDbc[fl[o]]) && v < r.transFloorDbc[fl[o]] + 3.0f;
+            ImVec4 col = tc::good();
+            if (v > lim) { col = (near25 && v <= (std::max)(-55.0f, rel)) ? tc::warn() : tc::bad(); }
+            if (o == 0) { tw::Text("%s", lbl[o]); } else { tw::SameText(lbl[o]); }
+            if (atFloor && v > lim) { tw::SameTextDisabled("%.1f", v); }
+            else { tw::SameTextColored(col, "%.1f", v); }
+        }
+        tw::SameTextDisabled(ui_text::T("dBc (%d bursts)"), r.acpN);
     }
 
     void drawTransients(const std::string& id, float width, const TetraBurstResult& r) {

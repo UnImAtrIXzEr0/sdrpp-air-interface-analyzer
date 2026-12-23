@@ -5,6 +5,7 @@
 // modulation of the single bursts averages out).
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -32,6 +33,9 @@ struct TetraBurstResult {
     std::vector<float> profileDbc;         // averaged profile, 1 point per sample, from -PRE
     double fs = 144000.0;
     double preS = 0.004;
+    // symbol time of SN0 in the averaged profile, seconds from its start (from the
+    // training sequences of the averaged bursts); NaN: no burst decoded
+    double sn0S = NAN;
     // power between the bursts (uplink noise / interference), NaN = not measurable
     float gapDbfs = NAN;
     // switching transients: channel power at -50, -25, 0, +25, +50 kHz in
@@ -41,6 +45,15 @@ struct TetraBurstResult {
     int transN = 0;
     float transDbc[3][5] = {};
     float transFloorDbc[5] = {};
+    // adjacent channel power due to modulation (TS 100 394-1 V4.1.1 7.1.3 / 8.3):
+    // average power through the TETRA filter at -50, -25, +25, +50 kHz from the
+    // nominal frequency, sampled at twice the symbol rate over the useful part
+    // (SN0 .. SNmax) of the normal uplink bursts, relative to the power of the
+    // same bursts at the symbol times (8.1); mean of the last acpN bursts.
+    // +-75 kHz is outside the 144 kS/s tap.
+    static constexpr int ACP_TARGET = 200;     // 8.3: 200 bursts
+    int acpN = 0;
+    float acpDbc[4] = { NAN, NAN, NAN, NAN };
     // switching transients (TS 100 394-1 V4.1.1 7.1.4 and 8.4, TS 100 392-2
     // V3.10.1 6.4.2.2.2): peak power through the TETRA filter at -25 / +25 kHz
     // over the ramp-up [0] and ramp-down [1] period, in dBc relative to the
@@ -76,6 +89,7 @@ struct TetraBurstResult {
         int decisionOver = 0;      // bursts with S(k) from decisions and a peak > 0.3 (decisions less certain)
         double c0Mean = NAN, c0Max = NAN;
         double freqMean = NAN, freqStd = NAN, freqMaxAbs = NAN;   // Hz vs. the tap frequency
+        double freqLo = NAN, freqHi = NAN;   // smallest and largest df of a burst (signed), for the error against the base station
         // shown separately: normal uplink bursts with training sequence 1 (TS 100
         // 394-1 10.1.1) with S(k) of every block CRC-checked (chk) or S(k) at least
         // partly from symbol decisions, e.g. speech (dec); other burst types (oth:
@@ -99,7 +113,7 @@ public:
     static constexpr double TRANS_OFF[5] = { -50000.0, -25000.0, 0.0, 25000.0, 50000.0 };
 
     void reset() {
-        for (int c = 0; c < 2; c++) { prof[c].clear(); pbAvg[c] = 0.0; nAvg[c] = 0; }
+        for (int c = 0; c < 2; c++) { prof[c].clear(); pbAvg[c] = 0.0; nAvg[c] = 0; sn0Off[c] = 0.0; sn0N[c] = 0; }
         for (auto& w : transAcc) { for (auto& v : w) { v = 0.0; } }
         for (auto& v : transFloorAcc) { v = 0.0; }
         transCount = 0;
@@ -109,6 +123,7 @@ public:
         peakFloor = 0.0;
         peakRef = 0.0;
         peakN = 0;
+        acpHist.clear();
         desenseDbAvg = 0.0;
         desenseCount = 0;
         acc = TetraBurstResult();
@@ -235,6 +250,7 @@ public:
         if (!prof[c].empty()) { evaluate(c, fl); }
         acc.fs = FS;
         acc.preS = PRE;
+        acc.sn0S = sn0N[c] > 0 ? PRE + sn0Off[c] / FS : NAN;
         vemResult();
         curX = nullptr;
         if (desenseCount > 0) {
@@ -251,6 +267,14 @@ public:
                 }
             }
             acc.transPeakFloorDbc = (peakFloor > 0.0 && peakRef > 0.0) ? (float)(10.0 * std::log10(peakFloor / peakRef)) : NAN;
+        }
+        acc.acpN = (int)acpHist.size();
+        if (!acpHist.empty()) {
+            // 8.3: adjacent power averaged over the bursts, referred to the output
+            // power averaged over the same bursts
+            double s[5] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+            for (const auto& o : acpHist) { for (int k = 0; k < 5; k++) { s[k] += o[k]; } }
+            for (int k = 0; k < 4; k++) { acc.acpDbc[k] = (float)(10.0 * std::log10((std::max)(s[1 + k], 1e-30) / s[0])); }
         }
         if (transCount > 0) {
             acc.transValid = true;
@@ -285,12 +309,25 @@ private:
         n = (std::min)(n + 1, (std::max)(1, avgN));
         double a = 1.0 / n;
         std::vector<double>& pr = prof[cls];
-        if (pr.size() != profN) { pr.assign(profN, 0.0); n = 1; a = 1.0; }
+        if (pr.size() != profN) { pr.assign(profN, 0.0); n = 1; a = 1.0; sn0N[cls] = 0; }
         for (size_t k = 0; k < profN; k++) { pr[k] += a * (ps[a50 - preN + k] / pb - pr[k]); }
         pbAvg[cls] = n == 1 ? pb : pbAvg[cls] + a * (pb - pbAvg[cls]);
         if (cls == 0) { acc.nFull++; } else { acc.nHalf++; }
         recent.push_back(nowS);
-        if (vemOn && curX) { vemBurst(0.5 * (double)(i + j), cls == 0 ? 2 : 1); }
+        double symT1 = NAN;
+        if (vemOn && curX) {
+            // symbol time of SN0 against the alignment point of the profile, for the
+            // time mask (TS 100 392-2 6.4.5: t1 ends at SN0, t3 starts at SNmax).
+            // ps is a causal mean over one symbol: it lags x by (SMOOTH - 1) / 2 samples
+            double t1 = vemBurst(0.5 * (double)(i + j), cls == 0 ? 2 : 1, cls == 0);
+            symT1 = t1;
+            if (!std::isnan(t1)) {
+                const double s8 = FS / SYM;
+                double off = (t1 - s8 + 0.5 * (s8 - 1.0)) - (double)a50;
+                sn0N[cls] = (std::min)(sn0N[cls] + 1, (std::max)(1, avgN));
+                sn0Off[cls] += (off - sn0Off[cls]) / sn0N[cls];
+            }
+        }
         // overload check: downlink power in the useful part of the burst vs.
         // 1..3 ms before and after it (the downlink is continuous)
         if (curDl && i >= 3 * ms1 && j + 3 * ms1 < W) {
@@ -305,6 +342,32 @@ private:
                 desenseCount = (std::min)(desenseCount + 1, 1000000);
                 int nn = (std::min)(desenseCount, 20);
                 desenseDbAvg += (db - desenseDbAvg) / nn;
+            }
+        }
+        // adjacent channel power due to modulation (8.3): useful part of the normal
+        // uplink bursts only, so the ramps (switching transients, 8.4) stay out
+        if (curRaw && cls == 0 && !std::isnan(symT1)) {
+            const double s8 = FS / SYM;
+            const double sn0 = symT1 - s8 - (double)curRawDelay;   // raw index of SN0
+            const int NS = etsi_ul_vem::symbols(etsi_ul_vem::UL_NUB1);   // SNmax
+            std::array<double, 5> one = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+            bool ok = true;
+            for (int k = 0; k <= NS && ok; k++) {
+                double v = filtPower(std::lround(sn0 + (double)k * s8), 0.0);
+                if (v < 0.0) { ok = false; } else { one[0] += v; }
+            }
+            one[0] /= (double)(NS + 1);
+            static const int OFFS[4] = { 0, 1, 3, 4 };   // TRANS_OFF without the own channel
+            for (int o = 0; o < 4 && ok; o++) {
+                for (int k = 0; k <= 2 * NS && ok; k++) {
+                    double v = filtPower(std::lround(sn0 + 0.5 * (double)k * s8), TRANS_OFF[OFFS[o]]);
+                    if (v < 0.0) { ok = false; } else { one[1 + o] += v; }
+                }
+                one[1 + o] /= (double)(2 * NS + 1);
+            }
+            if (ok && one[0] > 0.0) {
+                acpHist.push_back(one);
+                while ((int)acpHist.size() > TetraBurstResult::ACP_TARGET) { acpHist.pop_front(); }
             }
         }
         // switching transients (full-slot bursts): windows centred at the rising
@@ -500,12 +563,17 @@ private:
     }
 
     // one burst: centre (x index) and length class (2 full, 1 half slot)
-    void vemBurst(double centre, int length) {
+    // returns the sample position of the symbol time of SN1 when the training
+    // sequence of the expected burst type was found (full: normal uplink burst),
+    // else NaN
+    double vemBurst(double centre, int length, bool full) {
         etsi_ul_vem::Meas m = etsi_ul_vem::measureBurst(*curX, centre, length, vemScr, vemSps);
-        if (!m.ok) { vemRejected++; return; }
+        double t1 = (m.found != etsi_ul_vem::UL_NONE && (m.found != etsi_ul_vem::UL_CB) == full) ? m.t1 : NAN;
+        if (!m.ok) { vemRejected++; return t1; }
         vemMeasured++;
         vemHist.push_back(m);
         while ((int)vemHist.size() > TetraBurstResult::UlVem::TARGET) { vemHist.pop_front(); }
+        return t1;
     }
     void vemResult() {
         TetraBurstResult::UlVem r;
@@ -517,6 +585,7 @@ private:
         if (r.n > 0) {
             double sr = 0.0, sc = 0.0, sf = 0.0, sff = 0.0;
             r.rmsMax = r.peakMax = r.c0Max = r.freqMaxAbs = 0.0;
+            r.freqLo = INFINITY; r.freqHi = -INFINITY;
             for (const etsi_ul_vem::Meas& m : vemHist) {
                 if (m.type == etsi_ul_vem::UL_NUB1) { r.nNub1++; } else if (m.type == etsi_ul_vem::UL_NUB2) { r.nNub2++; } else { r.nCb++; }
                 if (m.src == etsi_ul_vem::SRC_CRC) { r.nCrc++; } else if (m.src == etsi_ul_vem::SRC_PARTIAL) { r.nPartial++; } else { r.nDecision++; }
@@ -527,6 +596,7 @@ private:
                 r.rmsMax = (std::max)(r.rmsMax, m.fit.rmsVe);
                 r.c0Max = (std::max)(r.c0Max, m.fit.residualCarrier);
                 r.freqMaxAbs = (std::max)(r.freqMaxAbs, std::fabs(m.freqHz));
+                r.freqLo = (std::min)(r.freqLo, m.freqHz); r.freqHi = (std::max)(r.freqHi, m.freqHz);
                 if (m.fit.peakVe > r.peakMax) { r.peakMax = m.fit.peakVe; r.peakMaxSym = m.fit.peakSym + 1; }
                 if (m.src != etsi_ul_vem::SRC_CRC && m.fit.peakVe > 0.3) { r.decisionOver++; }
             }
@@ -574,6 +644,9 @@ private:
     std::vector<double> prof[2];   // 0 full slot, 1 half slot (linear, normalised per burst)
     double pbAvg[2] = { 0.0, 0.0 };
     int nAvg[2] = { 0, 0 };
+    std::deque<std::array<double, 5>> acpHist;   // per burst: own channel, then -50, -25, +25, +50 kHz
+    double sn0Off[2] = { 0.0, 0.0 };   // mean (SN0 - alignment point) in samples, per class
+    int sn0N[2] = { 0, 0 };
     TetraBurstResult acc;
     std::deque<double> recent;
     uint64_t processed = 0;

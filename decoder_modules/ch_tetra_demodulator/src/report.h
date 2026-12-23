@@ -241,7 +241,7 @@ public:
                 part("NUB TS1, S(k) from decisions (indicative)", u.dec);
                 part("Other bursts: TS2, CB (not measured by 10.1.1)", u.oth);
                 row(o, "Frequency error (" + std::to_string(u.n) + " bursts, vs. the analysed frequency)",
-                    num(u.freqMean, 1) + " Hz mean, std " + num(u.freqStd, 1) + " Hz, max |df| " + num(u.freqMaxAbs, 1) + " Hz (MS limit +-100 Hz; needs a frequency reference)");
+                    num(u.freqMean, 1) + " Hz mean, std " + num(u.freqStd, 1) + " Hz, max |df| " + num(u.freqMaxAbs, 1) + " Hz (includes the errors of the base station and the SDR; the MS limit of +-100 Hz is against the base station, TS 100 392-2 7.8)");
             }
             o << "</table>\n";
             if (!b.profileDbc.empty()) { o << svgProfile(b); }

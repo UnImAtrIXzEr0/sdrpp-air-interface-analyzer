@@ -9127,7 +9127,7 @@ private:
             if (r.n > 0 && !std::isnan(r.rmsMean)) {
                 // TS 100 394-1 7.3.1.2: each limit in any burst, so the maxima over the bursts
                 int s = (r.rmsMax < 0.10 && r.peakMax < 0.30 && r.c0Max < 0.05) ? ST_OK : ST_BAD;
-                measRow("Mod. accuracy 10.1.3", s, "10 / 30 %", "%.1f / %.0f %% (%d)", r.rmsMean * 100.0, r.peakMax * 100.0, r.n);
+                measRow("Mod. accuracy 10.1.3", s, "10 / 30 %", "%.1f / %.0f %% (%d)", r.rmsMax * 100.0, r.peakMax * 100.0, r.n);
             }
             if (r.nFreq > 0 && !std::isnan(r.errMaxAbs)) {
                 // TS 100 394-1 7.3.2.2 / 10.2.2: every burst within the limit
@@ -9158,11 +9158,13 @@ private:
         }
         else { measRow("Carrier error", ST_NONE, "", "--"); }
         if (uv.on && uv.n > 0) {
-            if (freqRef == 0) { measRow("UL frequency error", ST_NONE, ui_text::T("indicative"), "%+.1f Hz (max %.0f)", uv.freqMean, uv.freqMaxAbs); }
-            else { measRow("UL frequency error", uv.freqMaxAbs <= 100.0 ? ST_OK : ST_BAD, "±100 Hz", "%+.1f Hz (max %.0f)", uv.freqMean, uv.freqMaxAbs); }
+            // TS 100 392-2 7.8 a) / TS 100 394-1 10.2.1: the +-100 Hz of 7.3.2.2 are against the signals
+            // received from the BS, not against the nominal frequency (that includes the BS error)
+            measRow("UL frequency error", ST_NONE, ui_text::T(freqRef == 0 ? "indicative" : "guide"), "%+.1f Hz (max %.0f)", uv.freqMean, uv.freqMaxAbs);
             if (syn && m.absErrValid && m.dlFreq > 0 && m.ulFreq > 0 && burstSt.source == 0) {
                 double sdr = m.absErrHz * (double)m.ulFreq / (double)m.dlFreq;
-                measRow("UL MS vs. BS", ST_NONE, "", "%+.1f Hz", uv.freqMean - sdr);
+                double worst = (std::max)(std::fabs(uv.freqHi - sdr), std::fabs(uv.freqLo - sdr));   // any burst
+                measRow("UL MS vs. BS", worst <= 100.0 ? ST_OK : ST_BAD, "±100 Hz", "%+.1f Hz (max %.0f)", uv.freqMean - sdr, worst);
             }
         }
         static const char* refs[3] = { "internal", "external 10 MHz", "calibrated" };

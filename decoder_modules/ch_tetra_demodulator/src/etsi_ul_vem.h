@@ -414,6 +414,8 @@ namespace etsi_ul_vem {
         int bitErrors = 0;         // decisions vs. CRC-checked bits
         etsi_vem::Fit fit;         // rmsVe, peakVe (peakSym: 0 = SN1), residualCarrier
         double freqHz = NAN;       // df (TS 100 394-1 10.2.1) vs. the tap, in the tap's spectrum like the downlink error
+        UlType found = UL_NONE;    // burst type by its training sequence, set even if the fit failed
+        double t1 = NAN;           // sample position of the symbol time of SN1 (valid with found)
         const char* why = "";
     };
     // centre / length: from the power detection (see findBurst); scr: scrambling
@@ -423,6 +425,8 @@ namespace etsi_ul_vem {
         Found f = findBurst(y, centre, length);
         if (!f.ok) { m.why = "no training sequence"; return m; }
         const int n = symbols(f.type);
+        m.found = f.type;
+        m.t1 = f.t1;
         uint8_t rx[NUB_BITS];
         decideBits(y, f.t1, n, f.mirror, rx);
         Ideal id = idealBits(f.type, rx, scr);
