@@ -1,5 +1,5 @@
 // Unit test of the P25 phase 1 receiver (p25_phy.h, p25_rx.h, p25_rf.h, p25_link.h;
-// TIA-102.BAAA-A, limits TIA-102.CAAB-C): codes against the matrices and examples of the
+// TIA-102.BAAA-A, limits TIA-102.CAAB-D, methods TIA-102.CAAA-E): codes against the matrices and examples of the
 // standard, then synthetic signals at 144 kS/s with deviation, carrier, clock, filter,
 // switching and adjacent channel power set to known values.
 //   test_p25              the checks
@@ -143,7 +143,7 @@ static Run run(const std::vector<cf>& x, double rfHz = 435e6) {
         const auto& m = t.meas;
         printf("  tx kind %d nac %03X units %d lost %d ber %ld/%ld tg %ld src %u alg %d rpt %d cqpsk %d end %d | dev %.1f/%.1f f %.1f fid %.2f %% rate %.2f+-%.2f filt %.2f stop %.1f noise %.1f | acpr %.1f %.1f floor %.1f | on %d %.0f %.0f off %d %.0f\n",
                t.kind, t.nac, t.units, t.lost, t.bitErrors, t.bitsTotal, t.group(), t.lc.src, t.algid, t.repeater(), t.cqpsk(), t.endReason, m.devOuter, m.devInner, m.carrierHz, m.fskErrPct, m.ratePpm, m.rateSdPpm,
-               m.filt.passDevDb, m.filt.stopDb, m.filt.noiseDb, t.rf.acprDb[0], t.rf.acprDb[1], t.rf.floor(), t.rf.onValid, t.rf.t1Hz, t.rf.t2Hz, t.rf.offValid, t.rf.t3Hz);
+               m.filt.passDevDb, m.filt.stopDb, m.filt.noiseDb, t.rf.acprDb[0], t.rf.acprDb[1], t.rf.floor(), t.rf.onValid, t.rf.t1.worst(), t.rf.t2.worst(), t.rf.offValid, t.rf.t3.worst());
     }
     return r;
 }
@@ -223,7 +223,7 @@ int main(int argc, char** argv) {
             CHECK(near(m.devOuter, 1854, 3) && near(m.devInner, 618, 2) && near(m.carrierHz, 300, 2), "deviation +3 %%: %.1f / %.1f Hz, carrier %.1f Hz", m.devOuter, m.devInner, m.carrierHz);
             CHECK(m.rateValid && near(m.ratePpm, 6.0, 0.3), "symbol rate +6 ppm: %.2f +- %.2f", m.ratePpm, m.rateSdPpm);
             CHECK(m.fskErrPct < 0.6 && std::fabs(m.filt.passDevDb) < 0.1, "error magnitude %.2f %%, transmit filter %.2f dB", m.fskErrPct, m.filt.passDevDb);
-            CHECK(t.rf.onValid && t.rf.offValid && std::fabs(t.rf.t1Hz) < 2100 && std::fabs(t.rf.t2Hz) < 2100 && std::fabs(t.rf.t3Hz) < 2100, "clean switching: %.0f, %.0f, %.0f Hz", t.rf.t1Hz, t.rf.t2Hz, t.rf.t3Hz);
+            CHECK(t.rf.onValid && t.rf.offValid && std::fabs(t.rf.t1.worst()) < TRANS_MOD_HZ && std::fabs(t.rf.t2.worst()) < TRANS_MOD_HZ && std::fabs(t.rf.t3.worst()) < TRANS_MOD_HZ, "clean switching: %.0f, %.0f, %.0f Hz", t.rf.t1.worst(), t.rf.t2.worst(), t.rf.t3.worst());
         }
     }
     {
@@ -254,15 +254,24 @@ int main(int argc, char** argv) {
         c.nac = 0x123;
         // first data units are lost to the offset: the header late, so without one nothing is analysed
         const Run r = run(tx.make(4));
-        CHECK(r.done.size() == 1 && !r.done[0].rf.onValid && r.done[0].rf.offValid && near(r.done[0].rf.t3Hz, -9000, 1900), "switching off pulled by -9 kHz: %.0f Hz", r.done.empty() ? 0.0 : r.done[0].rf.t3Hz);
+        CHECK(r.done.size() == 1 && !r.done[0].rf.onValid && r.done[0].rf.offValid && near(r.done[0].rf.t3.worst(), -9000, 1900), "switching off pulled by -9 kHz: %.0f Hz", r.done.empty() ? 0.0 : r.done[0].rf.t3.worst());
         Tx p;
         p.pullHz = 14000.0; p.pullMs = 6.0;
         p.s.assign(400, 1);
         for (size_t i = 0; i < p.s.size(); i++) { p.s[i] = i % 2 ? 1 : -1; }       // 83 ms in front of the header
         call(p, c, 8);
         const Run q = run(p.make(5));
-        // 14 kHz falling with 6 ms: mean over the first millisecond 12.9 kHz, 10 ms later 2.6 kHz
-        CHECK(q.done.size() == 1 && q.done[0].rf.onValid && near(q.done[0].rf.t1Hz, 12900, 900) && near(q.done[0].rf.t2Hz, 2430, 700), "switching on: %.0f Hz in t1, %.0f Hz in t2", q.done.empty() ? 0.0 : q.done[0].rf.t1Hz, q.done.empty() ? 0.0 : q.done[0].rf.t2Hz);
+        // 14 kHz falling with 6 ms: middle of the peaks over the first 0.8 ms 13 kHz, 10 ms later
+        // 2.6 kHz; the low deviation pattern itself leaves the middle at 0
+        CHECK(q.done.size() == 1 && q.done[0].rf.onValid && near(q.done[0].rf.t1.worst(), 12900, 900) && near(q.done[0].rf.t2.worst(), 2430, 700), "switching on: %.0f Hz in t1, %.0f Hz in t2", q.done.empty() ? 0.0 : q.done[0].rf.t1.worst(), q.done.empty() ? 0.0 : q.done[0].rf.t2.worst());
+        CHECK(q.done.size() == 1 && near(q.done[0].rf.t1.worst(1000.0) - q.done[0].rf.t1.worst(), 1000, 1), "against the assigned frequency 1 kHz lower");
+        // standard low deviation pattern, nothing pulled: the middle stays on the carrier (t1 with the half symbol at the start)
+        p.pullHz = 0.0; p.snrDb = 80.0;
+        p.s.clear();
+        for (int i = 0; i < 400; i++) { p.s.push_back(i % 4 < 2 ? 1 : -1); }
+        call(p, c, 8);
+        const Run l = run(p.make(6));
+        CHECK(l.done.size() == 1 && l.done[0].rf.onValid && std::fabs(l.done[0].rf.t1.worst()) < 500 && std::fabs(l.done[0].rf.t2.worst()) < 100, "low deviation pattern: %.0f Hz in t1, %.0f Hz in t2", l.done.empty() ? 0.0 : l.done[0].rf.t1.worst(), l.done.empty() ? 0.0 : l.done[0].rf.t2.worst());
     }
     {
         // encrypted, next transmission without a terminator

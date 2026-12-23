@@ -1121,7 +1121,7 @@ def test_ysf():
 
 def test_p25():
     """P25 phase 1 receiver and transmitter measurements (p25_phy.h, p25_rx.h, p25_link.h,
-    p25_rf.h; TIA-102.BAAA-A, TIA-102.CAAB-C) with generated signals: codes against the
+    p25_rf.h; TIA-102.BAAA-A, TIA-102.CAAB-D, TIA-102.CAAA-E) with generated signals: codes against the
     matrices of the standard, addresses, speech frames, encryption, late entry, fading;
     deviation, carrier, symbol rate, transmit filter, adjacent channel power ratio,
     switching and test patterns set to known values; CQPSK told; noise only."""

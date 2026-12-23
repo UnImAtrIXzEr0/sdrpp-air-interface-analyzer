@@ -1,14 +1,17 @@
 #pragma once
-// P25 transmitters on RF, TIA-102.CAAB-C (2010):
-//  - adjacent channel power ratio (3.2.8.1): 67 dB or more, measurement bandwidth 6 kHz,
-//    resolution bandwidth 100 Hz. Here: mean spectrum over the voice data units (4096 point
-//    FFT, 4 term Blackman-Harris window: 70 Hz), power within +-9.5 kHz of the carrier over
-//    the power within +-3 kHz around +-12.5 kHz from the carrier
-//  - transient frequency behaviour (3.2.18, figures 1 and 2, table 3-23): mean frequency
-//    against the carrier of the transmission after switching on (t1, t2) and before the
-//    power is gone (t3), mean over 1 ms
-// The method of measurement (TIA-102.CAAA) was not at hand: how the instants of switching and
-// the reference power are defined there may differ.
+// P25 transmitters on RF: limits of TIA-102.CAAB-D (2013), measured as in TIA-102.CAAA-E.
+//  - adjacent channel power ratio (CAAB 3.2.8.1, CAAA 2.2.8): 67 dB or more, measurement
+//    bandwidth 6 kHz, resolution bandwidth 100 Hz, average power, reference: the power in the
+//    authorized bandwidth (11.25 kHz), the smaller ratio of both sides counts. Here: mean
+//    spectrum over the voice data units (20 ms, 4 term Blackman-Harris window: 100 Hz).
+//    Offsets from the carrier of the transmitter; speech instead of the test pattern
+//  - transient frequency behaviour (CAAB 3.2.18, figures 1 and 2, table 25, CAAA 2.2.18):
+//    middle between the positive and negative peak of the demodulated signal (audio
+//    bandwidth 15 kHz) in t1 and t2 after switching on and in t3 before switching off.
+//    The transmitter captures the demodulator from a signal 30 dB weaker (2.2.18.2 m), n)):
+//    that is where t1 starts and t3 ends. The peaks are taken over 4 symbols, a period of
+//    the low deviation pattern. The high pass of 15 Hz is left out: it would hide a
+//    lasting offset
 // Input: the 144 kS/s samples of the analysis tap. The noise of the receiver is measured
 // between transmissions. No SDR++ dependencies, unit-testable.
 #include <algorithm>
@@ -20,10 +23,14 @@
 
 namespace p25 {
     constexpr double ACPR_DB = 67.0;                      // 3.2.8.1
+    constexpr double ACPR_REF_HZ = 11250.0;               // authorized bandwidth at 12.5 kHz spacing (CAAA 1.4.4.8)
+    // 3.2.8.1 does not hold in the 700 MHz band
+    inline bool acprLimit(double hz) { return hz < 1e9 && !(hz >= 746e6 && hz <= 806e6); }
     constexpr double ACPR_LIMITED_DB = 10.0;              // within this of the receiver noise: not rated
     constexpr double TRANS_T13_HZ = 12500.0, TRANS_T2_HZ = 6250.0;   // 3.2.18
     constexpr double TRANS_EXEMPT_DBM = 37.8;             // 6 W or less: t1 and t3 may exceed it
-    // table 3-23 (ms); false: no values for this frequency
+    constexpr double TRANS_MOD_HZ = 2400.0;               // the middle of the peaks moves this much with speech
+    // table 25 (ms); false: no values for this frequency
     struct TransTimes { double t1 = 0.0, t2 = 0.0, t3 = 0.0; };
     inline bool transTimes(double hz, TransTimes& t) {
         if (hz >= 30e6 && hz <= 300e6) { t = { 5.0, 20.0, 5.0 }; return true; }
@@ -32,13 +39,20 @@ namespace p25 {
         return false;
     }
 
+    // range of the mean frequency against the carrier of the transmission (Hz)
+    struct TransRange {
+        double lo = 0.0, hi = 0.0;
+        // largest difference (signed), 'off': carrier against the assigned frequency
+        double worst(double off = 0.0) const { return std::fabs(lo + off) > std::fabs(hi + off) ? lo + off : hi + off; }
+    };
+
     struct RfResult {
         int frames = 0;
         double acprDb[2] = { 0, 0 };         // -12.5, +12.5 kHz
         bool floorValid = false;
         double floorDb[2] = { 0, 0 };        // the ratio the noise of the receiver alone gives
         bool onValid = false, offValid = false;
-        double t1Hz = 0.0, t2Hz = 0.0, t3Hz = 0.0;   // largest mean frequency difference (signed)
+        TransRange t1, t2, t3;
         TransTimes times;
         double acpr() const { return (std::min)(acprDb[0], acprDb[1]); }
         double floor() const { return (std::min)(floorDb[0], floorDb[1]); }
@@ -50,17 +64,19 @@ namespace p25 {
         static constexpr double FS = 144000.0;
         static constexpr int RING = 1 << 19;              // 3.6 s
         static constexpr int NF = 4096;
-        static constexpr int NT = 65, HALF = NT / 2, AVG = 144;   // discriminator: filter, mean over 1 ms
+        static constexpr int NW = 2880;                   // window: 20 ms
+        static constexpr int NT = 65, HALF = NT / 2, PK = 120;   // discriminator: filters, peaks over 4 symbols
 
         RfMeter() {
-            win.resize(NF);
-            for (int i = 0; i < NF; i++) {
-                const double x = 2.0 * M_PI * i / NF;
+            win.resize(NW);
+            for (int i = 0; i < NW; i++) {
+                const double x = 2.0 * M_PI * i / NW;
                 win[i] = (float)(0.35875 - 0.48829 * std::cos(x) + 0.14128 * std::cos(2 * x) - 0.01168 * std::cos(3 * x));
             }
             tw.resize(NF / 2);
             for (int i = 0; i < NF / 2; i++) { tw[i] = cf((float)std::cos(2.0 * M_PI * i / NF), (float)-std::sin(2.0 * M_PI * i / NF)); }
             lp = fsk4::lowpass(NT, 22000.0 / FS, 6.0);
+            audio = fsk4::lowpass(NT, 15000.0 / FS, 6.0);
             ring.assign(RING, cf(0, 0));
             reset();
         }
@@ -133,16 +149,16 @@ namespace p25 {
         }
         // mean power around the carrier, at -12.5 and at +12.5 kHz
         bool spectrum(int64_t from, int64_t to, double c, double* p) {
-            if (!avail(from, to) || to - from < NF) { return false; }
+            if (!avail(from, to) || to - from < NW) { return false; }
             p[0] = p[1] = p[2] = 0.0;
             int k = 0;
             std::vector<cf> x(NF);
-            for (int64_t s = from; s + NF <= to; s += NF / 2, k++) {
-                for (int i = 0; i < NF; i++) { x[i] = at(s + i) * win[i]; }
+            for (int64_t s = from; s + NW <= to; s += NW / 2, k++) {
+                for (int i = 0; i < NF; i++) { x[i] = i < NW ? at(s + i) * win[i] : cf(0, 0); }
                 fft(x);
                 for (int i = 0; i < NF; i++) {
                     const double f = (i < NF / 2 ? i : i - NF) * FS / NF - c, e = std::norm(x[i]);
-                    if (std::fabs(f) <= 9500.0) { p[0] += e; }
+                    if (std::fabs(f) <= 0.5 * ACPR_REF_HZ) { p[0] += e; }
                     else if (std::fabs(f + 12500.0) <= 3000.0) { p[1] += e; }
                     else if (std::fabs(f - 12500.0) <= 3000.0) { p[2] += e; }
                 }
@@ -166,27 +182,53 @@ namespace p25 {
         }
         // mean power over 0.5 ms
         double env(int64_t m) const { double s = 0.0; for (int k = -36; k < 36; k++) { s += std::norm(at(m + k)); } return s / 72.0; }
-        // largest mean frequency difference (1 ms) from 'carrier' within [a, b); parts with less
-        // than ref - 20 dB are left out
-        double worst(int64_t a, int64_t b, double carrier, double ref) const {
-            const int N = (int)(b - a);
-            std::vector<double> d(N, 0.0);
-            std::vector<char> ok(N, 0);
-            cf prev(0, 0);
-            for (int i = -1; i < N; i++) {
-                cf s(0, 0);
-                for (int k = 0; k < NT; k++) { s += at(a + i + k - HALF) * lp[k]; }
-                if (i >= 0) { ok[i] = std::norm(s) > 0.01 * ref && std::norm(prev) > 0.01 * ref; d[i] = std::arg(s * std::conj(prev)) * FS / (2.0 * M_PI) - carrier; }
+        // power behind the filter of the discriminator
+        double filtered(int64_t m, cf& s) const {
+            s = cf(0, 0);
+            for (int k = 0; k < NT; k++) { s += at(m + k - HALF) * lp[k]; }
+            return std::norm(s);
+        }
+        // middle of the peaks against 'carrier' within [a, b); quiet: 2 ms without the
+        // transmitter. Parts below ref - 30 dB or less than 10 dB above the noise are left out,
+        // false when that is more than half
+        bool middle(int64_t a, int64_t b, int64_t quiet, double carrier, double ref, TransRange& out) const {
+            const int N = (int)(b - a), G = HALF;
+            double noise = 0.0;
+            cf s, prev(0, 0);
+            for (int i = 0; i < 288; i++) { noise += filtered(quiet + i, s) / 288.0; }
+            const double thr = (std::max)(1e-3 * ref, 10.0 * noise);
+            std::vector<float> d(N + 2 * G, 0.0f), y(N, 0.0f);
+            std::vector<char> ok(N + 2 * G, 0);
+            bool was = false;
+            int last = -1;
+            for (int i = 0; i <= N; i++) {
+                const bool is = filtered(a + i - 1, s) > thr;
+                if (i > 0 && is && was) {
+                    const int q = G + i - 1;
+                    d[q] = (float)(std::arg(s * std::conj(prev)) * FS / (2.0 * M_PI) - carrier);
+                    ok[q] = 1;
+                    // gaps take the nearest value: no noise through the audio filter
+                    for (int g = last + 1; g < q; g++) { d[g] = last < 0 || q - g < g - last ? d[q] : d[last]; }
+                    last = q;
+                }
+                was = is;
                 prev = s;
             }
-            double sm = 0.0, w = 0.0;
-            int cnt = 0;
+            if (last < 0) { return false; }
+            for (int g = last + 1; g < N + 2 * G; g++) { d[g] = d[last]; }
+            for (int i = 0; i < N; i++) { for (int k = 0; k < NT; k++) { y[i] += d[i + k] * audio[k]; } }
+            int run = 0, cnt = 0;
             for (int i = 0; i < N; i++) {
-                if (ok[i]) { sm += d[i]; cnt++; }
-                if (i >= AVG && ok[i - AVG]) { sm -= d[i - AVG]; cnt--; }
-                if (i >= AVG - 1 && cnt == AVG && std::fabs(sm / cnt) > std::fabs(w)) { w = sm / cnt; }
+                run = ok[G + i] ? run + 1 : 0;
+                if (run < PK) { continue; }
+                const auto mm = std::minmax_element(y.begin() + (i - PK + 1), y.begin() + (i + 1));
+                const double v = 0.5 * ((double)*mm.first + (double)*mm.second);
+                if (cnt == 0) { out.lo = out.hi = v; }
+                out.lo = (std::min)(out.lo, v);
+                out.hi = (std::max)(out.hi, v);
+                cnt++;
             }
-            return w;
+            return 2 * cnt >= N;
         }
         void edgeOn() {
             TransTimes t;
@@ -198,11 +240,10 @@ namespace p25 {
                 if (env(m) < 1e-3 * ref) { e = m; break; }
             }
             const int64_t a = (int64_t)(t.t1 * FS / 1000.0), b = (int64_t)(t.t2 * FS / 1000.0);
-            if (e < 0 || !avail(e - NT, e + a + b + NT)) { return; }
+            if (e < 0 || !avail(e - 504 - NT, e + a + b + NT)) { return; }
             r.times = t;
-            r.t1Hz = worst(e, e + a, car, ref);
-            r.t2Hz = worst(e + a, e + a + b, car, ref);
-            r.onValid = true;
+            const int64_t q = e - 504;                    // 3.5 ms before
+            r.onValid = middle(e, e + a, q, car, ref, r.t1) && middle(e + a, e + a + b, q, car, ref, r.t2);
         }
         void edgeOff() {
             TransTimes t;
@@ -213,13 +254,12 @@ namespace p25 {
                 if (env(m) < 1e-3 * offPower) { e = m; break; }
             }
             const int64_t a = (int64_t)(t.t3 * FS / 1000.0);
-            if (e < 0 || !avail(e - a - NT, e + NT)) { return; }
+            if (e < 0 || !avail(e - a - NT, e + 504 + NT)) { return; }
             offRes.times = t;
-            offRes.t3Hz = worst(e - a, e, offCarrier, offPower);
-            offRes.offValid = true;
+            offRes.offValid = middle(e - a, e, e + 216, offCarrier, offPower, offRes.t3);
         }
 
-        std::vector<float> win, lp;
+        std::vector<float> win, lp, audio;
         std::vector<cf> tw, ring;
         uint64_t n = 0, curTag = 0, offTag = 0;
         double rfHz = 0.0;

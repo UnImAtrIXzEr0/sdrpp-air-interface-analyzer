@@ -7809,7 +7809,7 @@ private:
                                                "encrypted (up to 0.4 s). Display and measurements do not depend on it."));
         }
         ImGui::Spacing();
-        instHeader(ui_text::T("Transmitter under test"), ImGui::GetContentRegionAvail().x, "TIA-102.CAAB-C (2010)");
+        instHeader(ui_text::T("Transmitter under test"), ImGui::GetContentRegionAvail().x, "TIA-102.CAAB-D (2013)");
         if (tw::Toggle(ui_text::L("Transmit power known", "_inst_p25pk_" + name).c_str(), &p25PowerKnown)) { ch = true; }
         if (p25PowerKnown) {
             tw::SameLineFor(90.0f * style::uiScale + tw::textWidth("dBm") + ImGui::GetStyle().ItemInnerSpacing.x);
@@ -7830,7 +7830,7 @@ private:
             p25Rx.setVoice(p25Voice);
         }
         ImGui::Spacing();
-        tw::TextDisabled("%s", ui_text::T("Limits of the 2010 edition (CAAB-C); later editions exist and may differ. Amateur radio\n"
+        tw::TextDisabled("%s", ui_text::T("Limits of the 2013 edition (CAAB-D); a later one exists and may differ. Amateur radio\n"
                                           "equipment is not subject to them: reference only. Carrier and symbol rate are judged\n"
                                           "only with an external reference or a calibrated SDR (page Calibration & reference)."));
     }
@@ -7923,7 +7923,7 @@ private:
         ImGui::PopFont();
     }
 
-    // transmitter measurements (TIA-102.CAAB-C, 2010) of the current or last transmission
+    // transmitter measurements (TIA-102.CAAB-D, CAAA-E) of the current or last transmission
     void drawP25MeasTable(float w) {
         TetraP25Receiver::Snapshot sn = p25Rx.get();
         const p25::Transmission& t = sn.cur;
@@ -7934,7 +7934,7 @@ private:
         for (int k = 0; k < 2; k++) { tone[k] = sn.toneT[k] != 0 && sn.tone[k].valid && difftime(now, sn.toneT[k]) < 60.0; }
         const bool have = sn.hasCur && m.valid();
         instHeader(ui_text::T("P25 transmitter"), w, ui_text::T("untested"));
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Measurements checked with generated signals only, not yet with real P25 transmitters.\nClause numbers: TIA-102.CAAB-C (2010). Later editions and the methods of measurement\n(TIA-102.CAAA) were not at hand: limits and definitions may differ there.")); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Measurements checked with generated signals only, not yet with real P25 transmitters.\nLimits and clause numbers: TIA-102.CAAB-D (2013), methods of measurement: TIA-102.CAAA-E.\nMeasured on speech instead of the test pattern of the standard. A later edition of the\nlimits (CAAB-E) was not at hand.")); }
         if (!have && !tone[0] && !tone[1]) {
             tw::TextDisabled("%s", ui_text::T(sn.hasCur && t.cqpsk() ? "CQPSK: not measured (C4FM only)" : "no P25 speech measured yet"));
             return;
@@ -7978,7 +7978,7 @@ private:
                     freqRef == 0 ? ui_text::T("indicative") : tolHz <= 0.0 ? ui_text::T("no limit") : lim, "%+.0f Hz (±%.0f)", m.carrierHz, m.carrierSdHz);
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip(ui_text::T("Mean frequency of the data units against the tuned frequency; in brackets the spread of\n"
-                                             "the means (from %+.0f to %+.0f Hz). Limit of table 3-13 for this frequency: %.2f ppm\n"
+                                             "the means (from %+.0f to %+.0f Hz). Limit of table 15 for this frequency: %.2f ppm\n"
                                              "(%s; 0: no value there). Judged only with an external reference or a calibrated SDR.\n"
                                              "Course over the transmission in the view 4FSK modulation."),
                                   m.carrierMin, m.carrierMax, tolPpm, ui_text::T(base ? "base station" : "mobile station"));
@@ -8008,7 +8008,7 @@ private:
                 measRow("Carrier settling", ST_NONE, ui_text::T("no limit"), "%+.0f Hz", m.settleHz);
                 if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", ui_text::T("Carrier in the first 200 ms after keying minus the carrier from 1 s on.\nCourse in the view 4FSK modulation.")); }
             }
-            drawP25RfRows(rf);
+            drawP25RfRows(rf, m.carrierHz);
         }
         if (tone[0] || tone[1]) {
             measSection(ui_text::T("Test patterns 3.2.15"));
@@ -8031,7 +8031,7 @@ private:
         tw::TextDisabled("%s: %s", ui_text::T("Reference"), ui_text::T(refs[std::clamp(freqRef, 0, 2)]));
     }
     // adjacent channel power ratio and frequency while switching
-    void drawP25RfRows(const p25::RfResult& rf) {
+    void drawP25RfRows(const p25::RfResult& rf, double carrierHz) {
         const bool trans = rf.onValid || rf.offValid;
         if (rf.frames < 5 && !trans) { return; }
         measSection(ui_text::T("ACPR, switching"));
@@ -8039,13 +8039,14 @@ private:
         if (rf.frames >= 5) {
             // below the limit no verdict: noise, phase noise and overload of the SDR look the same
             const double a = rf.acpr();
-            const bool ok = a >= p25::ACPR_DB, rx = !ok && rf.floorValid && a > rf.floor() - p25::ACPR_LIMITED_DB;
-            measRow("ACPR ±12.5 kHz 3.2.8", ok ? ST_OK : ST_NONE, rx ? ui_text::T("receiver") : "67 dB", "%.1f dB", a);
+            const bool lim67 = p25::acprLimit(mainVfoFreq()), ok = lim67 && a >= p25::ACPR_DB, rx = !ok && rf.floorValid && a > rf.floor() - p25::ACPR_LIMITED_DB;
+            measRow("ACPR ±12.5 kHz 3.2.8", ok ? ST_OK : ST_NONE, rx ? ui_text::T("receiver") : lim67 ? "67 dB" : ui_text::T("no limit"), "%.1f dB", a);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip(ui_text::T("Power of the transmitter against that within 6 kHz at -12.5 / +12.5 kHz from its carrier:\n"
-                                             "%.1f / %.1f dB over %d data units; ideal C4FM %.1f dB. Limit 67 dB or more. The noise of the\n"
-                                             "receiver alone gives %.1f dB. Below the limit there is no verdict: phase noise and\n"
-                                             "overload of the SDR look the same as a poor transmitter."),
+                ImGui::SetTooltip(ui_text::T("Power in the authorized bandwidth (11.25 kHz) against that within 6 kHz at -12.5 / +12.5 kHz\n"
+                                             "from the carrier (CAAA-E 2.2.8): %.1f / %.1f dB over %d data units; the smaller value counts.\n"
+                                             "Ideal C4FM %.1f dB. Limit 67 dB or more, not in the 700 MHz band. The noise of the receiver\n"
+                                             "alone gives %.1f dB. Below the limit there is no verdict: phase noise and overload of the SDR\n"
+                                             "look the same as a poor transmitter."),
                                   rf.acprDb[0], rf.acprDb[1], rf.frames, p25::ACPR_IDEAL_DB, rf.floorValid ? rf.floor() : 0.0);
             }
         }
@@ -8053,22 +8054,27 @@ private:
         p25::TransTimes tt;
         if (!p25::transTimes(mainVfoFreq(), tt)) { return; }
         const bool big = p25PowerKnown && p25PowerDbm > p25::TRANS_EXEMPT_DBM;
+        // the assigned frequency is known only with a reference
+        const double off = freqRef != 0 ? carrierHz : 0.0;
         auto row = [&](const char* label, double hz, double maxHz, double ms, bool exempt) {
-            const bool ok = std::fabs(hz) <= maxHz;
+            const bool ok = std::fabs(hz) <= maxHz, exc = exempt && !big;
+            const bool mod = !ok && !exc && std::fabs(hz) <= maxHz + p25::TRANS_MOD_HZ;
             snprintf(lim, sizeof(lim), "±%.2f kHz", maxHz / 1000.0);
-            measRow(label, ok ? ST_OK : exempt && !big ? ST_NONE : ST_BAD, !ok && exempt && !big ? ui_text::T("only above 6 W") : lim, "%+.2f kHz (%.0f ms)", hz / 1000.0, ms);
+            measRow(label, ok ? ST_OK : exc || mod ? ST_NONE : ST_BAD, ok ? lim : exc ? ui_text::T("only above 6 W") : mod ? ui_text::T("modulation") : lim, "%+.2f kHz (%.0f ms)", hz / 1000.0, ms);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("%s", ui_text::T("Largest difference of the mean frequency (1 ms) from the carrier of the transmission:\n"
-                                                   "t1 right after switching on, t2 after that, t3 before switching off (table 3-23).\n"
-                                                   "Transmitters of 6 W or less may exceed the limit in t1 and t3: judged only with a\n"
-                                                   "known power above 6 W (settings, page P25 receiver)."));
+                ImGui::SetTooltip("%s", ui_text::T("Largest offset of the middle between the positive and negative peak (CAAA-E 2.2.18): t1 after\n"
+                                                   "switching on, t2 after that, t3 before switching off (table 25), from and to 30 dB below full\n"
+                                                   "power. Against the carrier of the transmission, with an external reference or a calibrated SDR\n"
+                                                   "against the tuned frequency. Speech instead of the test pattern shifts the middle by up to\n"
+                                                   "2.4 kHz: no verdict that close above the limit. Transmitters of 6 W or less may exceed it in t1\n"
+                                                   "and t3: judged only with a known power above 6 W (settings, page P25 receiver)."));
             }
         };
         if (rf.onValid) {
-            row("Switching on t1 3.2.18", rf.t1Hz, p25::TRANS_T13_HZ, tt.t1, true);
-            row("Switching on t2 3.2.18", rf.t2Hz, p25::TRANS_T2_HZ, tt.t2, false);
+            row("Switching on t1 3.2.18", rf.t1.worst(off), p25::TRANS_T13_HZ, tt.t1, true);
+            row("Switching on t2 3.2.18", rf.t2.worst(off), p25::TRANS_T2_HZ, tt.t2, false);
         }
-        if (rf.offValid) { row("Switching off t3 3.2.18", rf.t3Hz, p25::TRANS_T13_HZ, tt.t3, true); }
+        if (rf.offValid) { row("Switching off t3 3.2.18", rf.t3.worst(off), p25::TRANS_T13_HZ, tt.t3, true); }
     }
 
     void drawP25Mod(float w) {

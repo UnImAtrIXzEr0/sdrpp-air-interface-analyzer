@@ -1,8 +1,9 @@
 #pragma once
 // P25 phase 1 transmissions and transmitter measurements from the data units of p25_rx.h.
 // Contents: TIA-102.BAAA-A (header word 5.2, link control 5.5, encryption sync 5.4, low speed
-// data 5.6), speech frames to a callback (no vocoder here). Limits: TIA-102.CAAB-C (2010).
-// Later editions exist (CAAB-E with two addenda) and were not at hand.
+// data 5.6), speech frames to a callback (no vocoder here). Limits: TIA-102.CAAB-D (2013),
+// methods of measurement: TIA-102.CAAA-E. A later edition of the limits exists (CAAB-E with
+// two addenda) and was not at hand.
 // Measured on speech (logical link data units): the ideal symbols are the frame sync, the
 // network identifier, the link control or encryption sync word and the low speed data,
 // encoded again, and the symbol decisions of the speech frames.
@@ -23,13 +24,13 @@
 
 namespace p25 {
     constexpr double DEV_MIN_HZ = 1620.0, DEV_MAX_HZ = 1980.0;     // 3.2.16
-    constexpr double FID_A_PCT = 5.0, FID_B_PCT = 10.0;            // table 3-20
+    constexpr double FID_A_PCT = 5.0, FID_B_PCT = 10.0;            // table 22
     constexpr double RATE_TOL_PPM = 10.0;                          // 3.2.17
     constexpr double TONE_HIGH_MIN = 2544.0, TONE_HIGH_MAX = 3111.0, TONE_LOW_MIN = 848.0, TONE_LOW_MAX = 1037.0;   // 3.2.15
     constexpr double TONE_HIGH_HZ = 2827.4, TONE_LOW_HZ = 942.5;
     constexpr double ACPR_IDEAL_DB = 68.5;                         // ideal C4FM (simulated)
     constexpr float CQPSK_MID_VAR = -0.27f;                        // below: CQPSK
-    // operating frequency accuracy, table 3-13 (ppm); 0: no value for this frequency
+    // operating frequency accuracy, table 15 (ppm); 0: no value for this frequency
     inline double freqTolPpm(bool base, double hz) {
         if (hz < 100e6) { return base ? 2.5 : 5.0; }
         if (hz >= 138e6 && hz <= 174e6) { return base ? 1.5 : 2.5; }
