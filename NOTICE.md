@@ -19,7 +19,35 @@ not to the authors of SDR++ or SDR++Brown.
 | TETRA demodulator plugin | cropinghigh | GPL-3.0 | <https://github.com/cropinghigh/sdrpp-tetra-demodulator> |
 | osmo-tetra (TETRA lower/upper MAC decoder) | Harald Welte, Sylvain Munaut, Holger Hans Peter Freyther and contributors (Osmocom) | AGPL-3.0 | <https://gitea.osmocom.org/tetra/osmo-tetra> |
 | TETRA speech codec | ETSI, reference code of ETSI EN 300 395-2 (downloaded from ETSI at build time) | ETSI terms | <https://www.etsi.org> |
+| mbelib (AMBE / IMBE speech decoding for DMR, C4FM, P25 and NXDN; linked statically into the analyzer module) | © 2010 mbelib Author (GPG key ID 0xEA5EFE2C); repository kept by szechyjs | ISC | <https://github.com/szechyjs/mbelib> (commit 9a04ed5c78176a9965f3d43f7aa1b1f5330e771f, sources unchanged, downloaded at build time; only its build file is adapted) |
+| Codec 2 (speech decoding for M17; shared library) | David Rowe and the Codec 2 contributors | LGPL-2.1 | Windows: <https://github.com/UnImAtrIXzEr0/codec2> at commit 78bad410515690eac071865dd564f1cf1c44f8db (release 1.3.0 of <https://github.com/drowe67/codec2>); Linux: `libcodec2` of Ubuntu 24.04, the system the AppImage is built on |
 | Modifications of this edition | © 2026 UnImAtrIXzEr0 | GPL-3.0 | <https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer> |
+
+Copyright and permission notice of mbelib (file `COPYRIGHT` of its sources):
+
+```
+Copyright (C) 2010 mbelib Author
+GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND ISC DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS.  IN NO EVENT SHALL ISC BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE
+OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+```
+
+mbelib implements speech codecs (AMBE, IMBE) whose methods may be covered by
+patents in some countries. Its authors state that the library is meant for
+research and education; see the patent notice in its README. Whoever uses
+the speech decoding of DMR, C4FM, P25 or NXDN is responsible for checking
+whether that is allowed where they are. Codec 2 is used as a separate
+shared library and can be replaced by another build of the same version.
 
 The full list of SDR++ contributors, libraries, hardware donators and
 patrons is kept unchanged in the program (Info / credits screen) and in

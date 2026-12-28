@@ -6,6 +6,7 @@
 // DSP-only VFO of the IQ front end with its own pi/4-DQPSK demodulator.
 
 #include "iso_time.h"
+#include "ui_text.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -194,7 +195,7 @@ public:
             // main carrier
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted("Main (TETRA VFO)");
+            ImGui::TextUnformatted(ui_text::T("Main (TETRA VFO)"));
             ImGui::TableSetColumnIndex(1);
             if (mainFreq > 1e6) { ImGui::TextColored(val, "%.4f", mainFreq / 1e6); }
             ImGui::TableSetColumnIndex(2);
@@ -213,7 +214,7 @@ public:
                 ImGui::TextColored(val, "%.4f", c.freqHz / 1e6);
                 if (!c.inSpan) {
                     ImGui::TableSetColumnIndex(2);
-                    ImGui::TextColored(warn, "outside SDR span");
+                    ImGui::TextColored(warn, ui_text::T("outside SDR span"));
                 }
                 else if (c.valid) {
                     ImGui::TableSetColumnIndex(2);
@@ -233,21 +234,21 @@ public:
                 }
                 ImGui::TableSetColumnIndex(7);
                 if (ImGui::SmallButton(("x##_cm_del_" + std::to_string(i) + id).c_str())) { del = i; }
-                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Remove this carrier"); }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Remove this carrier")); }
             }
             ImGui::EndTable();
             if (del >= 0) { remove(del); }
         }
         if (carriers.empty()) {
-            tw::TextDisabled("Add carriers inside the SDR bandwidth (e.g. neighbour cells from\n"
-                             "the network information) to compare level and MER over time.");
+            tw::TextDisabled(ui_text::T("Add carriers inside the SDR bandwidth (e.g. neighbour cells from\n"
+                             "the network information) to compare level and MER over time."));
             return;
         }
         // level history of all carriers
         ImGui::SetNextItemWidth(90.0f * style::uiScale);
         ImGui::Combo(("Level history##_cm_span_" + id).c_str(), &spanIdx, "10 min\0" "1 h\0" "6 h\0" "24 h\0");
         drawHistory(id, width, pal, cal ? levelCal : 0.0f);
-        tw::TextDisabled("Each carrier needs about as much CPU as one more VFO.");
+        tw::TextDisabled(ui_text::T("Each carrier needs about as much CPU as one more VFO."));
     }
 
 private:

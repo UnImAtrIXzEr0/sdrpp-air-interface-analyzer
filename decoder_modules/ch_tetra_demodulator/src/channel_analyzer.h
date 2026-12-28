@@ -23,6 +23,7 @@
 #include <gui/main_window.h>
 #include <signal_path/signal_path.h>
 #include "analysis_tap.h"
+#include "ui_text.h"
 #include "const_view.h"
 #include "tetra_colors.h"
 #include "tetra_layout.h"
@@ -89,13 +90,13 @@ public:
         bool changed = false;
         if (!inst && tw::Toggle(("Run multipath analysis##_mp_run_" + id).c_str(), &run)) { changed = true; }
         if (!inst && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Channel estimate from the training sequences of the downlink bursts of\n"
+            ImGui::SetTooltip(ui_text::T("Channel estimate from the training sequences of the downlink bursts of\n"
                               "the TETRA VFO (separate tap). Echoes from about 55 us (17 km detour)\n"
                               "up to 222 us are shown separately; shorter ones widen the main path.\n"
-                              "Needs a clean signal (MER above about 15 dB).");
+                              "Needs a clean signal (MER above about 15 dB)."));
         }
         if (!run) {
-            tw::TextDisabled("Echoes (delay, level) and extra delay spread of the\ndownlink, e.g. while driving or at a new site.");
+            tw::TextDisabled(ui_text::T("Echoes (delay, level) and extra delay spread of the\ndownlink, e.g. while driving or at a new site."));
             return changed;
         }
         if (!status.empty()) { tw::TextColored(tc::warn(), "%s", status.c_str()); }
@@ -111,18 +112,18 @@ public:
             tw::TextDisabled(r.quality > 0 ? "no training sequences found (decoder locked? MER?)" : "collecting...");
             return changed;
         }
-        tw::Text("Slots evaluated:"); tw::SameTextColored(tc::val(), "%d", r.slots);
-        tw::Text("Strongest echo:");
+        tw::Text(ui_text::T("Slots evaluated:")); tw::SameTextColored(tc::val(), "%d", r.slots);
+        tw::Text(ui_text::T("Strongest echo:"));
         if (!std::isnan(r.mp.echoDelayUs)) {
             tw::SameTextColored(tc::warn(), "%+.0f us (%.1f km detour), %.1f dB", r.mp.echoDelayUs, std::fabs(r.mp.echoDelayUs) * 0.29979, r.mp.echoLevelDb);
         }
-        else { tw::SameTextColored(tc::good(), "none above -15 dB"); }
-        tw::Text("Extra delay spread:");
+        else { tw::SameTextColored(tc::good(), ui_text::T("none above -15 dB")); }
+        tw::Text(ui_text::T("Extra delay spread:"));
         tw::SameTextColored(tc::val(), "%.1f us", r.mp.extraSpreadUs);
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("RMS delay spread of the measured profile beyond that of an ideal\n"
+            ImGui::SetTooltip(ui_text::T("RMS delay spread of the measured profile beyond that of an ideal\n"
                               "signal. TETRA receivers cope with echoes up to about a quarter\n"
-                              "symbol (14 us) without loss; larger values reduce the MER.");
+                              "symbol (14 us) without loss; larger values reduce the MER."));
         }
         drawProfile(id, width, pal, r);
         return changed;

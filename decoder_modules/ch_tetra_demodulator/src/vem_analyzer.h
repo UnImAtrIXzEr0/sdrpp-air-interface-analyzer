@@ -22,6 +22,7 @@
 #include <gui/main_window.h>
 #include <signal_path/signal_path.h>
 #include "analysis_tap.h"
+#include "ui_text.h"
 #include "tetra_colors.h"
 #include "tetra_layout.h"
 #include "etsi_vem.h"
@@ -86,70 +87,70 @@ public:
         ImVec4 val = tc::val(), good = tc::good(), bad = tc::bad(), warn = tc::warn();
         if (tw::Toggle(("Modulation accuracy (TS 100 394-1, 10.1.3)##_vem_run_" + id).c_str(), &run)) { changed = true; }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Vector error per burst as in the conformance test: TETRA filter (root raised\n"
+            ImGui::SetTooltip(ui_text::T("Vector error per burst as in the conformance test: TETRA filter (root raised\n"
                               "cosine 0.35, 33 symbols), one frequency / phase / timing / amplitude /\n"
                               "origin offset per burst, no tracking loops. An amplitude change over the\n"
                               "burst is part of the vector error (TS 100 392-2 6.6.1.2). Ideal symbols are\n"
                               "exact: only bursts whose blocks pass the CRC are used and coded again bit\n"
                               "by bit (speech bursts are left out). Vector error: normal downlink bursts\n"
                               "with training sequence 1 only (10.1.2), last 200; frequency: every burst.\n"
-                              "Limits (7.3.1.2): RMS < 10 %% in any burst, peak < 30 %%, residual carrier < 5 %%.");
+                              "Limits (7.3.1.2): RMS < 10 %% in any burst, peak < 30 %%, residual carrier < 5 %%."));
         }
         if (!run) { return changed; }
         if (!status.empty()) { tw::TextColored(warn, "%s", status.c_str()); return changed; }
         TetraVemResult r = get();
-        if (!r.gridValid) { tw::TextDisabled("looking for the slot grid..."); return changed; }
-        if (!r.cellKnown) { tw::TextDisabled("waiting for a synchronisation burst (cell identity)..."); }
+        if (!r.gridValid) { tw::TextDisabled(ui_text::T("looking for the slot grid...")); return changed; }
+        if (!r.cellKnown) { tw::TextDisabled(ui_text::T("waiting for a synchronisation burst (cell identity)...")); }
         tw::Text("Bursts:"); tw::SameTextColored(r.n >= etsi_vem::Stats::TARGET ? good : val, "%d/%d", r.n, etsi_vem::Stats::TARGET);
-        tw::SameTextDisabled("(left out: %llu speech/CRC, %llu other, %llu not NDB TS1, %llu at stream breaks)", (unsigned long long)(r.rejTraffic + r.rejCrc),
+        tw::SameTextDisabled(ui_text::T("(left out: %llu speech/CRC, %llu other, %llu not NDB TS1, %llu at stream breaks)"), (unsigned long long)(r.rejTraffic + r.rejCrc),
                              (unsigned long long)r.rejOther, (unsigned long long)r.otherType, (unsigned long long)r.rejBreak);
         if (r.gridJumps > 0) {
-            tw::TextColored(warn, "I/Q stream gaps: %llu (slot grid jumped, last %.2f ms)", (unsigned long long)r.gridJumps, r.lastJumpMs);
+            tw::TextColored(warn, ui_text::T("I/Q stream gaps: %llu (slot grid jumped, last %.2f ms)"), (unsigned long long)r.gridJumps, r.lastJumpMs);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("The slot grid of the cell jumped between two bursts: samples were lost before\n"
+                ImGui::SetTooltip(ui_text::T("The slot grid of the cell jumped between two bursts: samples were lost before\n"
                                   "the analysis (SDR overflow, USB, or already in the recording). A transmitter\n"
-                                  "cannot do this, so the burst before the jump is left out of the statistics.");
+                                  "cannot do this, so the burst before the jump is left out of the statistics."));
             }
         }
         if (r.n == 0) { return changed; }
         auto lim = [&](double v, double l) { return v < l ? good : bad; };
-        tw::Text("RMS vector error:"); tw::SameTextColored(val, "%.2f %%", r.rmsMean * 100.0);
+        tw::Text(ui_text::T("RMS vector error:")); tw::SameTextColored(val, "%.2f %%", r.rmsMean * 100.0);
         tw::SameText(" max"); tw::SameTextColored(lim(r.rmsMax, 0.10), "%.2f %%", r.rmsMax * 100.0); tw::SameTextDisabled("(< 10 %%)");
-        tw::Text("Peak vector error:"); tw::SameTextColored(lim(r.peakMax, 0.30), "%.1f %%", r.peakMax * 100.0); tw::SameTextDisabled("(< 30 %%)");
-        tw::Text("Residual carrier:"); tw::SameTextColored(val, "%.2f %%", r.c0Mean * 100.0);
+        tw::Text(ui_text::T("Peak vector error:")); tw::SameTextColored(lim(r.peakMax, 0.30), "%.1f %%", r.peakMax * 100.0); tw::SameTextDisabled("(< 30 %%)");
+        tw::Text(ui_text::T("Residual carrier:")); tw::SameTextColored(val, "%.2f %%", r.c0Mean * 100.0);
         tw::SameText(" max"); tw::SameTextColored(lim(r.c0Max, 0.05), "%.2f %%", r.c0Max * 100.0); tw::SameTextDisabled("(< 5 %%)");
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Origin offset of the constellation relative to the signal amplitude\n"
-                              "(carrier leakage of the transmitter), %.1f dB.", 20.0 * std::log10((std::max)(r.c0Mean, 1e-6)));
+            ImGui::SetTooltip(ui_text::T("Origin offset of the constellation relative to the signal amplitude\n"
+                              "(carrier leakage of the transmitter), %.1f dB."), 20.0 * std::log10((std::max)(r.c0Mean, 1e-6)));
         }
         if (!std::isnan(r.errMaxAbs)) {
             // TS 100 394-1 7.3.2.2: the limit applies to every burst (10.2.2: 200 bursts)
-            tw::Text("Frequency error:"); tw::SameTextColored(val, "%+.1f Hz", r.errMean);
+            tw::Text(ui_text::T("Frequency error:")); tw::SameTextColored(val, "%+.1f Hz", r.errMean);
             tw::SameText(" max"); tw::SameTextColored(freqRef == 0 ? val : lim(r.errMaxAbs, r.errLimitHz + 1e-9), "%.1f Hz", r.errMaxAbs);
-            tw::SameTextDisabled("(+-%.0f Hz; %d of %d bursts outside)", r.errLimitHz, r.errOut, r.nFreq);
+            tw::SameTextDisabled(ui_text::T("(+-%.0f Hz; %d of %d bursts outside)"), r.errLimitHz, r.errOut, r.nFreq);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Frequency of every burst against the nominal frequency announced in SYSINFO\n"
+                ImGui::SetTooltip(ui_text::T("Frequency of every burst against the nominal frequency announced in SYSINFO\n"
                                   "(TS 100 394-1 10.2.2). Limit (7.3.2.2): +-0.2 ppm in any burst, +-0.1 ppm above\n"
-                                  "520 MHz. Includes the error of the SDR: judged only with a frequency reference.");
+                                  "520 MHz. Includes the error of the SDR: judged only with a frequency reference."));
             }
         }
-        else { tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled("+-%.1f Hz vs. the TETRA VFO (%d bursts)", r.freqStd, r.nFreq); }
+        else { tw::Text("Frequency (fit):"); tw::SameTextColored(val, "%+.1f Hz", r.freqMean); tw::SameTextDisabled(ui_text::T("+-%.1f Hz vs. the TETRA VFO (%d bursts)"), r.freqStd, r.nFreq); }
         if (!std::isnan(r.clockPpm)) {
-            tw::Text("Sample clock:"); tw::SameTextColored(std::fabs(r.clockPpm) > 50.0 ? warn : val, "%+.0f ppm", r.clockPpm);
-            tw::SameTextDisabled("vs. symbol rate (compensated)");
+            tw::Text(ui_text::T("Sample clock:")); tw::SameTextColored(std::fabs(r.clockPpm) > 50.0 ? warn : val, "%+.0f ppm", r.clockPpm);
+            tw::SameTextDisabled(ui_text::T("vs. symbol rate (compensated)"));
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Difference between the SDR's sample clock and the symbol rate of the cell,\n"
+                ImGui::SetTooltip(ui_text::T("Difference between the SDR's sample clock and the symbol rate of the cell,\n"
                                   "fitted per burst and taken out of the vector error (the test system of the\n"
                                   "standard is locked to the transmitter; an SDR is not). More than 50 ppm:\n"
-                                  "check the SDR clock / sample rate.");
+                                  "check the SDR clock / sample rate."));
             }
         }
         if (r.paDevBursts > 0) {
-            tw::TextColored(warn, "Phase adjustment bits unlike TS 100 392-2 9.4.4.3.6 in %d of %d bursts", r.paDevBursts, r.n);
+            tw::TextColored(warn, ui_text::T("Phase adjustment bits unlike TS 100 392-2 9.4.4.3.6 in %d of %d bursts"), r.paDevBursts, r.n);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("The base station sets the phase adjustment bits differently from equation 9.14.\n"
+                ImGui::SetTooltip(ui_text::T("The base station sets the phase adjustment bits differently from equation 9.14.\n"
                                   "This is a coding matter, not modulation accuracy: the bits as sent are used\n"
-                                  "for the ideal symbols, so the vector error is not affected.");
+                                  "for the ideal symbols, so the vector error is not affected."));
             }
         }
         // status of the method

@@ -989,7 +989,7 @@ private:
     // instrument view): frequency reference, "Calibrate SDR", level calibration,
     // CRC table, event list
     static void drawFreqRefRow(TetraDemodulatorModule* _this, float menuWidth) {
-        tw::Text("Frequency reference:"); tw::SameNext();
+        tw::Text(ui_text::T("Frequency reference:")); tw::SameNext();
         ImGui::SetNextItemWidth((std::min)(menuWidth - ImGui::GetCursorPosX(), 190.0f * style::uiScale));
         if (ImGui::Combo(CONCAT("##_tetra_fref_", _this->name), &_this->freqRef, "SDR internal\0External 10 MHz\0Calibrated (XO corr.)\0")) {
             config.acquire();
@@ -997,26 +997,26 @@ private:
             config.release(true);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Which reference the SDR runs on. Only with an external 10 MHz\n"
+            ImGui::SetTooltip(ui_text::T("Which reference the SDR runs on. Only with an external 10 MHz\n"
                               "reference (or a calibration against one) is the carrier error\n"
                               "judged against the ETSI limit; otherwise it is marked indicative.\n"
                               "Set the SDR itself as well: USRP (B2xx) Source -> Clock: external;\n"
-                              "Pluto+: reference input is a firmware setting of the device.");
+                              "Pluto+: reference input is a firmware setting of the device."));
         }
     }
     static void drawCalibrateRow(TetraDemodulatorModule* _this, const TetraMeasSnapshot& m) {
         ImVec4 good = tc::good();
         ImVec4 warn = tc::warn();
         ImVec4 bad = tc::bad();
-        tw::Text("Carrier vs. SYSINFO:"); tw::SameNext();
-        if (!m.absErrValid) { tw::TextDisabled("-- (needs decoder lock)"); }
+        tw::Text(ui_text::T("Carrier vs. SYSINFO:")); tw::SameNext();
+        if (!m.absErrValid) { tw::TextDisabled(ui_text::T("-- (needs decoder lock)")); }
         else {
             float ppm = (float)(m.absErrHz / (m.refFreqHz > 1e6 ? m.refFreqHz : 1e6) * 1e6);
             tw::TextColored(std::fabs(ppm) <= 0.2f ? good : (std::fabs(ppm) <= 1.0f ? warn : bad), "%+7.1f Hz (%+.3f ppm)", m.absErrHz, ppm);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Received carrier (VFO + offset) minus the DL frequency announced in SYSINFO.\n"
+                ImGui::SetTooltip(ui_text::T("Received carrier (VFO + offset) minus the DL frequency announced in SYSINFO.\n"
                                   "Independent of AFC. Contains BS error + SDR error; with a GPS-locked SDR\n"
-                                  "this is the base station's frequency error (ETSI: +-0.2 ppm).");
+                                  "this is the base station's frequency error (ETSI: +-0.2 ppm)."));
             }
             SourceFreqCorrInterface* fc = _this->findFreqInterface();
             if (fc && fc->corrAvailable()) {
@@ -1033,10 +1033,10 @@ private:
                     _this->meas.addEvent(b);
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Sets the SDR's oscillator correction so that this cell's carrier matches\n"
+                    ImGui::SetTooltip(ui_text::T("Sets the SDR's oscillator correction so that this cell's carrier matches\n"
                                       "its SYSINFO frequency (current correction %+.3f ppm).\n"
                                       "Only use a cell whose frequency you trust (GPS-locked base station, or\n"
-                                      "measured before with a reference-locked SDR). Let the SDR warm up first.",
+                                      "measured before with a reference-locked SDR). Let the SDR warm up first."),
                                       fc->corrPpm());
                 }
             }
@@ -1134,12 +1134,12 @@ private:
             _this->meas.setLevelCal(_this->levelCalDb);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("dBm = dBFS + offset. Determine with a signal generator for your SDR\n"
+            ImGui::SetTooltip(ui_text::T("dBm = dBFS + offset. Determine with a signal generator for your SDR\n"
                               "and frequency. The RF gain at the time of entry is remembered: later gain\n"
-                              "changes are corrected from the SDR's gain table (about +-1 dB). 0 = dBFS.");
+                              "changes are corrected from the SDR's gain table (about +-1 dB). 0 = dBFS."));
         }
         if (_this->levelCalDb != 0.0f && std::isnan(_this->levelCalGainDb) && _this->findGainInterface()) {
-            tw::TextColored(tc::warn(), "Please enter the calibration again (gain at calibration unknown)");
+            tw::TextColored(tc::warn(), ui_text::T("Please enter the calibration again (gain at calibration unknown)"));
         }
 
     }
@@ -1157,10 +1157,10 @@ private:
             if (_this->levelCalDb != 0.0f) {
                 tw::TextColored(val, "%6.1f dBm", m.levelDbfs + _this->levelCalEff); tw::SameTextDisabled("(%.1f dBFS)", m.levelDbfs);
                 if (std::fabs(_this->levelCalEff - _this->levelCalDb) > 0.05f) {
-                    tw::SameTextDisabled("gain-corrected %+.1f dB", _this->levelCalEff - _this->levelCalDb);
+                    tw::SameTextDisabled(ui_text::T("gain-corrected %+.1f dB"), _this->levelCalEff - _this->levelCalDb);
                     if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("The RF gain differs from the gain at calibration; the level is\n"
-                                          "corrected by the difference from the SDR's gain table (about +-1 dB).");
+                        ImGui::SetTooltip(ui_text::T("The RF gain differs from the gain at calibration; the level is\n"
+                                          "corrected by the difference from the SDR's gain table (about +-1 dB)."));
                     }
                 }
             } else {
@@ -1170,17 +1170,17 @@ private:
         // fixed row (rows must not appear/disappear, the lines below would jump)
         tw::Text("RF status:"); tetra_help::tip(tetra_help::RF_STATUS); tw::SameNext();
         if (!m.valid) { tw::TextDisabled("--"); }
-        else if (m.peakDbfs > -3.0f) { tw::TextColored(bad, "ADC OVERLOAD (peak %.1f dBFS) - reduce gain", m.peakDbfs); }
-        else if (_this->bandRes.valid && _this->bandRes.peakDbfs > -3.0f) { tw::TextColored(bad, "ADC OVERLOAD by a signal in the band (%.1f dBFS)", _this->bandRes.peakDbfs); }
-        else if (m.levelDbfs > -15.0f) { tw::TextColored(warn, "level high (peak %.1f dBFS)", m.peakDbfs); }
-        else if (m.levelDbfs < -45.0f) { tw::TextColored(warn, "level low (peak %.1f dBFS)", m.peakDbfs); }
-        else { tw::TextColored(good, "OK (peak %.1f dBFS)", m.peakDbfs); }
+        else if (m.peakDbfs > -3.0f) { tw::TextColored(bad, ui_text::T("ADC OVERLOAD (peak %.1f dBFS) - reduce gain"), m.peakDbfs); }
+        else if (_this->bandRes.valid && _this->bandRes.peakDbfs > -3.0f) { tw::TextColored(bad, ui_text::T("ADC OVERLOAD by a signal in the band (%.1f dBFS)"), _this->bandRes.peakDbfs); }
+        else if (m.levelDbfs > -15.0f) { tw::TextColored(warn, ui_text::T("level high (peak %.1f dBFS)"), m.peakDbfs); }
+        else if (m.levelDbfs < -45.0f) { tw::TextColored(warn, ui_text::T("level low (peak %.1f dBFS)"), m.peakDbfs); }
+        else { tw::TextColored(good, ui_text::T("OK (peak %.1f dBFS)"), m.peakDbfs); }
 
         // MER / EVM
         tw::Text("MER:"); tetra_help::tip(tetra_help::MER); tw::SameNext();
         if (m.valid && m.symSync) {
             tw::TextColored(m.merDb >= 20.0f ? good : (m.merDb >= 12.0f ? warn : bad), "%5.1f dB", m.merDb); tw::SameText(" decoder EVM"); tw::SameTextColored(val, "%4.1f %%", m.evmPct); tw::SameText(" peak"); tw::SameTextColored(val, "%4.0f %%", m.evmPeakPct);
-        } else { tw::TextDisabled("-- (no symbol sync)"); }
+        } else { tw::TextDisabled(ui_text::T("-- (no symbol sync)")); }
         ImGui::SetNextItemWidth(menuWidth);
         float merFrac = m.symSync ? std::clamp(m.merDb / 30.0f, 0.0f, 1.0f) : 0.0f;
         char merTxt[32];
@@ -1192,11 +1192,11 @@ private:
             tw::TextColored(m.iqOffsetDb <= -30.0f ? good : (m.iqOffsetDb <= -20.0f ? warn : bad), "%5.1f dB", m.iqOffsetDb);
             tw::SameText(" MER w/o offset"); tw::SameTextColored(val, "%4.1f dB", m.merExclDb);
             if (ImGui::IsItemHovered() || ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("I/Q (origin) offset = unmodulated carrier component.\n"
+                ImGui::SetTooltip(ui_text::T("I/Q (origin) offset = unmodulated carrier component.\n"
                                   "Shifts every point cloud by the same vector.\n"
                                   "Cause: transmitter LO leakage, or the SDR's DC offset if the SDR\n"
                                   "is tuned exactly to the carrier. Test: move the SDR center away\n"
-                                  "(VFO offset / Offset Tuning). If the offset stays, it is the transmitter.");
+                                  "(VFO offset / Offset Tuning). If the offset stays, it is the transmitter."));
             }
         }
 
@@ -1211,14 +1211,14 @@ private:
             double pdeg = 2.0 * std::asin((std::min)(k, 1.0)) * 180.0 / 3.14159265;
             tw::TextDisabled("(= %.2f dB or %.1f deg)", gdb, pdeg);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Image rejection of the transmitter's I/Q modulator, from a fit of\n"
+                ImGui::SetTooltip(ui_text::T("Image rejection of the transmitter's I/Q modulator, from a fit of\n"
                                   "r = mu*d + nu*conj(d) + c to the symbols. Shown as an equivalent pure\n"
                                   "gain imbalance or pure quadrature error. Typical SDR transmitters\n"
                                   "without calibration: 25-35 dB. Shows as two different point cloud sizes\n"
-                                  "and contributes to EVM and to unequal lower/upper shoulders.");
+                                  "and contributes to EVM and to unequal lower/upper shoulders."));
             }
         }
-        tw::Text("Error split:"); tw::SameNext();
+        tw::Text(ui_text::T("Error split:")); tw::SameNext();
         if (!(m.valid && m.symSync)) { tw::TextDisabled("--"); }
         else {
             float ph = _this->symbolExtractor.getPhaseErrDeg();
@@ -1228,15 +1228,15 @@ private:
             const char* why = rel > 2.0 ? "phase noise" : (rel < 0.5 ? "amplitude (AM)" : "noise-like");
             tw::TextDisabled("-> %s", why);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("RMS phase and amplitude error of the symbols around the fitted model.\n"
+                ImGui::SetTooltip(ui_text::T("RMS phase and amplitude error of the symbols around the fitted model.\n"
                                   "Both similar: additive noise (low level, interference).\n"
                                   "Phase clearly larger: phase noise / jitter of an oscillator.\n"
-                                  "Amplitude clearly larger: compression, AM, level ripple.");
+                                  "Amplitude clearly larger: compression, AM, level ripple."));
             }
         }
 
         // Frequency / clock
-        tw::Text("Carrier offset:"); tw::SameNext();
+        tw::Text(ui_text::T("Carrier offset:")); tw::SameNext();
         if (m.valid && m.symSync) {
             // TS 100 394-1 7.3.2.2: BS +-0.2 ppm up to 520 MHz, +-0.1 ppm above.
             // Judged only with a reference: B.1.2.1 asks +-0.02 ppm for the test receiver.
@@ -1245,24 +1245,24 @@ private:
             if (_this->freqRef == 0) { tw::SameTextColored(val, "(%+.3f ppm)", m.carrierPpm); tw::SameTextDisabled("indicative"); }
             else { tw::SameTextColored(std::fabs(m.carrierPpm) <= lim ? good : bad, "(%+.3f ppm)", m.carrierPpm); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Carrier frequency error of the received cell (downlink).\n"
+                ImGui::SetTooltip(ui_text::T("Carrier frequency error of the received cell (downlink).\n"
                                   "Nominal: %s %.4f MHz. Includes the SDR's own frequency error.\n"
                                   "TS 100 394-1 7.3.2: BS within +-%.1f ppm (MS +-100 Hz).\n"
                                   "B.1.2.1: the test receiver itself must be within +-0.02 ppm -\n"
                                   "only reachable with an external 10 MHz reference or a fresh\n"
-                                  "calibration. Without one the value is indicative only.",
+                                  "calibration. Without one the value is indicative only."),
                                   m.refFromSysinfo ? "SYSINFO DL" : "VFO", m.refFreqHz / 1e6, lim);
             }
         } else { tw::TextDisabled("--"); }
         drawFreqRefRow(_this, menuWidth);
-        tw::Text("Symbol clock:"); tw::SameNext();
+        tw::Text(ui_text::T("Symbol clock:")); tw::SameNext();
         if (m.valid && m.symSync) {
             tw::TextColored(val, "%+7.1f ppm", m.symbolRatePpm);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Symbol rate vs. 18 ksym/s, measured against the SDR clock.\nAveraged over ~2 s, includes SDR clock error.");
+                ImGui::SetTooltip(ui_text::T("Symbol rate vs. 18 ksym/s, measured against the SDR clock.\nAveraged over ~2 s, includes SDR clock error."));
             }
         } else { tw::TextDisabled("--"); }
-        tw::Text("Input rate:"); tw::SameNext();
+        tw::Text(ui_text::T("Input rate:")); tw::SameNext();
         if (m.inputRate <= 0.0) { tw::TextDisabled("--"); }
         else {
             // the PC clock is the reference: some 10 ppm are clock differences;
@@ -1272,22 +1272,22 @@ private:
             bool warnSt = !loss && std::fabs(m.inputRatePpm) > tol;
             tw::TextColored(loss ? bad : (warnSt ? warn : good), "%.0f S/s (%+.0f +-%.0f ppm)", m.inputRate, m.inputRatePpm, m.inputRateUncPpm);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Samples per second arriving at the TETRA Analyzer (nominal 72000),\n"
+                ImGui::SetTooltip(ui_text::T("Samples per second arriving at the TETRA Analyzer (nominal 72000),\n"
                                   "least-squares rate over the last %.0f s against the PC clock.\n"
                                   "+-: statistical uncertainty (SDRs deliver samples in blocks).\n"
                                   "Red = clearly fewer samples than nominal: samples are lost (USB, CPU,\n"
-                                  "audio device). Cross-check: 'Re-locks with timing slip' must not grow.",
+                                  "audio device). Cross-check: 'Re-locks with timing slip' must not grow."),
                                   m.inputRateWindowS);
             }
         }
-        tw::Text("Audio drops:"); tw::SameNext();
+        tw::Text(ui_text::T("Audio drops:")); tw::SameNext();
         {
             double droppedS = (double)_this->audioDecoupler.getDroppedSamples() / 8000.0;
             if (droppedS <= 0.0) { tw::TextColored(good, "none"); }
-            else { tw::TextColored(warn, "%.1f s (audio sink too slow)", droppedS); }
+            else { tw::TextColored(warn, ui_text::T("%.1f s (audio sink too slow)"), droppedS); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Decoded TETRA audio discarded because the audio sink did not take it in time.\n"
-                                  "The audio path is decoupled: a slow sink costs audio, never RF samples.");
+                ImGui::SetTooltip(ui_text::T("Decoded TETRA audio discarded because the audio sink did not take it in time.\n"
+                                  "The audio path is decoupled: a slow sink costs audio, never RF samples."));
             }
         }
         drawCalibrateRow(_this, m);
@@ -1299,17 +1299,17 @@ private:
             if (m.ber >= 0.0) {
                 tw::TextColored(m.ber < 1e-3 ? good : (m.ber < 1e-2 ? warn : bad), "%.1e", m.ber); tw::SameText(" total"); tw::SameTextColored(val, "%.1e", m.berTotal);
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Bit error ratio in known bits before channel decoding\n(training sequences, frequency correction field, tail bits).");
+                    ImGui::SetTooltip(ui_text::T("Bit error ratio in known bits before channel decoding\n(training sequences, frequency correction field, tail bits)."));
                 }
             } else { tw::TextDisabled("--"); }
-            tw::Text("Bursts/s:"); tw::SameTextColored(val, "%u", m.bursts); tw::SameText(" with errors"); tw::SameTextColored(m.tolerated ? warn : val, "%u", m.tolerated); tw::SameText(" sync lost"); tw::SameTextColored(m.syncLostTotal ? warn : val, "%u", m.syncLostTotal);
+            tw::Text("Bursts/s:"); tw::SameTextColored(val, "%u", m.bursts); tw::SameText(ui_text::T(" with errors")); tw::SameTextColored(m.tolerated ? warn : val, "%u", m.tolerated); tw::SameText(ui_text::T(" sync lost")); tw::SameTextColored(m.syncLostTotal ? warn : val, "%u", m.syncLostTotal);
             {
                 tw::Text("Re-locks:"); tw::SameTextColored(m.resyncSlip ? bad : val, "%u with timing slip", m.resyncSlip); tw::SameTextColored(val, " %u without", m.resyncNoSlip);
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("After a sync loss the new burst timing is compared with the old one.\n"
+                    ImGui::SetTooltip(ui_text::T("After a sync loss the new burst timing is compared with the old one.\n"
                                       "Timing slip = symbols were lost or inserted in the sample stream\n"
                                       "(USB drops, CPU overload, SDR glitch e.g. during a gain change).\n"
-                                      "No slip = the burst itself was corrupted (signal: fading, interference).");
+                                      "No slip = the burst itself was corrupted (signal: fading, interference)."));
                 }
             }
 
@@ -1428,34 +1428,34 @@ private:
                 config.conf[_this->name]["hamMode"] = _this->hamMode;
                 config.release(true);
             }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Duplex table for the uplink frequency (SYSINFO): ETSI or amateur radio"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Duplex table for the uplink frequency (SYSINFO): ETSI or amateur radio")); }
             _this->drawStationsSwitch();
         }
         if (_this->instUi) {
             if (tw::SameSmallButton(CONCAT("Settings...##_tetra_inst_set_", _this->name))) { _this->settingsOpen = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Settings of the analyzer"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Settings of the analyzer")); }
         }
         else if (tw::SameSmallButton(CONCAT("Layout...##_tetra_layout_", _this->name))) { ImGui::OpenPopup(CONCAT("##_tetra_layout_pop_", _this->name)); }
-        if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip("Layout presets: sections as tiles in a column next to the waterfall"); }
+        if (!_this->instUi && ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Layout presets: sections as tiles in a column next to the waterfall")); }
         if (!_this->instUi) {
             // visible way back from the classic layout to the instrument view
             if (tw::SameSmallButton(CONCAT("Instrument view##_tetra_back_inst_", _this->name))) { _this->instUi = true; _this->saveInstConfig(); }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the instrument view: modes and softkeys on the right"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Back to the instrument view: modes and softkeys on the right")); }
         }
         if (ImGui::BeginPopup(CONCAT("##_tetra_layout_pop_", _this->name))) {
-            if (ImGui::MenuItem("Measuring station")) { _this->applyLayout(1); }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Constellation, measurements and trends as tiles on the right,\nstations & traffic below the waterfall (amateur radio mode)"); }
-            if (ImGui::MenuItem("Drive test")) { _this->applyLayout(2); }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("GPS / coverage map, measurements and trends as tiles on the right"); }
-            if (ImGui::MenuItem("Classic (all in the menu)")) { _this->applyLayout(0); }
+            if (ImGui::MenuItem(ui_text::T("Measuring station"))) { _this->applyLayout(1); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Constellation, measurements and trends as tiles on the right,\nstations & traffic below the waterfall (amateur radio mode)")); }
+            if (ImGui::MenuItem(ui_text::T("Drive test"))) { _this->applyLayout(2); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("GPS / coverage map, measurements and trends as tiles on the right")); }
+            if (ImGui::MenuItem(ui_text::T("Classic (all in the menu)"))) { _this->applyLayout(0); }
             // back to the standard user interface (its Settings dialog has no menu link)
-            if (ImGui::MenuItem("Instrument view")) { _this->instUi = true; _this->saveInstConfig(); }
+            if (ImGui::MenuItem(ui_text::T("Instrument view"))) { _this->instUi = true; _this->saveInstConfig(); }
             ImGui::Separator();
-            tw::TextDisabled("Tile content: menu in each tile header. Sizes: drag\nthe dividers. Everything is kept for the next start;\n'Reset' in the tile column restores the preset.");
+            tw::TextDisabled(ui_text::T("Tile content: menu in each tile header. Sizes: drag\nthe dividers. Everything is kept for the next start;\n'Reset' in the tile column restores the preset."));
             ImGui::EndPopup();
         }
         if (_this->decoder_mode != 0) {
-            tw::TextColored(tc::warn(), "NETSYMS mode: built-in decoder and decoder-based\nmeasurements are off (see NETSYMS at the bottom).");
+            tw::TextColored(tc::warn(), ui_text::T("NETSYMS mode: built-in decoder and decoder-based\nmeasurements are off (see NETSYMS at the bottom)."));
         }
 
         // sections in the user's order (drag the grip on the right of a header,
@@ -1467,7 +1467,7 @@ private:
         std::string nsLabel = std::string(_this->decoder_mode != 0 ? "NETSYMS symbol streaming (active)" : "NETSYMS symbol streaming (advanced)") + "###_tetra_netsyms_hdr_" + _this->name;
         bool nsOpen = ImGui::CollapsingHeader(nsLabel.c_str());
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off.");
+            ImGui::SetTooltip(ui_text::T("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off."));
         }
         if (nsOpen) { _this->drawNetsyms(menuWidth); }
         if(!_this->enabled) {
@@ -1490,7 +1490,7 @@ private:
             ImGui::BoxIndicator(ImGui::GetFontSize()*2, _this->symbolExtractor.sync ? IM_COL32(5, 230, 5, 255) : IM_COL32(230, 5, 5, 255));
             tw::SameText(" Sync");
             ImGui::BoxIndicator(menuWidth, _this->tsfound ? IM_COL32(5, 230, 5, 255) : IM_COL32(230, 5, 5, 255));
-            tw::SameText(" Training sequences");
+            tw::SameText(ui_text::T(" Training sequences"));
 
             bool netActive = (_this->conn && _this->conn->isOpen());
             if(netActive) { style::beginDisabled(); }
@@ -1651,10 +1651,10 @@ private:
         ImGui::SetNextItemWidth(menuWidth);
         ImGui::Combo(CONCAT("##_tetra_dup_tbl_", name), &duplexEditTable, tableNames);
         if (hamMode) {
-            tw::TextDisabled("Amateur radio tables (kHz, -1 = undefined).");
+            tw::TextDisabled(ui_text::T("Amateur radio tables (kHz, -1 = undefined)."));
         }
         else {
-            tw::TextDisabled("ETSI TS 100 392-15 values (read only).");
+            tw::TextDisabled(ui_text::T("ETSI TS 100 392-15 values (read only)."));
         }
 
         bool changed = false;
@@ -1700,8 +1700,8 @@ private:
                 changed = true;
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Amateur radio defaults: ETSI values, 70 cm (band 4):\n"
-                                  "Table 0 9.0 MHz, 1 7.6 MHz, 3 8.0 MHz, 4 9.4 MHz, 5 4.8 MHz, 7 7.6 MHz");
+                ImGui::SetTooltip(ui_text::T("Amateur radio defaults: ETSI values, 70 cm (band 4):\n"
+                                  "Table 0 9.0 MHz, 1 7.6 MHz, 3 8.0 MHz, 4 9.4 MHz, 5 4.8 MHz, 7 7.6 MHz"));
             }
             if (tw::SameButton(CONCAT("Reload file##_tetra_dup_rl_", name), ImVec2(w3, 0))) {
                 loadHamTable(json());
@@ -1716,7 +1716,7 @@ private:
             }
             tw::TextDisabled("%s", hamTableStatus.c_str());
         }
-        tw::TextDisabled("Changes apply with the next SYSINFO.");
+        tw::TextDisabled(ui_text::T("Changes apply with the next SYSINFO."));
     }
 
     // ---------------- AFC (VFO follows the carrier) and automatic RF gain ----------------
@@ -1750,10 +1750,10 @@ private:
             afcStatus.clear();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Moves the VFO so the carrier stays centered (for SDRs that drift).\n"
+            ImGui::SetTooltip(ui_text::T("Moves the VFO so the carrier stays centered (for SDRs that drift).\n"
                               "Only acts while the decoder is locked; locks the cell automatically.\n"
                               "Pull-in limited to +-6 kHz around the frequency the cell announces\n(SYSINFO; otherwise from where AFC started). The value is the offset from it.\n"
-                              "Leave off with a GPS/TCXO-stabilised SDR for pure measurements.");
+                              "Leave off with a GPS/TCXO-stabilised SDR for pure measurements."));
         }
         if (afcEnabled) {
             tw::SameNext();
@@ -1761,7 +1761,7 @@ private:
                 tw::TextColored(afcStatus.empty() ? good : warn, "%+.0f Hz", afcLastSet - afcAnchor);
             }
             else {
-                tw::TextDisabled("waiting for lock");
+                tw::TextDisabled(ui_text::T("waiting for lock"));
             }
             if (!afcStatus.empty()) { tw::SameTextColored(warn, "(limit)"); if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", afcStatus.c_str()); } }
         }
@@ -1773,11 +1773,11 @@ private:
             config.release(true);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("The mouse no longer tunes the TETRA VFO: clicking or dragging in the\n"
+            ImGui::SetTooltip(ui_text::T("The mouse no longer tunes the TETRA VFO: clicking or dragging in the\n"
                               "spectrum / waterfall moves the view instead, the wheel does nothing.\n"
                               "When the view is dragged past the band edge the SDR is retuned and the\n"
                               "VFO keeps its frequency (the view stops where the VFO would leave the band).\n"
-                              "AFC and frequency entry still work.");
+                              "AFC and frequency entry still work."));
         }
         {
             std::string sl = std::string("Snap to carrier##_tetra_snap_") + name;
@@ -1788,10 +1788,10 @@ private:
             }
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A click / drag with the mouse that tunes the TETRA VFO ends on the centre of\n"
+            ImGui::SetTooltip(ui_text::T("A click / drag with the mouse that tunes the TETRA VFO ends on the centre of\n"
                               "the strongest carrier within +-25 kHz (spectrum of the raw samples, 6.25 kHz\n"
                               "raster when within 1 kHz of it). Works zoomed out as well. Then tick Lock VFO\n"
-                              "to keep it there while moving the view.");
+                              "to keep it there while moving the view."));
         }
         if (!snapStatus.empty()) { tw::SameTextDisabled("%s", snapStatus.c_str()); }
 
@@ -1805,7 +1805,7 @@ private:
             restartLevelling();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Looks for the best signal-to-noise ratio with as little gain as possible:\n"
+            ImGui::SetTooltip(ui_text::T("Looks for the best signal-to-noise ratio with as little gain as possible:\n"
                               "steps up (3 dB every 4 s) while the SNR still improves, steps back once\n"
                               "the noise floor only rises with the gain, and goes down at once when the\n"
                               "ADC peak over the whole SDR bandwidth or the TETRA peak nears full scale.\n"
@@ -1814,7 +1814,7 @@ private:
                               "BladeRF (gain mode Manual), LimeSDR, SDRplay (IF gain, IF AGC off).\n"
                               "Spectran: set the reference level in the Spectran software.\n"
                               "Strong signals elsewhere in the SDR bandwidth are taken into account\n"
-                              "(ADC peak of the whole band).");
+                              "(ADC peak of the whole band)."));
         }
         tw::SameNext();
         if (g) {
@@ -1822,14 +1822,14 @@ private:
                 tw::TextColored(autoGain ? good : tc::grey(), "%s", g->gainLabel(g->gainStep()).c_str());
             }
             else {
-                tw::TextDisabled("(hardware AGC on / not running)");
+                tw::TextDisabled(ui_text::T("(hardware AGC on / not running)"));
             }
         }
         else {
             // Advisor for sources without gain interface
             if (m.valid) {
-                if (m.peakDbfs > -6.0f || m.levelDbfs > -20.0f) { tw::TextColored(warn, "reduce gain"); }
-                else if (m.levelDbfs < -35.0f) { tw::TextColored(warn, "increase gain"); }
+                if (m.peakDbfs > -6.0f || m.levelDbfs > -20.0f) { tw::TextColored(warn, ui_text::T("reduce gain")); }
+                else if (m.levelDbfs < -35.0f) { tw::TextColored(warn, ui_text::T("increase gain")); }
                 else { tw::TextColored(good, "gain OK"); }
             }
         }
@@ -1843,7 +1843,7 @@ private:
                 restartLevelling();
             }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Level and hold: find the best gain once, then keep it fixed, so all\n"
+                ImGui::SetTooltip(ui_text::T("Level and hold: find the best gain once, then keep it fixed, so all\n"
                                   "results of a measurement series are taken with the same receiver\n"
                                   "settings. A warning asks for re-levelling if the ADC nears clipping\n"
                                   "or the SNR drops by more than 6 dB.\n"
@@ -1851,7 +1851,7 @@ private:
                                   "Automatic: follow while moving (GPS speed above 5 km/h over 10 s),\n"
                                   "hold after 30 s standing still or without GPS fix. With a level\n"
                                   "calibration (dBm) it always holds - the calibration is only valid\n"
-                                  "at the gain it was made with.");
+                                  "at the gain it was made with."));
             }
             if (tw::SameButtonOrFull(CONCAT("Re-level##_tetra_relevel_", name))) {
                 restartLevelling();
@@ -1862,21 +1862,21 @@ private:
             else if (gainHolding) { tw::TextColored(good, "held"); tw::SameTextDisabled("(levelled %s)", gainHeldAt.c_str()); }
             else { tw::TextColored(warn, "levelling..."); }
             if (!gainHoldWarn.empty()) { tw::TextColored(tc::bad(), "%s", gainHoldWarn.c_str()); }
-            if (!calAllowsFollow() && gainMode == 1) { tw::TextColored(warn, "Level calibration without known gain: dBm wrong after gain steps."); }
-            if (!calAllowsFollow() && gainMode == 2 && gainMoving) { tw::TextDisabled("moving, but held: calibration gain unknown"); }
+            if (!calAllowsFollow() && gainMode == 1) { tw::TextColored(warn, ui_text::T("Level calibration without known gain: dBm wrong after gain steps.")); }
+            if (!calAllowsFollow() && gainMode == 2 && gainMoving) { tw::TextDisabled(ui_text::T("moving, but held: calibration gain unknown")); }
         }
         // whole-band view: ADC peak over the full SDR bandwidth and channel SNR
         tw::Text("Band:"); tw::SameNext();
         if (bandRes.valid) {
             ImVec4 pc = bandRes.peakDbfs > -3.0f ? tc::bad() : (bandRes.peakDbfs > -10.0f ? tc::warn() : tc::good());
-            tw::TextColored(pc, "ADC peak %.1f dBFS", bandRes.peakDbfs);
+            tw::TextColored(pc, ui_text::T("ADC peak %.1f dBFS"), bandRes.peakDbfs);
             if (!std::isnan(bandRes.snrDb)) { tw::SameText(" SNR"); tw::SameTextColored(tc::val(), "%.1f dB", bandRes.snrDb); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("ADC peak: largest I/Q value over the whole SDR bandwidth in the last second\n"
+                ImGui::SetTooltip(ui_text::T("ADC peak: largest I/Q value over the whole SDR bandwidth in the last second\n"
                                   "(any signal, not only TETRA). Above -3 dBFS the ADC clips.\n"
                                   "SNR: TETRA channel against the noise floor 30-400 kHz around it\n"
                                   "(per 1 kHz bin, coarse). Auto RF gain looks for the lowest gain\n"
-                                  "that still gives the best SNR.");
+                                  "that still gives the best SNR."));
             }
         }
         else { tw::TextDisabled("--"); }
@@ -2240,7 +2240,7 @@ private:
         }
         if (!ok) { tw::SameTextColored(tc::warn(), "(see tooltip)"); }
         if (tw::SameSmallButton(CONCAT("Recommended view##_tetra_startview_", name))) { applyStartView(); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Centre the SDR so that its band ends just above 440 MHz\n(centre = 440 MHz - 0.45 x sample rate)."); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Centre the SDR so that its band ends just above 440 MHz\n(centre = 440 MHz - 0.45 x sample rate).")); }
         (void)menuWidth;
     }
 
@@ -2370,11 +2370,11 @@ private:
             for (int i = (int)pos - 1; i >= 0; i--) { if (sectionVisible(secOrder[i])) { prev = secOrder[i]; break; } }
             for (int i = (int)pos + 1; i < (int)secOrder.size(); i++) { if (sectionVisible(secOrder[i])) { next = secOrder[i]; break; } }
             if (ImGui::MenuItem("Move up", nullptr, false, prev >= 0)) { requestSectionMove(id, prev, false); }
-            if (ImGui::MenuItem("Move down", nullptr, false, next >= 0)) { requestSectionMove(id, next, true); }
+            if (ImGui::MenuItem(ui_text::T("Move down"), nullptr, false, next >= 0)) { requestSectionMove(id, next, true); }
             if (ImGui::MenuItem("Move to top", nullptr, false, prev >= 0)) { requestSectionMove(id, -1, false); }
-            if (ImGui::MenuItem("Move to bottom", nullptr, false, next >= 0)) { requestSectionMove(id, -2, true); }
+            if (ImGui::MenuItem(ui_text::T("Move to bottom"), nullptr, false, next >= 0)) { requestSectionMove(id, -2, true); }
             ImGui::Separator();
-            if (ImGui::MenuItem("Reset order")) { secResetReq = true; }
+            if (ImGui::MenuItem(ui_text::T("Reset order"))) { secResetReq = true; }
             ImGui::EndPopup();
         }
         // grip on the right end of the header: the drag source
@@ -2395,7 +2395,7 @@ private:
                 dl->AddCircleFilled(ImVec2(cx + dx * 0.5f, cy + i * dy), r, dc);
             }
         }
-        if (gh && !ImGui::IsItemActive()) { ImGui::SetTooltip("Drag to move this section, right-click the header for more"); }
+        if (gh && !ImGui::IsItemActive()) { ImGui::SetTooltip(ui_text::T("Drag to move this section, right-click the header for more")); }
         // drag source on the grip itself (must follow the grip button directly:
         // the window icon below is a later item)
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers)) {
@@ -2433,7 +2433,7 @@ private:
         if (!sectionVisible(id)) { return; }
         if (inTiles(id)) {
             ImGuiTreeNodeFlags fl = (id == S_MEAS || id == S_CONST || id == S_NET || id == S_SUBS) ? ImGuiTreeNodeFlags_DefaultOpen : 0;
-            if (sectionHeader(id, (sectionLabel(id) + name).c_str(), fl)) { tw::TextDisabled("Shown in a tile next to the waterfall."); }
+            if (sectionHeader(id, (sectionLabel(id) + name).c_str(), fl)) { tw::TextDisabled(ui_text::T("Shown in a tile next to the waterfall.")); }
             return;
         }
         TetraDemodulatorModule* _this = this;
@@ -2441,7 +2441,7 @@ private:
         case S_MEAS:
             if (sectionHeader(id, CONCAT("Measurements##_tetra_meas_", _this->name), ImGuiTreeNodeFlags_DefaultOpen)) {
                 if (_this->measDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_mfront_", _this->name))) { _this->focusMeasWin = true; }
                 } else {
                     _this->drawMeasWindow(menuWidth);
@@ -2451,7 +2451,7 @@ private:
         case S_CONST:
             if (sectionHeader(id, CONCAT("Constellation##_tetra_const_", _this->name), ImGuiTreeNodeFlags_DefaultOpen)) {
                 if (_this->constDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_cfront_", _this->name))) { _this->focusConstWin = true; }
                 } else {
                     _this->drawConstellationOptions("");
@@ -2462,7 +2462,7 @@ private:
         case S_TXA:
             if (sectionHeader(id, CONCAT("TX analysis (spectrum)##_tetra_txa_", _this->name))) {
                 if (_this->txaDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_tfront_", _this->name))) { _this->focusTxaWin = true; }
                 } else {
                     _this->drawTxAnalysis(menuWidth);
@@ -2472,7 +2472,7 @@ private:
         case S_TREND:
             if (sectionHeader(id, CONCAT("Trends & timeslots##_tetra_trend_", _this->name))) {
                 if (_this->trendDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_trfront_", _this->name))) { _this->focusTrendWin = true; }
                 } else {
                     _this->drawTrends(menuWidth);
@@ -2482,7 +2482,7 @@ private:
         case S_CARR:
             if (sectionHeader(id, CONCAT("Carriers (multi-carrier)##_tetra_carr_", _this->name))) {
                 if (_this->carrDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_crfront_", _this->name))) { _this->focusCarrWin = true; }
                 } else {
                     _this->drawCarriers(menuWidth);
@@ -2492,7 +2492,7 @@ private:
         case S_BURST:
             if (sectionHeader(id, CONCAT("Burst analysis (uplink)##_tetra_burst_", _this->name))) {
                 if (_this->burstDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_bfront_", _this->name))) { _this->focusBurstWin = true; }
                 } else {
                     _this->drawBursts(menuWidth);
@@ -2502,7 +2502,7 @@ private:
         case S_MP:
             if (sectionHeader(id, CONCAT("Multipath (downlink)##_tetra_mp_", _this->name))) {
                 if (_this->mpDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_mpfront_", _this->name))) { _this->focusMpWin = true; }
                 } else {
                     _this->drawMultipath(menuWidth);
@@ -2518,7 +2518,7 @@ private:
         case S_GPS:
             if (sectionHeader(id, CONCAT("GPS & coverage map##_tetra_gps_", _this->name))) {
                 if (_this->gpsDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_gfront_", _this->name))) { _this->focusGpsWin = true; }
                 } else {
                     _this->drawGpsCoverage(menuWidth);
@@ -2529,7 +2529,7 @@ private:
             //OSMO-TETRA: network & cell information (optionally in its own window)
             if (sectionHeader(id, CONCAT("Network & cell##_tetra_net_", _this->name), ImGuiTreeNodeFlags_DefaultOpen)) {
                 if (_this->netDetached) {
-                    tw::TextDisabled("Shown in its own window.");
+                    tw::TextDisabled(ui_text::T("Shown in its own window."));
                     if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_nfront_", _this->name))) { _this->focusNetWin = true; }
                 } else {
                     _this->drawNetworkBody(menuWidth);
@@ -3392,12 +3392,12 @@ private:
             }
             if (!decLocked) { style::endDisabled(); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Coverage samples are marked 'no service' whenever the decoder\nis not locked to exactly this cell (MCC/MNC/CC/DL frequency).");
+                ImGui::SetTooltip(ui_text::T("Coverage samples are marked 'no service' whenever the decoder\nis not locked to exactly this cell (MCC/MNC/CC/DL frequency)."));
             }
         }
         else {
             TetraMeasSnapshot m = meas.get();
-            tw::Text("Cell lock:");
+            tw::Text(ui_text::T("Cell lock:"));
             tw::SameTextColored(m.cellMatch == 1 ? good : bad, "%03d/%03d CC %d %.4f MHz", lock.mcc, lock.mnc, lock.cc, lock.dlFreq / 1e6);
             if (!instUi && ImGui::Button(CONCAT("Unlock cell##_tetra_unlock_", name), ImVec2(menuWidth, 0))) {
                 lock.active = false;
@@ -3422,10 +3422,10 @@ private:
         }
         if (!canExport) { style::endDisabled(); }
         if (!instUi && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Creates a .kmz and a .kml (Google Earth) and a _map.html (OpenStreetMap)\nnext to the current/last CSV log. Start a CSV log with GPS connected first.");
+            ImGui::SetTooltip(ui_text::T("Creates a .kmz and a .kml (Google Earth) and a _map.html (OpenStreetMap)\nnext to the current/last CSV log. Start a CSV log with GPS connected first."));
         }
         if (logPath.empty()) {
-            tw::TextDisabled("Start a CSV log (Measurements) to record a drive.");
+            tw::TextDisabled(ui_text::T("Start a CSV log (Measurements) to record a drive."));
         }
         std::string st = mapExport.status();
         if (!st.empty()) { ImGui::TextWrapped("%s", st.c_str()); }
@@ -3576,10 +3576,10 @@ private:
     void listenContext(uint32_t ssi, bool group) {
         std::string id = std::string("##_listen_ctx_") + (group ? "g" : "s") + std::to_string(ssi) + name;
         if (ImGui::BeginPopupContextItem(id.c_str())) {
-            tw::TextDisabled("%s %u", group ? "Group" : "Station", ssi);
-            if (ImGui::MenuItem("Listen to this one (top of the priority list)")) { listenAddTop(ssi, group); }
-            if (!listenHas(ssi, group)) { if (ImGui::MenuItem("Add to the end of the priority list")) { listenAddEnd(ssi, group); } }
-            else if (ImGui::MenuItem("Remove from the priority list")) { listenRemove(ssi, group); }
+            tw::TextDisabled("%s %u", group ? ui_text::T("Group") : ui_text::T("Station"), ssi);
+            if (ImGui::MenuItem(ui_text::T("Listen to this one (top of the priority list)"))) { listenAddTop(ssi, group); }
+            if (!listenHas(ssi, group)) { if (ImGui::MenuItem(ui_text::T("Add to the end of the priority list"))) { listenAddEnd(ssi, group); } }
+            else if (ImGui::MenuItem(ui_text::T("Remove from the priority list"))) { listenRemove(ssi, group); }
             ImGui::EndPopup();
         }
     }
@@ -3875,16 +3875,16 @@ private:
         if (ImGui::BeginPopupContextItem(CONCAT("##_tetra_playing_ctx_", name))) {
             auto entry = [&](uint32_t ssi, bool group) {
                 if (!ssi) { return; }
-                tw::TextDisabled("%s %u", group ? "Group" : "Station", ssi);
+                tw::TextDisabled("%s %u", group ? ui_text::T("Group") : ui_text::T("Station"), ssi);
                 ImGui::PushID((int)ssi + (group ? 0x40000000 : 0));
-                if (ImGui::MenuItem("Listen to this one (top of the priority list)")) { listenAddTop(ssi, group); }
-                if (!listenHas(ssi, group)) { if (ImGui::MenuItem("Add to the end of the priority list")) { listenAddEnd(ssi, group); } }
-                else if (ImGui::MenuItem("Remove from the priority list")) { listenRemove(ssi, group); }
+                if (ImGui::MenuItem(ui_text::T("Listen to this one (top of the priority list)"))) { listenAddTop(ssi, group); }
+                if (!listenHas(ssi, group)) { if (ImGui::MenuItem(ui_text::T("Add to the end of the priority list"))) { listenAddEnd(ssi, group); } }
+                else if (ImGui::MenuItem(ui_text::T("Remove from the priority list"))) { listenRemove(ssi, group); }
                 ImGui::PopID();
             };
             entry(p.group, true);
             entry(p.talker, false);
-            if (!p.valid) { tw::TextDisabled("nothing played yet"); }
+            if (!p.valid) { tw::TextDisabled(ui_text::T("nothing played yet")); }
             ImGui::EndPopup();
         }
     }
@@ -3896,12 +3896,12 @@ private:
         ImGui::SetNextItemWidth(130.0f * style::uiScale);
         if (ImGui::Combo(CONCAT("##_tetra_listen_", name), &listenMode, "Auto\0One timeslot\0Priority list\0")) { saveListen(); }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Which voice call goes to the loudspeaker (one at a time - the ETSI codec\n"
+            ImGui::SetTooltip(ui_text::T("Which voice call goes to the loudspeaker (one at a time - the ETSI codec\n"
                               "has a single state, two calls decoded in turn would mix):\n"
                               "Auto: the first active traffic timeslot.\n"
                               "One timeslot: only this timeslot.\n"
                               "Priority list: the first listed group / station that has a call now\n"
-                              "(scanner); right-click a GSSI / ISSI in Stations & Traffic to add it.");
+                              "(scanner); right-click a GSSI / ISSI in Stations & Traffic to add it."));
         }
         if (listenMode == 1) {
             ImGui::SameLine();
@@ -3913,7 +3913,7 @@ private:
             if (tw::SameSmallButton(CONCAT("List...##_tetra_listen_list_", name))) { ImGui::OpenPopup(CONCAT("##_tetra_listen_pop_", name)); }
         }
         if (ImGui::BeginPopup(CONCAT("##_tetra_listen_pop_", name))) {
-            tw::TextDisabled("Priority list (top = highest). Right-click a GSSI / ISSI in\nStations & Traffic to add it, or enter it here.");
+            tw::TextDisabled(ui_text::T("Priority list (top = highest). Right-click a GSSI / ISSI in\nStations & Traffic to add it, or enter it here."));
             int del = -1, up = -1;
             for (size_t i = 0; i < listenList.size(); i++) {
                 auto& e = listenList[i];
@@ -3945,9 +3945,9 @@ private:
         if (!instUi) {
             if (tw::SameCheckbox(CONCAT("Mute encrypted##_tetra_listen_enc_", name), &listenMuteEnc)) { saveListen(); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Encrypted speech cannot be decoded (no decryption in this program); played\n"
+                ImGui::SetTooltip(ui_text::T("Encrypted speech cannot be decoded (no decryption in this program); played\n"
                                   "anyway it is only noise. Applies when the call is marked encrypted\n"
-                                  "(air interface encryption or end-to-end flag of the call setup).");
+                                  "(air interface encryption or end-to-end flag of the call setup)."));
             }
         }
         // classic layout; the instrument view has the softkey "Play anyway"
@@ -4161,7 +4161,7 @@ private:
             saveTiles();
             return false;
         }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Close this tile (the section goes back into the menu)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Close this tile (the section goes back into the menu)")); }
         return true;
     }
 
@@ -4183,7 +4183,7 @@ private:
         const float split = 6.0f * style::uiScale;
         // tool row
         if (ImGui::SmallButton(CONCAT("+ Tile##_tile_add_", name))) { addTile(); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Add a tile below (choose its content in the tile header)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Add a tile below (choose its content in the tile header)")); }
         if (stationsOn && decoder_mode == 0) {
             ImGui::SameLine();
             bool b = tileBottom;
@@ -4192,16 +4192,16 @@ private:
                 tileBottom = b;
                 saveTiles();
             }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Stations & Traffic as a wide strip below the waterfall"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Stations & Traffic as a wide strip below the waterfall")); }
         }
         ImGui::SameLine();
         if (ImGui::SmallButton(CONCAT("Reset##_tile_reset_", name))) { applyLayout(tilePreset); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Back to the chosen layout preset (Layout... in the TETRA menu)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Back to the chosen layout preset (Layout... in the TETRA menu)")); }
         // drop sections that are not available in the current mode (e.g. NETSYMS)
         std::vector<int> vis;
         for (size_t i = 0; i < tiles.size(); i++) { if (tileable(tiles[i].sec)) { vis.push_back((int)i); } }
         if (vis.empty()) {
-            tw::TextDisabled("No tiles. Add one with '+ Tile' or choose a\nlayout preset (Layout... in the TETRA menu).");
+            tw::TextDisabled(ui_text::T("No tiles. Add one with '+ Tile' or choose a\nlayout preset (Layout... in the TETRA menu)."));
             return;
         }
         float avail = ImGui::GetContentRegionAvail().y - split * (vis.size() - 1);
@@ -4247,10 +4247,10 @@ private:
 
     void drawBottomPanel() {
         ImVec2 a = ImGui::GetContentRegionAvail();
-        tw::Text("Stations & Traffic");
+        tw::Text(ui_text::T("Stations & Traffic"));
         ImGui::SameLine();
         if (ImGui::SmallButton(CONCAT("x##_tile_bclose_", name))) { tileBottom = false; saveTiles(); return; }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Close the strip (back into the menu)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Close the strip (back into the menu)")); }
         ImGui::BeginChild(CONCAT("##_tile_bottom_body_", name), ImVec2(0, 0), false);
         drawSubscribersBody(a.x, 0);
         touch::dragScroll();
@@ -9033,7 +9033,7 @@ private:
         GpsFix g = posFix();
         if (g.valid) {
             tw::TextDisabled("Position:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.5f, %.5f", g.lat, g.lon);
-            if (g.hdop > 0) { tw::TextDisabled("Speed / HDOP:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h | %.1f", g.speedKmh, g.hdop); }
+            if (g.hdop > 0) { tw::TextDisabled(ui_text::T("Speed / HDOP:")); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h | %.1f", g.speedKmh, g.hdop); }
             else { tw::TextDisabled("Speed:"); ImGui::SameLine(); tw::TextColored(tc::val(), "%.0f km/h", g.speedKmh); }   // radio: no HDOP
         }
         TetraMeasurements::CellLock lock = meas.getCellLock();
@@ -10427,7 +10427,7 @@ private:
                 if (locked) { style::endDisabled(); }
                 if (locked) { tw::TextDisabled("%s", ui_text::T("Set by the auto RF gain")); }
             }
-            else if (g) { tw::TextDisabled("(hardware AGC on / not running)"); }
+            else if (g) { tw::TextDisabled(ui_text::T("(hardware AGC on / not running)")); }
             else {
                 // sources without gain interface: their own settings (gain controls there)
                 sigpath::sourceManager.showSelectedMenu();
@@ -10763,7 +10763,7 @@ private:
                 drawDmoTxSettings();
             }
             instHeader(ui_text::T("Decoder"), ImGui::GetContentRegionAvail().x);
-            tw::TextDisabled("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off.");
+            tw::TextDisabled(ui_text::T("Streams the demodulated symbols over UDP to an external decoder.\nWhile active, the built-in decoder and all measurements that need it are off."));
             drawNetsyms(w);
             break;
         case 11: drawModulesPage(); break;
@@ -10842,9 +10842,9 @@ private:
             config.release(true);
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Display only: centers the point clouds by removing the constant\n"
+            ImGui::SetTooltip(ui_text::T("Display only: centers the point clouds by removing the constant\n"
                               "I/Q (origin) offset, like 'compensate origin offset' on a VSA.\n"
-                              "MER/EVM and the I/Q offset value are still measured without it.");
+                              "MER/EVM and the I/Q offset value are still measured without it."));
         }
     }
 
@@ -10904,7 +10904,7 @@ private:
         ImGuiTableFlags tf = ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg;
 
         if (part == 1 || (part == 0 && ImGui::TreeNode(CONCAT("Cell parameters (SYNC / SYSINFO)##_tetra_cellp_", name)))) {
-            if (!d->sync_valid && !d->sysinfo_valid) { tw::TextDisabled("no SYNC / SYSINFO received yet"); }
+            if (!d->sync_valid && !d->sysinfo_valid) { tw::TextDisabled(ui_text::T("no SYNC / SYSINFO received yet")); }
             else if (ImGui::BeginTable(CONCAT("##_tetra_cellt_", name), 2, tf)) {
                 static const float offKHz[4] = { 0.0f, 6.25f, -6.25f, 12.5f };
                 static const char* sharing[4] = { "continuous transmission", "carrier sharing", "MCCH sharing", "traffic carrier sharing" };
@@ -10949,12 +10949,12 @@ private:
         if (part == 2 || (part == 0 && ImGui::TreeNode(CONCAT("Network broadcast & neighbour cells##_tetra_nb_", name)))) {
             int64_t now = (int64_t)time(nullptr);
             if (!d->nwrk_count) {
-                tw::TextDisabled("no D-NWRK-BROADCAST received yet");
+                tw::TextDisabled(ui_text::T("no D-NWRK-BROADCAST received yet"));
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Sent by the network every few seconds to minutes, if at all\n(see 'Neighbour broadcast' in the cell parameters).");
+                    ImGui::SetTooltip(ui_text::T("Sent by the network every few seconds to minutes, if at all\n(see 'Neighbour broadcast' in the cell parameters)."));
                 }
             } else {
-                tw::Text("Received: %u, last %llds ago", d->nwrk_count, (long long)(now - d->nwrk_rx_time));
+                tw::Text(ui_text::T("Received: %u, last %llds ago"), d->nwrk_count, (long long)(now - d->nwrk_rx_time));
                 if (tw::SameSmallButton(CONCAT("Clear##_tetra_nbclr_", name))) { osmotetradecoder.clearNeighbours(); }
                 if (ImGui::BeginTable(CONCAT("##_tetra_nwt_", name), 2, tf)) {
                     if (d->reselect_valid) {
@@ -10973,7 +10973,7 @@ private:
                     ImGui::EndTable();
                 }
                 if (d->n_neigh > 0) {
-                    tw::Text("Neighbour cells: %d", d->n_neigh);
+                    tw::Text(ui_text::T("Neighbour cells: %d"), d->n_neigh);
                     int nN = (std::min)(d->n_neigh, 16);
                     const std::string pgId = "nb" + name;
                     ListPage lp = part == 2 ? listPage(pgId, nN, listRowsFit(ImGui::GetContentRegionAvail().y, nN, false)) : ListPage{ 0, nN };
@@ -10996,8 +10996,8 @@ private:
                             ImGui::TableSetColumnIndex(0);
                             tw::Text("%d%s", n.cell_id, n.synced ? " (sync)" : "");
                             if (ImGui::IsItemHovered()) {
-                                ImGui::SetTooltip("Cell identifier %d, carrier %d%s\nMCC %s, MNC %s, max MS TX %s",
-                                                  n.cell_id, n.main_carrier, n.synced ? ", synchronised to this cell" : "",
+                                ImGui::SetTooltip(ui_text::T("Cell identifier %d, carrier %d%s\nMCC %s, MNC %s, max MS TX %s"),
+                                                  n.cell_id, n.main_carrier, n.synced ? ui_text::T(", synchronised to this cell") : "",
                                                   n.mcc >= 0 ? std::to_string(n.mcc).c_str() : "-",
                                                   n.mnc >= 0 ? std::to_string(n.mnc).c_str() : "-",
                                                   n.txpwr > 0 ? (std::to_string(10 + 5 * n.txpwr) + " dBm").c_str() : "-");
@@ -11079,13 +11079,13 @@ private:
         int ul_usg = _this->osmotetradecoder.getUlUsage();
         tw::Text("DL:");tw::SameTextColored(tc::val(), "%7.4f", ((float)_this->osmotetradecoder.getDlFreq()/1000000.0f));tw::SameText(" MHz ");tw::SameTextColored(tc::val(), (dl_usg == 0 ? "Unalloc" : (dl_usg == 1 ? "Assigned ctl" : (dl_usg == 2 ? "Common ctl" : (dl_usg == 3 ? "Reserved" : "Traffic")))));
         tw::Text("UL:");tw::SameTextColored(tc::val(), "%7.4f", ((float)_this->osmotetradecoder.getUlFreq()/1000000.0f));tw::SameText(" MHz ");tw::SameTextColored(tc::val(), (ul_usg == 0 ? "Unalloc" : "Traffic"));
-        tw::Text("Duplex: ");tw::SameTextColored(tc::val(), "Table %d, Band %d%s",
+        tw::Text("Duplex: ");tw::SameTextColored(tc::val(), ui_text::T("Table %d, Band %d%s"),
             _this->osmotetradecoder.getDuplexIdx(), _this->osmotetradecoder.getFreqBand(),
-            _this->osmotetradecoder.getReverseOp() ? ", reverse" : "");
+            _this->osmotetradecoder.getReverseOp() ? ui_text::T(", reverse") : "");
         tw::Text("Access1: ");tw::SameTextColored(tc::val(), "%c / %d", _this->osmotetradecoder.getAccess1Code(), _this->osmotetradecoder.getAccess1());tw::SameText("| Access2: ");tw::SameTextColored(tc::val(), "%c / %d", _this->osmotetradecoder.getAccess2Code(), _this->osmotetradecoder.getAccess2());
         tw::Text("MCC: ");tw::SameTextColored(tc::val(), "%03d", _this->osmotetradecoder.getMcc());tw::SameText("| MNC: ");tw::SameTextColored(tc::val(), "%03d", _this->osmotetradecoder.getMnc());tw::SameText("| CC: ");tw::SameTextColored(tc::val(), "%d", _this->osmotetradecoder.getCc());
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Colour code (0..63) from the SYNC PDU = %d.\nIt is part of the scrambling code: if it were wrong,\nno other channel would pass its CRC.", _this->osmotetradecoder.getCc());
+            ImGui::SetTooltip(ui_text::T("Colour code (0..63) from the SYNC PDU = %d.\nIt is part of the scrambling code: if it were wrong,\nno other channel would pass its CRC."), _this->osmotetradecoder.getCc());
         }
         ImVec4 on_color = tc::good();
         ImVec4 off_color = tc::bad();
@@ -11098,14 +11098,14 @@ private:
             const struct tetra_display_state* ds = _this->osmotetradecoder.getDisplay();
             bool air = _this->osmotetradecoder.getAirEncryption();
             uint64_t enc = _this->subscribers.encryptedCount();
-            tw::Text("Air interface encryption:");
-            if (!air) { tw::SameTextColored(tc::val(), "not offered by the cell"); }
-            else if (ds && ds->cck_valid) { tw::SameTextColored(tc::warn(), "offered, CCK %d in use (security class 3)", ds->cck_id); }
+            tw::Text(ui_text::T("Air interface encryption:"));
+            if (!air) { tw::SameTextColored(tc::val(), ui_text::T("not offered by the cell")); }
+            else if (ds && ds->cck_valid) { tw::SameTextColored(tc::warn(), ui_text::T("offered, CCK %d in use (security class 3)"), ds->cck_id); }
             else { tw::SameTextColored(tc::warn(), "offered"); }
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("From the cell broadcast (D-MLE-SYSINFO air interface encryption service,\n"
+                ImGui::SetTooltip(ui_text::T("From the cell broadcast (D-MLE-SYSINFO air interface encryption service,\n"
                                   "CCK identifier in SYSINFO, TS 100 392-2). This program does NOT decrypt:\n"
-                                  "encrypted messages and calls are only marked as encrypted.");
+                                  "encrypted messages and calls are only marked as encrypted."));
             }
             // Security information in the extended services broadcast of SYSINFO
             // (TS 100 392-2 table 21.67, TS 100 392-7 V4.2.1 A.8.77 table A.104)
@@ -11115,20 +11115,20 @@ private:
             tw::Text("Security:");
             if (!ds || !ds->ext_valid) {
                 tw::SameTextDisabled("not broadcast yet");
-                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Sent in the extended services broadcast of D-MLE-SYSINFO,\nwhich the cell transmits only in some SYSINFO PDUs."); }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Sent in the extended services broadcast of D-MLE-SYSINFO,\nwhich the cell transmits only in some SYSINFO PDUs.")); }
             }
             else {
                 uint32_t si = (ds->ext_services >> 12) & 0xff;
                 bool auth = si & 0x80, sc1 = si & 0x40, sc3 = si & 0x20;
                 tw::SameTextColored(tc::val(), "authentication %s", auth ? "required" : "not required");
                 if (air) {
-                    tw::SameTextColored(tc::val(), ", class 1 MS %s, class %d MS", sc1 ? "supported" : "not supported", sc3 ? 3 : 2);
+                    tw::SameTextColored(tc::val(), ui_text::T(", class 1 MS %s, class %d MS"), sc1 ? ui_text::T("supported") : ui_text::T("not supported"), sc3 ? 3 : 2);
                     if (!sc3) { tw::SameTextColored(tc::val(), " (SCKN %u)", si & 0x1f); }
                 }
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Security information element of the cell (TS 100 392-7 A.8.77):\n"
+                    ImGui::SetTooltip(ui_text::T("Security information element of the cell (TS 100 392-7 A.8.77):\n"
                                       "authentication, security class 1 support, class 2 (static cipher key)\n"
-                                      "or class 3 (dynamic / common cipher keys)%s.\nLast received %lds ago.", sc3 ? "" : ", SCK number",
+                                      "or class 3 (dynamic / common cipher keys)%s.\nLast received %lds ago."), sc3 ? "" : ui_text::T(", SCK number"),
                                       (long)(time(nullptr) - ds->ext_rx_time));
                 }
             }
@@ -11141,19 +11141,19 @@ private:
                 if (ds->ksg_number < 7) { snprintf(alg, sizeof(alg), "TEA%d", ds->ksg_number + 1); }
                 else { snprintf(alg, sizeof(alg), "%s %d", (ds->ksg_number >= 8 && ds->ksg_number <= 11) ? "proprietary" : "reserved", ds->ksg_number); }
                 tw::Text("Algorithm:");
-                tw::SameTextColored(tc::warn(), "%s, security class %d", alg, ds->ksg_sec_class);
+                tw::SameTextColored(tc::warn(), ui_text::T("%s, security class %d"), alg, ds->ksg_sec_class);
                 tw::SameTextDisabled("(seen %lds ago)", ago);
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("KSG number from the ciphering parameters of a D-LOCATION UPDATE COMMAND\n"
-                                      "(TS 100 392-7 A.8.12 / A.8.41). Indication only - nothing is decrypted.");
+                    ImGui::SetTooltip(ui_text::T("KSG number from the ciphering parameters of a D-LOCATION UPDATE COMMAND\n"
+                                      "(TS 100 392-7 A.8.12 / A.8.41). Indication only - nothing is decrypted."));
                 }
             }
             else if (air) {
-                tw::Text("Algorithm:"); tw::SameTextDisabled("not seen (sent on the downlink only in D-LOCATION UPDATE COMMAND)");
+                tw::Text("Algorithm:"); tw::SameTextDisabled(ui_text::T("not seen (sent on the downlink only in D-LOCATION UPDATE COMMAND)"));
             }
             if (enc > 0) {
-                tw::TextColored(tc::warn(), "Encrypted PDUs seen: %llu", (unsigned long long)enc);
-                tw::SameTextDisabled("(not decoded - no decryption in this program)");
+                tw::TextColored(tc::warn(), ui_text::T("Encrypted PDUs seen: %llu"), (unsigned long long)enc);
+                tw::SameTextDisabled(ui_text::T("(not decoded - no decryption in this program)"));
             }
         }
         if(crc_failed) {
@@ -11184,8 +11184,15 @@ private:
         txa.setCarrierOffsetHz((m.valid && m.symSync) ? m.carrierOffsetHz : 0.0);
         // TS 100 394-1 7.1.3.1: adjacent channels from the nominal frequency. Without a
         // frequency reference the SDR is further off than a base station may be
-        // (+-0.2 ppm), so the received carrier is the better estimate of the nominal frequency
-        txa.setAcpRefHz((freqRef == 0 && m.valid && m.symSync) ? m.carrierOffsetHz : 0.0);
+        // (+-0.2 ppm), so the received carrier is the better estimate of the nominal frequency.
+        // With a reference the nominal frequency is the one SYSINFO names; the tap is centred
+        // on the VFO, which the AFC may have moved away from it
+        double acpRef = 0.0;
+        if (m.valid && m.symSync) {
+            if (freqRef == 0) { acpRef = m.carrierOffsetHz; }
+            else if (m.absErrValid) { acpRef = m.carrierOffsetHz - m.absErrHz; }
+        }
+        txa.setAcpRefHz(acpRef);
     }
 
     void saveTxaConfig() {
@@ -11300,18 +11307,18 @@ private:
             config.release(true);
         }
         if (!instUi && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Dashed lines at +-12.5 kHz and +-37.5 kHz around the TETRA channel:\n"
+            ImGui::SetTooltip(ui_text::T("Dashed lines at +-12.5 kHz and +-37.5 kHz around the TETRA channel:\n"
                               "the own channel and the adjacent channels (ACP measurement).\n"
-                              "Smoothing of the spectrum: Display menu -> FFT Smoothing.");
+                              "Smoothing of the spectrum: Display menu -> FFT Smoothing."));
         }
         if (!instUi && toggle(CONCAT("Run analysis (250 kHz tap)##_tetra_txarun_", name), &txaRun)) { saveTxaConfig(); }
         if (!instUi && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("250 kHz wide tap around the TETRA channel (288 kS/s, not shown on the waterfall).\n"
+            ImGui::SetTooltip(ui_text::T("250 kHz wide tap around the TETRA channel (288 kS/s, not shown on the waterfall).\n"
                               "Shared with modulation accuracy and multipath: one tap at the full SDR\n"
-                              "rate instead of one per analysis.");
+                              "rate instead of one per analysis."));
         }
         if (!txaRun) {
-            tw::TextDisabled("Spectrum, adjacent channel power, occupied bandwidth,\nshoulders and carrier leakage of the received carrier.");
+            tw::TextDisabled(ui_text::T("Spectrum, adjacent channel power, occupied bandwidth,\nshoulders and carrier leakage of the received carrier."));
             return;
         }
         ImGui::SetNextItemWidth(menuWidth * 0.45f);
@@ -11329,10 +11336,10 @@ private:
         if (ImGui::SmallButton(CONCAT("Reset average##_tetra_txarst_", name))) { txa.resetAverage(); }
         if (tw::SameSmallButton(CONCAT("Store floor##_tetra_txaflr_", name))) { txa.storeFloor(); }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Stores the current averaged spectrum as the receiver's measurement floor.\n"
+            ImGui::SetTooltip(ui_text::T("Stores the current averaged spectrum as the receiver's measurement floor.\n"
                               "Do this with the transmitter off or the SDR input terminated (50 ohm),\n"
                               "same gain and sample rate. Results close to the floor are marked.\n"
-                              "Without a stored floor, the noise far from the carrier is used.");
+                              "Without a stored floor, the noise far from the carrier is used."));
         }
         if (txa.hasFloor()) {
             if (tw::SameSmallButton(CONCAT("Clear floor##_tetra_txaflc_", name))) { txa.clearFloor(); }
@@ -11346,25 +11353,25 @@ private:
         double centerOff = vfo ? vfo->wtfVFO->centerOffset : 0.0;
         double rxDcHz = -centerOff;   // the SDR's own DC, seen from the channel centre
         if (std::fabs(centerOff) < 15000.0) {
-            tw::TextColored(bad, "Channel is on the receiver's centre frequency.");
+            tw::TextColored(bad, ui_text::T("Channel is on the receiver's centre frequency."));
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("The SDR's own DC offset lands on the carrier: I/Q offset and carrier\n"
+                ImGui::SetTooltip(ui_text::T("The SDR's own DC offset lands on the carrier: I/Q offset and carrier\n"
                                   "leakage then include the receiver. Tune the SDR so that the channel\n"
-                                  "is at least ~100 kHz away from the centre.");
+                                  "is at least ~100 kHz away from the centre."));
             }
         } else if (std::fabs(rxDcHz) < 90000.0) {
-            tw::TextColored(warn, "Receiver DC at %+.0f kHz falls into the analysis span.", rxDcHz / 1000.0);
+            tw::TextColored(warn, ui_text::T("Receiver DC at %+.0f kHz falls into the analysis span."), rxDcHz / 1000.0);
         }
         if (!r.valid) {
-            tw::TextDisabled("collecting samples ...");
+            tw::TextDisabled(ui_text::T("collecting samples ..."));
             return;
         }
         if (r.peakDbfs > -3.0) {
-            tw::TextColored(bad, "Tap peak %.1f dBFS: overload risk, reduce RF gain.", r.peakDbfs);
+            tw::TextColored(bad, ui_text::T("Tap peak %.1f dBFS: overload risk, reduce RF gain."), r.peakDbfs);
         }
 
         drawTxaSpectrum(r, menuWidth, rxDcHz);
-        tw::TextDisabled("measured spectrum, ideal TETRA spectrum (thin), stored floor (grey), ACP windows (shaded)");
+        tw::TextDisabled(ui_text::T("measured spectrum, ideal TETRA spectrum (thin), stored floor (grey), ACP windows (shaded)"));
 
         // Adjacent channel power table
         auto acpCell = [&](double v, double floorDb, float limit) {
@@ -11376,15 +11383,15 @@ private:
                                           : "Measurement floor %.1f dBc", floorDb);
             }
         };
-        tw::Text("Channel power:"); tw::SameTextColored(val, "%.1f dBFS", r.chanPowerDbfs);
+        tw::Text(ui_text::T("Channel power:")); tw::SameTextColored(val, "%.1f dBFS", r.chanPowerDbfs);
         tw::SameTextDisabled("(%d avg)", r.averages);
         if (r.acpBursts > 0) {
             tw::Text("ACP:"); tw::SameTextColored(r.acpBursts >= 200 ? good : val, "TS 100 394-1 8.3, %d/200 bursts", r.acpBursts);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Average power through the TETRA filter in the adjacent channels during the\n"
+                ImGui::SetTooltip(ui_text::T("Average power through the TETRA filter in the adjacent channels during the\n"
                                   "useful part (SN0 .. SNmax) of normal downlink bursts with training sequence 1,\n"
                                   "over the last 200 bursts, relative to the power of the useful part at the\n"
-                                  "symbol times (8.1). Spectrum values (all bursts): %.1f / %.1f dBc at -/+25 kHz.",
+                                  "symbol times (8.1). Spectrum values (all bursts): %.1f / %.1f dBc at -/+25 kHz."),
                                   r.acpSpecDbc[2], r.acpSpecDbc[3]);
             }
         }
@@ -11418,9 +11425,9 @@ private:
             if (floorHigh) {
                 tw::TextColored(warn, "%s", ui_text::T("Measurement floor too high: no check per the standard"));
                 if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be at least\n"
+                    ImGui::SetTooltip(ui_text::T("TS 100 394-1 B.1.2.3: the floor of the measuring set-up must be at least\n"
                                       "10 dB below the limit. Values marked * are the receiver, not the transmitter.\n"
-                                      "Stronger signal at the SDR (less attenuation, more gain) without overload.");
+                                      "Stronger signal at the SDR (less attenuation, more gain) without overload."));
                 }
             }
         }
@@ -11432,18 +11439,18 @@ private:
             // presets: TS 100 394-1 7.1.3.2, tables 7.1 to 7.3 (normal test conditions)
             tw::Text("Preset:");
             if (tw::SameSmallButton(CONCAT("BS / MS class 1-3##_tetra_lp1_", name))) { txaLimit[0] = -60.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.2 (below 700 MHz): -60 / -70 / -70 dBc"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Table 7.2 (below 700 MHz): -60 / -70 / -70 dBc")); }
             if (tw::SameSmallButton(CONCAT("MS class 4/4L##_tetra_lp2_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -70.0f; txaLimit[2] = -70.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.1 (below 700 MHz): -55 / -70 / -70 dBc"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Table 7.1 (below 700 MHz): -55 / -70 / -70 dBc")); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz##_tetra_lp3_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -65.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Table 7.3: -55 / -65 / -65 dBc (BS classes 4 and above, MS classes 2 to 4L)")); }
             if (tw::SameSmallButton(CONCAT("> 700 MHz, BS 1-3 / MS 1, 1L##_tetra_lp4_", name))) { txaLimit[0] = -55.0f; txaLimit[1] = -65.0f; txaLimit[2] = -70.0f; ch = true; }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Table 7.3 with note 1: -55 / -65 / -70 dBc"); }
+            if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Table 7.3 with note 1: -55 / -65 / -70 dBc")); }
             ch |= toggle(CONCAT("Transmit power known##_tetra_txapk_", name), &txaPowerKnown);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("TS 100 394-1 7.1.3.2: no requirement below -36 dBm. The limit becomes\n"
+                ImGui::SetTooltip(ui_text::T("TS 100 394-1 7.1.3.2: no requirement below -36 dBm. The limit becomes\n"
                                   "max(limit, -36 dBm - transmit power), e.g. -66 dBc for 1 W (30 dBm).\n"
-                                  "Over the air the received level says nothing about the transmit power.");
+                                  "Over the air the received level says nothing about the transmit power."));
             }
             if (txaPowerKnown) {
                 ImGui::SameLine();
@@ -11451,11 +11458,11 @@ private:
                 if (ImGui::InputFloat(CONCAT("dBm##_tetra_txapw_", name), &txaPowerDbm, 1.0f, 3.0f, "%.1f")) { txaPowerDbm = std::clamp(txaPowerDbm, -20.0f, 60.0f); ch = true; }
             }
             if (ch) { saveTxaConfig(); }
-            tw::TextDisabled("TS 100 394-1 7.1.3 / 8.3: average power through the TETRA filter (RRC 0.35)\n"
+            tw::TextDisabled(ui_text::T("TS 100 394-1 7.1.3 / 8.3: average power through the TETRA filter (RRC 0.35)\n"
                              "at +-25 / 50 / 75 kHz during the useful part of normal downlink bursts with\n"
                              "training sequence 1, 200 bursts, relative to the power of the useful part.\n"
                              "Without such bursts (e.g. uplink) the values come from the spectrum.\n"
-                             "Own floor of the test system must be below -70 / -80 / -80 dBc (B.1.2.3).");
+                             "Own floor of the test system must be below -70 / -80 / -80 dBc (B.1.2.3)."));
             ImGui::TreePop();
         }
 
@@ -11469,31 +11476,31 @@ private:
             auto shCol = [&](double v) { return (v - r.shoulderFloorDb < 3.0) ? tc::grey() : (v <= -45.0 ? good : (v <= -35.0 ? warn : bad)); };
             tw::TextColored(shCol(r.shoulderLoDb), "%.1f", r.shoulderLoDb); tw::SameText("/"); tw::SameTextColored(shCol(r.shoulderHiDb), "%.1f dB", r.shoulderHiDb);
             if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("Spectral density just outside the TETRA spectrum, relative to the in-band density.\n"
+                ImGui::SetTooltip(ui_text::T("Spectral density just outside the TETRA spectrum, relative to the in-band density.\n"
                                   "An ideal transmitter has nothing there. Raised shoulders = spectral regrowth from\n"
                                   "non-linearity (PA compression, DAC clipping, too high digital level).\n"
-                                  "Floor here: %.1f dB. Different lower/upper values point to I/Q imbalance or IMD asymmetry.",
+                                  "Floor here: %.1f dB. Different lower/upper values point to I/Q imbalance or IMD asymmetry."),
                                   r.shoulderFloorDb);
             }
         }
-        tw::Text("Edge slope (-6..-30 dB):"); tw::SameNext();
+        tw::Text(ui_text::T("Edge slope (-6..-30 dB):")); tw::SameNext();
         if (r.slopeLoDbPerKHz > 0 && r.slopeHiDbPerKHz > 0) {
             tw::TextColored(val, "%.1f / %.1f dB/kHz", r.slopeLoDbPerKHz, r.slopeHiDbPerKHz);
             tw::SameTextDisabled("(ideal %.1f)", r.slopeIdealDbPerKHz);
         } else {
-            tw::TextDisabled("-- (not enough dynamic range)");
+            tw::TextDisabled(ui_text::T("-- (not enough dynamic range)"));
         }
 
         // Carrier leakage / DC: spectral line and constellation
-        tw::Text("Carrier line (spectrum):"); tw::SameNext();
+        tw::Text(ui_text::T("Carrier line (spectrum):")); tw::SameNext();
         if (r.carrierLeakBelow) { tw::TextColored(good, "< %.1f dBc", r.carrierLeakDbc); }
         else { tw::TextColored(r.carrierLeakDbc <= -30.0 ? good : (r.carrierLeakDbc <= -20.0 ? warn : bad), "%.1f dBc", r.carrierLeakDbc); }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Unmodulated line at the carrier (transmitter LO leakage), found with a 3.8 Hz\n"
+            ImGui::SetTooltip(ui_text::T("Unmodulated line at the carrier (transmitter LO leakage), found with a 3.8 Hz\n"
                               "resolution FFT. Detection limit about -35 dBc; the constellation value below\n"
-                              "is far more sensitive.");
+                              "is far more sensitive."));
         }
-        tw::Text("I/Q offset (constellation):"); tw::SameNext();
+        tw::Text(ui_text::T("I/Q offset (constellation):")); tw::SameNext();
         if (m.valid && m.symSync) {
             tw::TextColored(m.iqOffsetDb <= -30.0f ? good : (m.iqOffsetDb <= -20.0f ? warn : bad), "%.1f dB", m.iqOffsetDb);
         } else { tw::TextDisabled("--"); }
@@ -11515,7 +11522,7 @@ private:
                 ImGui::PopTextWrapPos();
             }
         }
-        tw::Text("Noise density:"); tw::SameTextDisabled("%.1f dBFS/bin, in-band %.1f dBFS/bin", r.noiseDensityDb, r.inbandDensityDb);
+        tw::Text(ui_text::T("Noise density:")); tw::SameTextDisabled(ui_text::T("%.1f dBFS/bin, in-band %.1f dBFS/bin"), r.noiseDensityDb, r.inbandDensityDb);
     }
 
     // ---------------- Trends, timeslots, further carriers, bursts (v0.18) ----------------
@@ -11629,9 +11636,12 @@ private:
             // uplink values for the CSV log
             TetraUlLog ul;
             if (burstRun && burstAn.isRunning()) {
-                const TetraBurstResult::UlVem u = burstAn.get().ulVem;
+                const TetraBurstResult br = burstAn.get();
+                const TetraBurstResult::UlVem& u = br.ulVem;
                 if (u.on && u.n > 0) {
                     ul.valid = true;
+                    ul.acpN = br.acpN;
+                    for (int i = 0; i < 4; i++) { ul.acpDbc[i] = br.acpDbc[i]; }
                     ul.n = u.n; ul.chkN = u.chk.n; ul.decN = u.dec.n; ul.othN = u.oth.n;
                     ul.chkRmsMax = u.chk.rmsMax; ul.chkPeak = u.chk.peakMax; ul.chkC0Max = u.chk.c0Max; ul.decRmsMax = u.dec.rmsMax;
                     ul.freqMean = u.freqMean; ul.freqMaxAbs = u.freqMaxAbs;
@@ -11753,7 +11763,7 @@ private:
                 trendView.draw("##_tetra_trplot_" + name, width, meas.trend(), constView.pal);
                 if (showTs) {
                     float y0 = ImGui::GetCursorPosY();
-                    tw::TextDisabled("Last 24 h kept in memory; longer: Start CSV log (Measurements)\nand open the file here later.");
+                    tw::TextDisabled(ui_text::T("Last 24 h kept in memory; longer: Start CSV log (Measurements)\nand open the file here later."));
                     drawTimeslotTable(width);
                     trTsH = ImGui::GetCursorPosY() - y0;
                 }
@@ -11796,11 +11806,11 @@ private:
         if (decoder_mode != 0) { return; }
         TetraMeasSnapshot m = meas.get();
         if (!m.valid) { return; }
-        tw::Text("Timeslot occupancy since reset");
+        tw::Text(ui_text::T("Timeslot occupancy since reset"));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("From the ACCESS-ASSIGN PDU (AACH) of every downlink burst, frames 1-17\n"
+            ImGui::SetTooltip(ui_text::T("From the ACCESS-ASSIGN PDU (AACH) of every downlink burst, frames 1-17\n"
                               "(frame 18 is always control). 'Reset totals' under Measurements\n"
-                              "starts the statistics again.");
+                              "starts the statistics again."));
         }
         ImGuiTableFlags tf = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_ScrollX;
         float th = ImGui::GetTextLineHeightWithSpacing() * 6.4f;
@@ -13274,7 +13284,7 @@ private:
             config.conf[name]["reportNotes"] = std::string(reportNotes);
             config.release(true);
         }
-        tw::TextDisabled("Period: the time span chosen under Trends.");
+        tw::TextDisabled(ui_text::T("Period: the time span chosen under Trends."));
         if (ImGui::Button(CONCAT("Create report##_tetra_rep_", name), ImVec2(width, 0))) {
             reportPath = makeReport();
             if (!reportPath.empty() && reportPath[0] != '!') { opener.open(reportPath); setFileNotice("Report created:", reportPath); }
@@ -13452,12 +13462,12 @@ private:
 
     void drawSubscribers(float menuWidth) {
         if (inTiles(S_SUBS)) {
-            if (sectionHeader(S_SUBS, (sectionLabel(S_SUBS) + name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) { tw::TextDisabled("Shown in a tile."); }
+            if (sectionHeader(S_SUBS, (sectionLabel(S_SUBS) + name).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) { tw::TextDisabled(ui_text::T("Shown in a tile.")); }
             return;
         }
         if (!sectionHeader(S_SUBS, CONCAT("Stations & Traffic##_tetra_subs_", name), ImGuiTreeNodeFlags_DefaultOpen)) { return; }
         if (subsDetached) {
-            tw::TextDisabled("Shown in its own window.");
+            tw::TextDisabled(ui_text::T("Shown in its own window."));
             if (tw::SameSmallButton(CONCAT("Bring to front##_tetra_sfront_", name))) { focusSubsWin = true; }
             return;
         }
@@ -13562,7 +13572,7 @@ private:
             radioid.downloadAsync();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("radioid.net users (7-digit ISSI) and repeaters (6-digit),\nBrandmeister talkgroup names for groups (GSSI).");
+            ImGui::SetTooltip(ui_text::T("radioid.net users (7-digit ISSI) and repeaters (6-digit),\nBrandmeister talkgroup names for groups (GSSI)."));
         }
         if (tw::SameButton(CONCAT("Reload files##_tetra_rid_rl_", name), ImVec2(w2, 0))) {
             radioid.loadAsync();
@@ -13684,20 +13694,20 @@ private:
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     tw::TextColored(sub.talkingIn ? green : (ago < 120 ? yellow : grey), "%u%s", sub.ssi, listenHas(sub.ssi, false) ? " *" : "");
-                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Right-click: listen to this station / priority list (* = in the list)"); }
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Right-click: listen to this station / priority list (* = in the list)")); }
                     listenContext(sub.ssi, false);
                     ImGui::TableSetColumnIndex(1);
                     tw::TextDisabled("%s", kindName(sub.kind));
                     if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("ISSI = individual (seen as calling/talking party or registering)\n"
-                                          "? = only seen as MAC address so far (individual or group)");
+                        ImGui::SetTooltip(ui_text::T("ISSI = individual (seen as calling/talking party or registering)\n"
+                                          "? = only seen as MAC address so far (individual or group)"));
                     }
                     ImGui::TableSetColumnIndex(2);
                     if (!call.empty()) { tw::TextU(call.c_str()); } else { tw::TextDisabled("-"); }
                     ImGui::TableSetColumnIndex(3);
                     tw::Text("%u%s%s", sub.lastTn, sub.chanAlloc ? "C" : "", sub.encrypted ? "E" : "");
                     if (ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("Last timeslot. C = channel allocation seen,\nE = encrypted traffic seen (not decoded - this program does not decrypt)");
+                        ImGui::SetTooltip(ui_text::T("Last timeslot. C = channel allocation seen,\nE = encrypted traffic seen (not decoded - this program does not decrypt)"));
                     }
                     ImGui::TableSetColumnIndex(4);
                     char ab[32];
@@ -13710,9 +13720,9 @@ private:
                         tw::TextColored(green, "TALKING in %u%s", sub.talkingIn, gi.empty() ? "" : (" " + gi).c_str());
                     }
                     else if (!sub.lastActivity.empty()) { tw::TextU(sub.lastActivity.c_str()); }
-                    else if (sub.encrypted) { tw::TextColored(tc::warn(), "encrypted - not decoded"); }
+                    else if (sub.encrypted) { tw::TextColored(tc::warn(), ui_text::T("encrypted - not decoded")); }
                     if (sub.hasPos && ImGui::IsItemHovered()) {
-                        ImGui::SetTooltip("Last position %.5f, %.5f", sub.lat, sub.lon);
+                        ImGui::SetTooltip(ui_text::T("Last position %.5f, %.5f"), sub.lat, sub.lon);
                     }
                     ImGui::TableSetColumnIndex(5);   // Groups (scan list)
                     if (!sub.groups.empty()) {
@@ -13801,7 +13811,7 @@ private:
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
                     tw::TextColored(g.talker ? green : (ago < 120 ? yellow : grey), "%u%s", g.ssi, listenHas(g.ssi, true) ? " *" : "");
-                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Right-click: listen to this group / priority list (* = in the list)"); }
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Right-click: listen to this group / priority list (* = in the list)")); }
                     listenContext(g.ssi, true);
                     ImGui::TableSetColumnIndex(1);
                     if (!info.empty()) { tw::TextU(info.c_str()); } else { tw::TextDisabled("-"); }
@@ -13831,7 +13841,7 @@ private:
                     ImGui::TableSetColumnIndex(7);
                     if (grow.members) {
                         tw::TextU(grow.by.c_str());
-                        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Subscribers with this group in their scan list (group attachment):\n%s", grow.byTip.c_str()); }
+                        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Subscribers with this group in their scan list (group attachment):\n%s"), grow.byTip.c_str()); }
                     } else { tw::TextDisabled("-"); }
                 }
                 ImGui::EndTable();

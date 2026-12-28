@@ -253,6 +253,15 @@ public:
                     for (int k = 0; k < 5; k++) { o << "<td class=\"n\">" << num(b.transDbc[w][k], 1) << "</td>"; }
                     o << "</tr>\n";
                 }
+                if (b.acpN > 0) {
+                    // adjacent channel power due to modulation (TS 100 394-1 8.3), uplink bursts only
+                    o << "<tr><td>useful part (" << b.acpN << " bursts)</td>";
+                    for (int k = 0; k < 5; k++) {
+                        if (k == 2) { o << "<td class=\"n\"></td>"; continue; }
+                        o << "<td class=\"n\">" << num(b.acpDbc[k < 2 ? k : k - 1], 1) << "</td>";
+                    }
+                    o << "</tr>\n";
+                }
                 o << "<tr><td>floor</td>";
                 for (int k = 0; k < 5; k++) { o << "<td class=\"n\">" << opt(b.transFloorDbc[k], 1, "") << "</td>"; }
                 o << "</tr></table>\n";

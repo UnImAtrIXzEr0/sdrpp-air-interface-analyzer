@@ -11,6 +11,7 @@
 #include <imgui_internal.h>
 #include <gui/style.h>
 #include "freq_quality.h"
+#include "ui_text.h"
 #include "const_view.h"
 #include "tetra_colors.h"
 #include "tetra_layout.h"
@@ -44,17 +45,17 @@ public:
     }
 
     void drawStability(const std::string& id, float width, const TetraConstellationView::Palette& pal) {
-        tw::TextDisabled("Received carrier vs. SYSINFO frequency (decoder locked).\n"
+        tw::TextDisabled(ui_text::T("Received carrier vs. SYSINFO frequency (decoder locked).\n"
                          "Contains base station AND SDR error - meaningful with a\n"
-                         "GPS-disciplined / reference-locked SDR only.");
-        if (ppbV.empty()) { tw::TextDisabled("no data yet (needs lock and SYSINFO)"); return; }
-        tw::Text("Mean offset:");
+                         "GPS-disciplined / reference-locked SDR only."));
+        if (ppbV.empty()) { tw::TextDisabled(ui_text::T("no data yet (needs lock and SYSINFO)")); return; }
+        tw::Text(ui_text::T("Mean offset:"));
         tw::SameTextColored(tc::val(), "%+.1f ppb", ppbMean);
-        tw::SameTextDisabled("(ETSI base station: +-200 ppb, above 520 MHz +-100 ppb)");   // TS 100 394-1 7.3.2.2
+        tw::SameTextDisabled(ui_text::T("(ETSI base station: +-200 ppb, above 520 MHz +-100 ppb)"));   // TS 100 394-1 7.3.2.2
         drawSeries(id + "s", width, pal);
-        if (adev.empty()) { tw::TextDisabled("Allan deviation: needs at least 10 s without gaps."); return; }
-        tw::Text("Allan deviation");
-        tw::SameTextDisabled("(%zu s without gaps)", runLen);
+        if (adev.empty()) { tw::TextDisabled(ui_text::T("Allan deviation: needs at least 10 s without gaps.")); return; }
+        tw::Text(ui_text::T("Allan deviation"));
+        tw::SameTextDisabled(ui_text::T("(%zu s without gaps)"), runLen);
         drawAdev(id + "a", width, pal);
     }
 
@@ -65,19 +66,19 @@ public:
             changed = true;
             last = {};
         }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Seconds with more CRC errors than this count as 'not good'."); }
-        if (quality.bins.empty()) { tw::TextDisabled("no data yet (needs at least 5 s per 1 dB level step)"); return; }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Seconds with more CRC errors than this count as 'not good'.")); }
+        if (quality.bins.empty()) { tw::TextDisabled(ui_text::T("no data yet (needs at least 5 s per 1 dB level step)")); return; }
         const char* unit = quality.calibrated ? "dBm" : "dBFS";
-        tw::Text("Reception limit:");
+        tw::Text(ui_text::T("Reception limit:"));
         if (!std::isnan(quality.thresholdLevel)) {
             tw::SameTextColored(tc::val(), "%.0f %s", quality.thresholdLevel, unit);
-            tw::SameTextDisabled("(CRC errors <= %.1f %% above)", crcLimit);
+            tw::SameTextDisabled(ui_text::T("(CRC errors <= %.1f %% above)"), crcLimit);
         }
-        else { tw::SameTextDisabled("not determinable from these data"); }
+        else { tw::SameTextDisabled(ui_text::T("not determinable from these data")); }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Lowest level from which on every 1 dB step stays within the CRC limit.\n"
+            ImGui::SetTooltip(ui_text::T("Lowest level from which on every 1 dB step stays within the CRC limit.\n"
                               "Use it as threshold for coverage maps ('Quality' map value).\n"
-                              "Calibrate the level (Measurements) for dBm values.");
+                              "Calibrate the level (Measurements) for dBm values."));
         }
         drawQualityPlot(id + "q", width, pal, unit);
     }

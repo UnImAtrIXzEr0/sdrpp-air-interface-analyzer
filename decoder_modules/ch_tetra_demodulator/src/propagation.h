@@ -10,6 +10,7 @@
 #include <imgui.h>
 #include <gui/style.h>
 #include "tetra_colors.h"
+#include "ui_text.h"
 #include "tetra_layout.h"
 #include "propagation_math.h"
 
@@ -36,32 +37,32 @@ public:
         bool changed = false;
         ImVec4 val = tc::val();
         // base station position
-        tw::Text("Base station:");
+        tw::Text(ui_text::T("Base station:"));
         ImGui::SetNextItemWidth((std::min)(width * 0.45f, 130.0f * style::uiScale));
         if (ImGui::InputDouble(("##_pp_lat_" + id).c_str(), &bsLat, 0.0, 0.0, "%.6f")) { bsLat = std::clamp(bsLat, -90.0, 90.0); bsValid = true; changed = true; }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Latitude, decimal degrees (north positive)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Latitude, decimal degrees (north positive)")); }
         ImGui::SameLine();
         ImGui::SetNextItemWidth((std::min)(width * 0.45f, 130.0f * style::uiScale));
         if (ImGui::InputDouble(("##_pp_lon_" + id).c_str(), &bsLon, 0.0, 0.0, "%.6f")) { bsLon = std::clamp(bsLon, -180.0, 180.0); bsValid = true; changed = true; }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Longitude, decimal degrees (east positive)"); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Longitude, decimal degrees (east positive)")); }
         if (!curFix) { style::beginDisabled(); }
         if (ImGui::SmallButton(("Use GPS position##_pp_here_" + id).c_str())) { bsLat = curLat; bsLon = curLon; bsValid = true; changed = true; }
         if (!curFix) { style::endDisabled(); }
-        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Take the current GPS position (standing next to the base station)."); }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip(ui_text::T("Take the current GPS position (standing next to the base station).")); }
         ImGui::SameLine();
         ImGui::SetNextItemWidth(90.0f * style::uiScale);
         if (ImGui::Combo(("##_pp_metric_" + id).c_str(), &metric, "Level\0MER\0")) { changed = true; }
         if (tw::SameSmallButton(("Clear##_pp_clr_" + id).c_str())) { bins.clear(); }
 
         tw::Text("Points:"); tw::SameTextColored(val, "%d", (int)bins.points.size());
-        tw::SameTextDisabled("(50 m averages, next %.0f m)", bins.pending());
+        tw::SameTextDisabled(ui_text::T("(50 m averages, next %.0f m)"), bins.pending());
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Each point is the power average of the level over 50 m travelled: the\n"
+            ImGui::SetTooltip(ui_text::T("Each point is the power average of the level over 50 m travelled: the\n"
                               "fast fading (multipath, half a wavelength = 35 cm) is averaged out,\n"
                               "the local mean (shadowing by terrain and buildings) remains.\n"
-                              "Standing still does not close a point.");
+                              "Standing still does not close a point."));
         }
-        if (!bsValid) { tw::TextDisabled("Enter the base station position."); return changed; }
+        if (!bsValid) { tw::TextDisabled(ui_text::T("Enter the base station position.")); return changed; }
         drawPolar(id, width, cal);
         return changed;
     }
@@ -140,7 +141,7 @@ private:
         }
         if (hovered && hoverIdx >= 0 && hoverD < dot * 3) {
             const auto& p = pts[hoverIdx];
-            ImGui::SetTooltip("%.0f m, %.0f deg\nLevel %.1f %s\nMER %s\n%d samples",
+            ImGui::SetTooltip(ui_text::T("%.0f m, %.0f deg\nLevel %.1f %s\nMER %s\n%d samples"),
                               prop::distanceM(bsLat, bsLon, p.lat, p.lon), prop::bearingDeg(bsLat, bsLon, p.lat, p.lon),
                               p.levelDb, cal ? "dBm" : "dBFS", std::isnan(p.merDb) ? "--" : (std::to_string((int)std::lround(p.merDb)) + " dB").c_str(), p.samples);
         }
@@ -153,7 +154,7 @@ private:
             }
             ImGui::Dummy(ImVec2(bw, bh));
             const char* u = metric == 1 ? "dB MER" : (cal ? "dBm" : "dBFS");
-            tw::TextDisabled("%.0f ... %.0f %s (scaled to the points)", vmin, vmax, u);
+            tw::TextDisabled(ui_text::T("%.0f ... %.0f %s (scaled to the points)"), vmin, vmax, u);
         }
     }
 

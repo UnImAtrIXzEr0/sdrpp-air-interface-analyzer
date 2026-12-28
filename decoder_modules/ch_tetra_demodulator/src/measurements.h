@@ -112,6 +112,8 @@ struct TetraUlLog {
     double chkRmsMax = NAN, chkPeak = NAN, chkC0Max = NAN, decRmsMax = NAN;   // fraction (0.1 = 10 %)
     double freqMean = NAN, freqMaxAbs = NAN;   // Hz vs. the analysed frequency
     double msVsBs = NAN;                       // Hz, downlink error scaled to the uplink removed
+    int acpN = 0;                              // bursts in the adjacent channel power of the useful part
+    double acpDbc[4] = { NAN, NAN, NAN, NAN }; // -50, -25, +25, +50 kHz (TS 100 394-1 8.3)
 };
 
 class TetraMeasurements {
@@ -250,7 +252,8 @@ public:
                          "ts1_traffic_pct;ts2_traffic_pct;ts3_traffic_pct;ts4_traffic_pct;carrier_vs_sysinfo_hz;"
                          "la;radio_la;radio_reg;radio_mni;radio_rssi_dbm;radio_c1;radio_carrier;"
                          "ul_vem_n;ul_chk_n;ul_chk_rms_max_pct;ul_chk_peak_pct;ul_chk_c0_max_pct;ul_dec_n;ul_dec_rms_max_pct;ul_oth_n;"
-                         "ul_freq_mean_hz;ul_freq_max_abs_hz;ul_ms_vs_bs_hz;ping_result;ping_rtt_ms\n");
+                         "ul_freq_mean_hz;ul_freq_max_abs_hz;ul_ms_vs_bs_hz;ping_result;ping_rtt_ms;"
+                         "ul_acp_n;ul_acp_m50_dbc;ul_acp_m25_dbc;ul_acp_p25_dbc;ul_acp_p50_dbc\n");
         fflush(logFile);
         eventFile = fopen((logPath.substr(0, logPath.size() - 4) + "_events.csv").c_str(), "w");
         if (eventFile) { fprintf(eventFile, "time;event\n"); fflush(eventFile); }
@@ -574,7 +577,12 @@ private:
         else { fprintf(logFile, ";;;;;;;;;;;"); }
         // SDS ping of the radio finished in this second: result and round-trip time (empty otherwise)
         fprintf(logFile, "%s;", pei::pingKey(s.pingResult));
-        if (s.pingResult >= 0 && std::isfinite(s.pingMs)) { fprintf(logFile, "%.0f\n", s.pingMs); } else { fprintf(logFile, "\n"); }
+        if (s.pingResult >= 0 && std::isfinite(s.pingMs)) { fprintf(logFile, "%.0f;", s.pingMs); } else { fprintf(logFile, ";"); }
+        // uplink: adjacent channel power during the useful part (new columns go to the end)
+        if (ulLog.valid && ulLog.acpN > 0) {
+            fprintf(logFile, "%d;%.1f;%.1f;%.1f;%.1f\n", ulLog.acpN, ulLog.acpDbc[0], ulLog.acpDbc[1], ulLog.acpDbc[2], ulLog.acpDbc[3]);
+        }
+        else { fprintf(logFile, ";;;;\n"); }
         if (trafficFile && _subs) {
             bool en = _stationsEnabled ? _stationsEnabled() : true;
             auto tr = _subs->takeNewTraffic();
