@@ -55,6 +55,15 @@ One surface, like a measuring instrument (the **instrument view**, standard):
   Station names from the RadioID database and talkgroup names, both on request.
 - **Direct mode (DMO, EN 300 396)**: decoding of DM calls and DM-SDS, speech
   audio of unencrypted calls; switch TMO/DMO with one click in the status bar.
+- **New in 0.26.2 – other operating modes**: M17 (speech through Codec 2,
+  packets, SMS, APRS, station map, bit error test), FM (EN 300 086), DMR,
+  C4FM, P25 phase 1 and NXDN, each with a transmitter table (deviation,
+  carrier, symbol rate, modulation error, adjacent channel power, switching
+  transients, as far as the standard defines them). **DMR, C4FM, P25 and NXDN
+  are untested**: checked with generated signals only, not with recordings of
+  real radios; the program marks them "(untested)" and their values may be
+  wrong. Also new: guided calibration of a radio for the audio quality
+  rating.
 - **DM transmitter measurements following EN 300 396-2**: vector error,
   frequency error, time mask, adjacent channel power and switching transients
   per transmitter over 200 bursts, with power class and output power.
@@ -226,7 +235,12 @@ Standort mit Entfernungsringen), auf Wunsch mit Kartenkacheln darunter
 (OpenStreetMap, TopPlusOpen, basemap.de, Sentinel-2-Satellitenbild);
 TopPlusOpen, basemap.de und Sentinel-2 lassen sich für Fahrten ohne Netz
 speichern. Die Karte lässt sich als PNG-Bild speichern und für Google Earth
-(KMZ/KML) sowie als HTML-Karte exportieren. Neu in 0.26.1: Direktmodus (DMO)
+(KMZ/KML) sowie als HTML-Karte exportieren. Neu in 0.26.2: weitere
+Betriebsarten M17, FM, DMR, C4FM, P25 Phase 1 und NXDN mit Messung der Sender;
+DMR, C4FM, P25 und NXDN sind ungeprüft (nur mit selbst erzeugten Signalen
+geprüft, nicht mit Aufnahmen echter Funkgeräte), ihre Messwerte können falsch
+sein. Neu ist auch der Einmess-Assistent für die Bewertung der Audioqualität.
+Seit 0.26.1: Direktmodus (DMO)
 mit Sprache und DM-SDS, Messung der DM-Sender nach EN 300 396-2
 (Vektorfehler, Frequenzfehler, Zeitmaske, Nachbarkanalleistung,
 Schaltspitzen), Bewertung der Audioqualität (Sprachpegel nach ITU-T P.56) und
