@@ -21,46 +21,11 @@ env:
 
 jobs:
 
-    manuals:
-        # manuals (PDF, German and English) for the release downloads and for the
-        # program itself ("?" button / F1, res/manual/manual_de.pdf and manual_en.pdf);
-        # screenshots from the branch doc-shots (refreshed by the last run on main).
-        # A failure here only leaves the program without the PDFs (it then offers the
-        # release page), it does not stop the builds.
-        runs-on: ubuntu-24.04
-        steps:
-        - uses: actions/checkout@v4
-
-        - name: Manuals (PDF, German and English)
-          continue-on-error: true
-          run: |
-            python3 -m pip install -q --break-system-packages playwright pypdf || python3 -m pip install -q playwright pypdf
-            mkdir -p docs/manual/shots manuals embed
-            git fetch -q origin doc-shots:refs/remotes/origin/doc-shots && git archive refs/remotes/origin/doc-shots | tar -x -C docs/manual/shots || echo "::warning::no screenshots (branch doc-shots)"
-            MANUAL_CHROME="$(command -v google-chrome || command -v chromium || true)" python3 docs/manual/build_manual.py "$PWD/manuals"
-            cp manuals/*Bedienungsanleitung*.pdf embed/manual_de.pdf
-            cp manuals/*User_Manual*.pdf embed/manual_en.pdf
-            ls -la manuals embed
-
-        - name: Read plugin version
-          run: echo "TETRA_VERSION=$(sed -n 's/^#define TETRA_PLUGIN_VERSION "\([^"]*\)".*/\1/p' decoder_modules/ch_tetra_demodulator/src/measurements.h)" >> $GITHUB_ENV
-
-        - name: Save manuals (release downloads)
-          uses: actions/upload-artifact@v4
-          with:
-              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_manuals_pdf
-              path: manuals/*.pdf
-              if-no-files-found: warn
-
-        - name: Save manuals (inside the program)
-          uses: actions/upload-artifact@v4
-          with:
-              name: manual_embed
-              path: embed/*.pdf
-              if-no-files-found: warn
-
     build_appimage:
-        needs: manuals
+        # Linux build, headless tests, screenshots for the manual and the manuals (PDF,
+        # German and English). The manuals are made after the build, from the screenshots
+        # of this very run (main) or from the branch doc-shots (other branches), and then
+        # packed into the AppImage ("?" button / F1) and handed to the release jobs.
         runs-on: ubuntu-24.04
 
         steps:
@@ -110,14 +75,7 @@ jobs:
         - name: Read plugin version
           run: echo "TETRA_VERSION=$(sed -n 's/^#define TETRA_PLUGIN_VERSION "\([^"]*\)".*/\1/p' decoder_modules/ch_tetra_demodulator/src/measurements.h)" >> $GITHUB_ENV
 
-        - name: Manuals for the program (res/manual)
-          continue-on-error: true
-          uses: actions/download-artifact@v4
-          with:
-              name: manual_embed
-              path: root/res/manual
-
-        - name: Package AppImage
+        - name: Package AppImage (for the tests, still without the manuals)
           run: |
             bash .github/scripts/fetch_cached.sh linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
             bash .github/scripts/fetch_cached.sh runtime-x86_64 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
@@ -130,12 +88,6 @@ jobs:
               test -f AppDir/usr/lib/sdrpp/plugins/$m.so || { echo "::error::$m missing"; exit 1; }
             done
             if ls AppDir/usr/lib/libsdrplay_api* > /dev/null 2>&1; then echo "::error::SDRplay API must not be bundled"; exit 1; fi
-
-        - name: Save AppImage
-          uses: actions/upload-artifact@v4
-          with:
-              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_linux_appimage_x86_64
-              path: SDRPP-AIA_v${{ env.TETRA_VERSION }}-x86_64.AppImage
 
         - name: Headless tests (fresh start, TETRA chain with recording)
           run: |
@@ -177,12 +129,58 @@ jobs:
                 --virtual-time-budget=10000 --screenshot="docshots/report.png" "file://$PWD/docshots/report.html" || true
             fi
             ls -la docshots
+            # the manual of this run takes these pictures
+            mkdir -p docs/manual/shots && cp docshots/*.png docs/manual/shots/ || true
             cd docshots
             git init -q
             git checkout -q -b doc-shots
             git add -A
             git -c user.name=UnImAtrIXzEr0 -c user.email=UnImAtrIXzEr0@users.noreply.github.com commit -qm "Screenshots for the manual"
             git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" doc-shots
+
+        - name: Manuals (PDF, German and English)
+          # A failure here only leaves the program without the PDFs (it then offers the
+          # release page), it does not stop the build.
+          continue-on-error: true
+          run: |
+            python3 -m pip install -q --break-system-packages playwright pypdf || python3 -m pip install -q playwright pypdf
+            mkdir -p docs/manual/shots manuals root/res/manual
+            # no screenshots from this run (not main, or the step failed): those of the last run on main
+            if ! ls docs/manual/shots/*.png > /dev/null 2>&1; then
+              git fetch -q origin doc-shots:refs/remotes/origin/doc-shots && git archive refs/remotes/origin/doc-shots | tar -x -C docs/manual/shots || echo "::warning::no screenshots (branch doc-shots missing)"
+            fi
+            MANUAL_CHROME="$(command -v google-chrome || command -v chromium || true)" python3 docs/manual/build_manual.py "$PWD/manuals"
+            cp manuals/*Bedienungsanleitung*.pdf root/res/manual/manual_de.pdf
+            cp manuals/*User_Manual*.pdf root/res/manual/manual_en.pdf
+            ls -la manuals root/res/manual
+
+        - name: Package AppImage (with the manuals)
+          run: |
+            export LDAI_RUNTIME_FILE="$PWD/runtime-x86_64"
+            rm -f SDRPP-AIA_v${{ env.TETRA_VERSION }}-x86_64.AppImage
+            ./make_appimage.sh build ./linuxdeploy-x86_64.AppImage
+            test -f AppDir/usr/lib/sdrpp/plugins/ch_tetra_demodulator.so
+            ls AppDir/usr/share/sdrpp/manual/ || echo "::warning::AppImage without the manuals"
+
+        - name: Save AppImage
+          uses: actions/upload-artifact@v4
+          with:
+              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_linux_appimage_x86_64
+              path: SDRPP-AIA_v${{ env.TETRA_VERSION }}-x86_64.AppImage
+
+        - name: Save manuals (release downloads)
+          uses: actions/upload-artifact@v4
+          with:
+              name: SDRPP-AIA_v${{ env.TETRA_VERSION }}_manuals_pdf
+              path: manuals/*.pdf
+              if-no-files-found: warn
+
+        - name: Save manuals (inside the program)
+          uses: actions/upload-artifact@v4
+          with:
+              name: manual_embed
+              path: root/res/manual/*.pdf
+              if-no-files-found: warn
 
     build_windows:
         if: ${{ !contains(github.ref_name, 'macos') }}

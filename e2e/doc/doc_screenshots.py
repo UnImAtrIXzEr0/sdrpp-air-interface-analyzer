@@ -166,6 +166,26 @@ def inst(ctx, *cmds, wait=2.0):
     time.sleep(wait)
 
 
+def wait_locked(ctx, hold=3.0, limit=30.0):
+    """Wait until the receiver has been locked for `hold` seconds without a break.
+    The recording plays in a loop; at its restart the decoder loses the cell for a
+    moment, and a picture taken then shows "Searching"."""
+    end = time.time() + limit
+    since = None
+    while time.time() < end:
+        m = ctx.module_cmd("TETRA Analyzer", "get_measurements", timeout=8.0)
+        if m and m.get("rx_state") == 2 and m.get("sync"):
+            if since is None:
+                since = time.time()
+            if time.time() - since >= hold:
+                return True
+        else:
+            since = None
+        time.sleep(0.5)
+    print("wait_locked: receiver not locked, picture taken anyway")
+    return False
+
+
 def session_a():
     src = T.recording()
     tmp = tempfile.mkdtemp(prefix="doc_a_")
@@ -194,13 +214,16 @@ def session_a():
             # "Playing" shows a transmission (the recording has no speech)
             ctx.module_cmd("TETRA Analyzer", "sim_play", "live 1 91 10000003 238 2 12")
             inst(ctx, "lang " + lang, "mode 0", wait=3.0)
+            wait_locked(ctx)
             grab("inst_monitor_" + lang)
             if lang == "en":
                 grab("inst_stations", STRIP)
             ctx.module_cmd("TETRA Analyzer", "sim_play", "off")
             inst(ctx, "mode 1", "view 0", wait=3.0)
+            wait_locked(ctx)
             grab("inst_measure_" + lang)
             inst(ctx, "view 1", wait=3.0)
+            wait_locked(ctx)
             grab("inst_const_" + lang)
             if lang == "en":
                 grab("inst_const_main", MAIN)
