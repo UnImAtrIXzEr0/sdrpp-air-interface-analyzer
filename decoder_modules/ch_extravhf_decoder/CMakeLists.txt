@@ -5,22 +5,6 @@ project(ch_extravhf_decoder)
 message("HERE in ch_extravhf_decoder: VCPKG_INSTALLED_DIR=${VCPKG_INSTALLED_DIR}")
 
 set(DLROOT ${CMAKE_BINARY_DIR})
-if (EXISTS ${DLROOT}/mbelib)
-    message("Not downloading mbelib")
-else ()
-    message("Downloading mbelib")
-    file(DOWNLOAD https://codeload.github.com/szechyjs/mbelib/tar.gz/9a04ed5c78176a9965f3d43f7aa1b1f5330e771f ${DLROOT}/mbelib.tar.gz)
-    execute_process(COMMAND ${CMAKE_COMMAND} -E tar xfz mbelib.tar.gz WORKING_DIRECTORY ${DLROOT})
-    FILE(GLOB CONTENT ${DLROOT}/mbelib-*)
-    FILE(RENAME ${CONTENT} ${DLROOT}/mbelib)
-    FILE(READ "${DLROOT}/mbelib/CMakeLists.txt" TMPF)
-    string(REGEX REPLACE "add_custom_target.uninstall" "add_custom_target(mbelib_uninstall" TMPF "${TMPF}")
-    string(REGEX REPLACE "OUTPUT_NAME mbe" "" TMPF "${TMPF}")
-    string(REGEX REPLACE " OFF" " ON" TMPF "${TMPF}")  # disable test
-    string(REPLACE "VERSION 2.6" "VERSION 3.5" TMPF "${TMPF}")
-    FILE(WRITE "${DLROOT}/mbelib/CMakeLists.txt" "${TMPF}")
-endif ()
-
 if(NOT MSVC)
     if (EXISTS ${DLROOT}/itpp)
         message("Not downloading itpp")
@@ -58,8 +42,8 @@ if(NOT MSVC)
 
 endif()
 
-FILE(REMOVE ${DLROOT}/mbelib/config.h)
-add_subdirectory(${DLROOT}/mbelib ${DLROOT}/mbelib-build)
+# mbelib-neo (shared with ch_tetra_demodulator)
+include(${CMAKE_CURRENT_LIST_DIR}/../mbelib_neo.cmake)
 
 file(GLOB_RECURSE SRC "src/*.cpp" "src/*.h" "src/*.hpp" "src/*.c")
 
@@ -67,7 +51,6 @@ include(${SDRPP_MODULE_CMAKE})
 
 
 if (NOT MSVC)
-    target_compile_options(mbe-static PUBLIC "-fPIC")
     target_include_directories(ch_extravhf_decoder PUBLIC "${DLROOT}/itpp" "${DLROOT}")
 endif()
 
@@ -85,7 +68,7 @@ else()
 endif()
 
 target_link_libraries(ch_extravhf_decoder PUBLIC ${libitpp_target} mbe-static)
-target_include_directories(ch_extravhf_decoder PUBLIC "src/" ${CMAKE_CURRENT_LIST_DIR}/../../core/src/ ${DLROOT}/mbelib)
+target_include_directories(ch_extravhf_decoder PUBLIC "src/" ${CMAKE_CURRENT_LIST_DIR}/../../core/src/ ${MBELIB_NEO_INCLUDE})
 
 if(APPLE)
     target_link_libraries(ch_extravhf_decoder PUBLIC "-framework Accelerate")

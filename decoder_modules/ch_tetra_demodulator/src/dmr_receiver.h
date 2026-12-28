@@ -37,16 +37,17 @@ public:
         static const int X[36] = { 23, 10, 22, 9, 21, 8, 20, 7, 19, 6, 18, 5, 17, 4, 16, 3, 15, 2, 14, 1, 13, 0, 12, 10, 11, 9, 10, 8, 9, 7, 8, 6, 7, 5, 6, 4 };
         static const int Y[36] = { 0, 2, 0, 2, 0, 2, 0, 2, 0, 3, 0, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 3 };
         static const int Z[36] = { 5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12, 22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6, 16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0 };
-        char fr[4][24] = {}, d[49] = {}, err[64] = {};
+        char fr[4][24] = {}, d[49] = {};
         for (int i = 0; i < 36; i++) {
             fr[W[i]][X[i]] = (char)bits[2 * i];
             fr[Y[i]][Z[i]] = (char)bits[2 * i + 1];
         }
-        int e1 = 0, e2 = 0;
+        mbe_process_result res;
+        mbe_initProcessResult(&res);
         short out[160] = {};
-        mbe_processAmbe3600x2450Frame(out, &e1, &e2, err, fr, d, &cur, &prev, &prevEnh, 3);
+        mbe_processAmbe3600x2450Frame(out, &res, fr, d, &cur, &prev, &prevEnh);
         for (int i = 0; i < 160; i++) { pcm[i] = out[i]; }
-        return e2;
+        return res.total_errors;
     }
 
 private:

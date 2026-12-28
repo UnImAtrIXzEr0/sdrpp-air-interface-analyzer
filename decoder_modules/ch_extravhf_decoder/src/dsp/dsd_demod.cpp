@@ -230,13 +230,18 @@ namespace dsp {
 //                mbe_processImbe7100x4400Frame (base_type::out.writeBuf, &errs, &errs2, mbe_errStr, imbe7100_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced, MBE_uvquality);
 //            } else if ((synctype == 6) || (synctype == 7)) {
 //                mbe_processAmbe3600x2400Frame (base_type::out.writeBuf, &errs, &errs2, mbe_errStr, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced, MBE_uvquality);
+            mbe_process_result mbeRes;
+            mbe_initProcessResult(&mbeRes);
             if(curr_state >= STATE_PROC_FRAME_DMR_VOICE && curr_state <= STATE_PROC_FRAME_DMR_VOICE_10) {
                 //DMR
-                mbe_processAmbe3600x2450Frame (out, &errs, &errs2, mbe_errStr, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced, MBE_uvquality);
+                mbe_processAmbe3600x2450Frame (out, &mbeRes, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced);
             } else if(curr_state >= STATE_PROC_FRAME_P25 && curr_state <= STATE_PROC_FRAME_P25_PDU) {
                 //P25p1
-                mbe_processImbe7200x4400Frame (out, &errs, &errs2, mbe_errStr, imbe_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced, MBE_uvquality);
+                mbe_processImbe7200x4400Frame (out, &mbeRes, imbe_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced);
             }
+            errs = mbeRes.c0_errors;
+            errs2 = mbeRes.total_errors;
+            mbe_formatProcessResult(mbe_errStr, 64, &mbeRes);
 
             mbe_status.mbe_status_errorbar += std::string(mbe_errStr);
 

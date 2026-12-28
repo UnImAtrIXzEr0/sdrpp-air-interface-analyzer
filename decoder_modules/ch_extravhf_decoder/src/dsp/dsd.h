@@ -745,17 +745,22 @@ namespace dsp {
                 imbe_d[i] = 0;
             }
 
+            mbe_process_result mbeRes;
+            mbe_initProcessResult(&mbeRes);
             if ((synctype == 0) || (synctype == 1)) {
                 //  0 +P25p1
                 //  1 -P25p1
-                mbe_processImbe7200x4400Frame (base_type::out.writeBuf, &errs, &errs2, errStr, imbe_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced, uvquality);
+                mbe_processImbe7200x4400Frame (base_type::out.writeBuf, &mbeRes, imbe_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced);
             } else if ((synctype == 14) || (synctype == 15)) {
-                mbe_processImbe7100x4400Frame (base_type::out.writeBuf, &errs, &errs2, errStr, imbe7100_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced, uvquality);
+                mbe_processImbe7100x4400Frame (base_type::out.writeBuf, &mbeRes, imbe7100_fr, imbe_d, &curMp, &prevMp, &prevMpEnhanced);
             } else if ((synctype == 6) || (synctype == 7)) {
-                mbe_processAmbe3600x2400Frame (base_type::out.writeBuf, &errs, &errs2, errStr, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced, uvquality);
+                mbe_processAmbe3600x2400Frame (base_type::out.writeBuf, &mbeRes, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced);
             } else {
-                mbe_processAmbe3600x2450Frame (base_type::out.writeBuf, &errs, &errs2, errStr, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced, uvquality);
+                mbe_processAmbe3600x2450Frame (base_type::out.writeBuf, &mbeRes, ambe_fr, ambe_d, &curMp, &prevMp, &prevMpEnhanced);
             }
+            errs = mbeRes.c0_errors;
+            errs2 = mbeRes.total_errors;
+            mbe_formatProcessResult(errStr, 64, &mbeRes);
 
             if (errorbars == 1) {
 //                printf ("%s", errStr);

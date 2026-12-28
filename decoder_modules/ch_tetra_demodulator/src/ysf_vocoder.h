@@ -1,5 +1,5 @@
 #pragma once
-// Speech of C4FM (Yaesu Amateur Radio Digital Standards 1.02) with mbelib: V/D mode type 1
+// Speech of C4FM (Yaesu Amateur Radio Digital Standards 1.02) with mbelib-neo: V/D mode type 1
 // AMBE+2 3600 bit/s with its error correction (4.2.1 (7)), type 2 the 49 vocoder bits
 // (4.5 (3)), voice FR mode 7200 bit/s with 4400 bit/s of speech (4.4 (7)), the same frame as
 // the IMBE of P25.
@@ -17,8 +17,8 @@ namespace ysf {
         void reset() { mbe_initMbeParms(&cur, &prev, &prevEnh); }
         // a frame of 20 ms to 160 samples (8 kHz); returns the bit errors in the code words of the frame
         int decode(VoiceKind k, const uint8_t* bits, int16_t* pcm) {
-            int e1 = 0, e2 = 0;
-            char err[64] = {};
+            mbe_process_result res;
+            mbe_initProcessResult(&res);
             short out[160] = {};
             if (k == V_AMBE72) {
                 static const uint8_t W[36] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2 };
@@ -27,12 +27,12 @@ namespace ysf {
                 static const uint8_t Z[36] = { 5, 3, 4, 2, 3, 1, 2, 0, 1, 13, 0, 12, 22, 11, 21, 10, 20, 9, 19, 8, 18, 7, 17, 6, 16, 5, 15, 4, 14, 3, 13, 2, 12, 1, 11, 0 };
                 char fr[4][24] = {}, d[49] = {};
                 for (int i = 0; i < 36; i++) { fr[W[i]][X[i]] = (char)bits[2 * i]; fr[Y[i]][Z[i]] = (char)bits[2 * i + 1]; }
-                mbe_processAmbe3600x2450Frame(out, &e1, &e2, err, fr, d, &cur, &prev, &prevEnh, 3);
+                mbe_processAmbe3600x2450Frame(out, &res, fr, d, &cur, &prev, &prevEnh);
             }
             else if (k == V_AMBE49) {
                 char d[49];
                 for (int i = 0; i < 49; i++) { d[i] = (char)bits[i]; }
-                mbe_processAmbe2450Data(out, &e1, &e2, err, d, &cur, &prev, &prevEnh, 3);
+                mbe_processAmbe2450Data(out, &res, d, &cur, &prev, &prevEnh);
             }
             else {
                 // interleaving of P25 (TIA-102.BABA): first bit of dibit i to c[W][X], second to c[Y][Z]
@@ -46,10 +46,10 @@ namespace ysf {
                                                9, 7, 4, 9, 7, 12, 7, 5, 2, 7, 5, 10, 5, 3, 0, 5, 3, 8, 3, 1, 5, 3, 1, 6, 1, 14, 3, 1, 22, 4, 22, 12, 1, 22, 20, 2 };
                 char fr[8][23] = {}, d[88] = {};
                 for (int i = 0; i < 72; i++) { fr[W[i]][X[i]] = (char)bits[2 * i]; fr[Y[i]][Z[i]] = (char)bits[2 * i + 1]; }
-                mbe_processImbe7200x4400Frame(out, &e1, &e2, err, fr, d, &cur, &prev, &prevEnh, 3);
+                mbe_processImbe7200x4400Frame(out, &res, fr, d, &cur, &prev, &prevEnh);
             }
             for (int i = 0; i < 160; i++) { pcm[i] = out[i]; }
-            return e2;
+            return res.total_errors;
         }
 
     private:

@@ -19,11 +19,15 @@ not to the authors of SDR++ or SDR++Brown.
 | TETRA demodulator plugin | cropinghigh | GPL-3.0 | <https://github.com/cropinghigh/sdrpp-tetra-demodulator> |
 | osmo-tetra (TETRA lower/upper MAC decoder) | Harald Welte, Sylvain Munaut, Holger Hans Peter Freyther and contributors (Osmocom) | AGPL-3.0 | <https://gitea.osmocom.org/tetra/osmo-tetra> |
 | TETRA speech codec | ETSI, reference code of ETSI EN 300 395-2 (downloaded from ETSI at build time) | ETSI terms | <https://www.etsi.org> |
-| mbelib (AMBE / IMBE speech decoding for DMR, C4FM, P25 and NXDN; linked statically into the analyzer module) | © 2010 mbelib Author (GPG key ID 0xEA5EFE2C); repository kept by szechyjs | ISC | <https://github.com/szechyjs/mbelib> (commit 9a04ed5c78176a9965f3d43f7aa1b1f5330e771f, sources unchanged, downloaded at build time; only its build file is adapted) |
+| mbelib-neo (AMBE / IMBE speech decoding for DMR, C4FM, P25 and NXDN; linked statically into the analyzer module and into `ch_extravhf_decoder`; its TETRA decoder is not built) | arancormonk and the mbelib-neo contributors; based on mbelib, © 2010 mbelib Author (GPG key ID 0xEA5EFE2C) | GPL-2.0-or-later; parts from mbelib under ISC | <https://github.com/UnImAtrIXzEr0/mbelib-neo> at commit b29e344 (fork of <https://github.com/arancormonk/mbelib-neo>, sources unchanged, downloaded at build time; only the build file is adapted to leave out the TETRA decoder) |
+| pffft-neo (FFT inside mbelib-neo, downloaded by its build at the commit it pins) | Julien Pommier, Hayati Ayguen, Dario Mambro and contributors; FFTPACK by Paul Swarztrauber (NCAR); arancormonk | GPL-2.0-or-later and the PFFFT / FFTPACK licence (BSD-like) | <https://github.com/arancormonk/pffft-neo> |
 | Codec 2 (speech decoding for M17; shared library) | David Rowe and the Codec 2 contributors | LGPL-2.1 | Windows: <https://github.com/UnImAtrIXzEr0/codec2> at commit 78bad410515690eac071865dd564f1cf1c44f8db (release 1.3.0 of <https://github.com/drowe67/codec2>); Linux: `libcodec2` of Ubuntu 24.04, the system the AppImage is built on |
 | Modifications of this edition | © 2026 UnImAtrIXzEr0 | GPL-3.0 | <https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer> |
 
-Copyright and permission notice of mbelib (file `COPYRIGHT` of its sources):
+mbelib-neo is used under the GNU General Public License, version 2 or (as its
+licence allows) any later version; this edition as a whole is distributed under
+GPL-3.0. The licence texts are in the folder `LICENSES` of its sources. Copyright
+and permission notice of the original mbelib, kept for the parts taken from it:
 
 ```
 Copyright (C) 2010 mbelib Author
@@ -42,9 +46,10 @@ OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-mbelib implements speech codecs (AMBE, IMBE) whose methods may be covered by
-patents in some countries. Its authors state that the library is meant for
-research and education; see the patent notice in its README. Whoever uses
+mbelib-neo implements speech codecs (AMBE, IMBE) whose methods may be covered by
+patents in some countries. Neither mbelib nor mbelib-neo grants any patent licence; the original mbelib
+was published for educational purposes, and mbelib-neo records the open patent
+questions in `legal/patents.md` of its sources. Whoever uses
 the speech decoding of DMR, C4FM, P25 or NXDN is responsible for checking
 whether that is allowed where they are. Codec 2 is used as a separate
 shared library and can be replaced by another build of the same version.
