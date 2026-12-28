@@ -19,9 +19,11 @@ if (NOT TARGET mbe-static)
         execute_process(COMMAND ${CMAKE_COMMAND} -E tar xfz ${CMAKE_BINARY_DIR}/mbelib-neo.tar.gz WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/mbelib-neo-unpack)
         file(GLOB MBELIB_NEO_CONTENT ${CMAKE_BINARY_DIR}/mbelib-neo-unpack/mbelib-neo-*)
         file(RENAME ${MBELIB_NEO_CONTENT} ${MBELIB_NEO_DIR})
-        # build file only: without the TETRA decoder
+        # build file only: without the TETRA decoder, and its uninstall target must not
+        # clash with the one of this program
         file(READ "${MBELIB_NEO_DIR}/CMakeLists.txt" MBELIB_NEO_CMAKE)
         string(REGEX REPLACE "\n[ \t]*src/tetra/[a-z0-9_]+\\.c" "" MBELIB_NEO_CMAKE "${MBELIB_NEO_CMAKE}")
+        string(REGEX REPLACE "add_custom_target\\([ \t\r\n]*uninstall" "add_custom_target(mbelib_neo_uninstall" MBELIB_NEO_CMAKE "${MBELIB_NEO_CMAKE}")
         file(WRITE "${MBELIB_NEO_DIR}/CMakeLists.txt" "${MBELIB_NEO_CMAKE}")
     endif ()
     set(MBELIB_BUILD_TESTS OFF CACHE BOOL "" FORCE)
