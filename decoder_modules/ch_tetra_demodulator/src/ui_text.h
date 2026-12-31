@@ -275,6 +275,7 @@ namespace ui_text {
             { "from the META field (GNSS)", "aus dem META-Feld (GNSS)" },
             { "packet incomplete", "Paket unvollständig" },
             { "packet with CRC error", "Paket mit CRC-Fehler" },
+            { "encrypted packet, discarded", "verschlüsseltes Paket, verworfen" },
             { "invalid data type specifier", "ungültige Datentyp-Kennung" },
             { "bytes", "Bytes" },
             { "receiving ...", "wird empfangen ..." },

@@ -494,6 +494,109 @@ int main() {
         }
         else { CHECK(false, "H: one transmission"); }
     }
+    // ---- end of a stream and TYPE (2.8, 3.1.2, 3.2.5, draft 3.0.0) ----
+    {
+        uint8_t none[14] = {}, l1[30], l2[30];
+        std::vector<m17::Transmission> d;
+        int played = 0;
+        auto run = [&](Tx& t, double snr, unsigned seed) {
+            d.clear();
+            played = 0;
+            auto y = t.render(800.0, 0.0, snr, seed);
+            m17::Receiver r;
+            m17::Link lk;
+            lk.setEvents([&](const m17::Transmission& x, int k) { if (k == m17::Link::EV_END) { d.push_back(x); } });
+            lk.setVoice([&](const uint8_t* p, int) { if (p) { played++; } });
+            r.setCallback([&](const m17::RxFrame& f) { lk.onFrame(f, r); });
+            for (size_t i = 0; i < y.size(); i += 4096) { r.process(y.data() + i, (int)std::min<size_t>(4096, y.size() - i)); }
+            lk.reset();
+        };
+        auto frames = [](Tx& t, const uint8_t* l, int first, int n, bool last) {
+            for (int i = first; i < first + n; i++) {
+                uint8_t p[16];
+                for (int k = 0; k < 16; k++) { p[k] = (uint8_t)(i * 31 + k * 7); }
+                t.streamFrame(l, i % 6, (uint16_t)(i | (last && i == first + n - 1 ? 0x8000 : 0)), p);
+            }
+        };
+        auto src = [&](size_t i) { return i < d.size() && d[i].lsfValid ? m17::decodeAddress(d[i].lsf.src) : std::string("?"); };
+        makeLsf(l1, "TEST1", "@ALL", 0x0005, none);
+        makeLsf(l2, "TEST2", "@ALL", 0x0005, none);
+        // aborted without an end bit, the next one starts within 240 ms; 192 symbols: on the frame timing of the first
+        for (int gap : { 20, 96, 192, 500 }) {
+            Tx t;
+            t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 20, false);
+            t.gap(gap); t.preamble(true); t.lsfFrame(l2); frames(t, l2, 0, 24, true); t.eot(); t.gap(600);
+            run(t, 25.0, 3);
+            CHECK(d.size() == 2 && src(0) == "TEST1" && d[0].frames == 20 && d[0].endReason == 4 && src(1) == "TEST2" && !d[1].lsfFromLich && d[1].frames == 24 && d[1].lost == 0,
+                  "I: new LSF %.0f ms after an aborted stream ends it", gap / 4.8);
+        }
+        // the same on the frame timing, LSF of the second one not received
+        {
+            Tx t;
+            t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 20, false);
+            t.gap(192 * 3); frames(t, l2, 0, 24, true); t.eot(); t.gap(600);
+            run(t, 25.0, 4);
+            CHECK(d.size() == 2 && d[0].frames == 20 && src(1) == "TEST2", "I: another stream without its LSF is no part of the first (%d, %s)", (int)d.size(), src(1).c_str());
+        }
+        // preamble and LSF burst in the contents of a frame that can be read
+        {
+            Tx t;
+            t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 20, true); t.eot(); t.gap(600);
+            const size_t at = 200 + 192 * 12 + 60;
+            for (int i = 0; i < 16; i++) { t.sym[at + i] = (i & 1) ? -3.0f : 3.0f; }
+            const auto w = m17::wordSymbols(m17::SYNC_LSF);
+            for (int i = 0; i < 8; i++) { t.sym[at + 16 + i] = (float)w[i]; }
+            run(t, 25.0, 5);
+            CHECK(d.size() == 1 && d[0].frames == 20 && d[0].lost == 0, "I: LSF burst in the contents is ignored");
+        }
+        // noise after an aborted stream does not hold it (6 frame periods)
+        {
+            int late = 0;
+            for (unsigned s = 0; s < 12; s++) {
+                Tx t;
+                t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 8, false); t.gap(192 * 16);
+                run(t, 20.0, s);
+                if (d.empty() || d[0].lost > 7) { late++; }
+            }
+            CHECK(late <= 2, "I: end 240 ms after an aborted stream, noise behind it (%d of 12 later)", late);
+        }
+        // signed stream: authentication frame and signature
+        {
+            Tx t;
+            makeLsf(l1, "TEST1", "@ALL", 0x0805, none);
+            t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 20, false);
+            const uint16_t fn[5] = { 0x7FFB, 0x7FFC, 0x7FFD, 0x7FFE, 0xFFFF };
+            for (int i = 0; i < 5; i++) { uint8_t p[16] = { 0x5A, (uint8_t)i }; t.streamFrame(l1, (20 + i) % 6, fn[i], p); }
+            t.eot(); t.gap(600);
+            run(t, 25.0, 6);
+            CHECK(d.size() == 1 && d[0].frames == 25 && d[0].lost == 0 && d[0].endReason == 1 && played == 20, "J: signature frames received, not played, none lost (lost %d, played %d)", d.empty() ? -1 : d[0].lost, played);
+        }
+        // packet with an encryption type: discarded
+        {
+            Tx t;
+            makeLsf(l1, "TEST1", "@ALL", (uint16_t)(2 << 3), none);
+            t.gap(200); t.preamble(true); t.lsfFrame(l1); t.packet({ 0x05, 'H', 'I', 0 }); t.eot(); t.gap(600);
+            run(t, 25.0, 7);
+            CHECK(d.size() == 1 && d[0].pktCrcOk && d[0].pktDiscarded && d[0].pktText.empty() && d[0].pktData.empty(), "K: packet with an encryption type discarded");
+        }
+        // TYPE of the draft 3.0.0
+        struct { uint16_t type; bool play, stream; int enc, sub, can; } T[] = {
+            { 0x2000, true, true, 0, 3, 0 }, { 0x2015, true, true, 0, 1, 5 }, { 0x2205, false, true, 1, 0, 5 }, { 0x2CF7, false, true, 2, 2, 7 },
+            { 0x2E07, false, true, 3, 3, 7 }, { 0x1005, false, true, 0, 3, 5 }, { 0x3005, false, true, 0, 3, 5 }, { 0xF003, false, false, 0, 3, 3 } };
+        for (const auto& c : T) {
+            makeLsf(l1, "TEST1", "@ALL", c.type, none);
+            m17::Lsf x;
+            x.parse(l1);
+            bool ok = x.draft3 && x.stream == c.stream && x.encType == c.enc && x.encSub == c.sub && x.can == c.can;
+            if (c.stream) {
+                Tx t;
+                t.gap(200); t.preamble(true); t.lsfFrame(l1); frames(t, l1, 0, 8, true); t.eot(); t.gap(600);
+                run(t, 25.0, 8);
+                ok = ok && d.size() == 1 && d[0].frames == 8 && played == (c.play ? 8 : 0);
+            }
+            CHECK(ok, "L: draft 3.0.0 TYPE %04X %s", c.type, c.play ? "played" : "not played");
+        }
+    }
     printf("%s\n", fails ? "M17 test FAILED" : "M17 test passed");
     return fails ? 1 : 0;
 }

@@ -34,6 +34,7 @@ namespace m17 {
         bool pktComplete = false;     // last packet frame (EOF) received
         bool pktGap = false;          // a packet frame missing or not decodable
         bool pktCrcOk = false;        // CRC of the single packet correct (2.9)
+        bool pktDiscarded = false;    // encryption type set: contents not shown (3.1.2)
         bool pktTypeValid = false;
         uint32_t pktType = 0;         // data type specifier / protocol (3.3.2, Table 3.20)
         int pktBytes = 0;             // application packet data incl. the data type specifier
@@ -133,11 +134,8 @@ namespace m17 {
                 if (!tx.active) {
                     // late join: only from a frame that decodes (3.2.4) with few channel errors
                     // (random noise passes the Viterbi decoder too), LSF from the LICH later
-                    if (!s.fec || !s.lichOk || s.bitErrors > JOIN_MAX_ERRORS || s.lichErrors > 4) { return FT_NONE; }
-                    Lsf none;
-                    beginTx(none, true, t);
-                    tx.lastFn = (uint16_t)((s.fn - 1) & 0x7FFF);
-                    lostSince = 0;
+                    if (!clean(s)) { return FT_NONE; }
+                    joinTx(s, t);
                 }
                 lastStreamT = t;
                 if (!good) {
@@ -145,8 +143,9 @@ namespace m17 {
                     tx.lost++;
                     lostSince++;
                     if (voice && tx.playable) { voice(nullptr, tx.codecRate); }
-                    rx.confirm(f, FT_STREAM);
+                    rx.confirm(f, FT_STREAM, false);
                     if (events) { events(tx, EV_UPDATE); }
+                    if (!rx.isLocked()) { endTx(3); return FT_NONE; }   // 240 ms without a burst
                     return FT_STREAM;
                 }
                 // frame number (15 bits) against the last one: Codec 2 data has no check
@@ -154,13 +153,35 @@ namespace m17 {
                 // the Viterbi decoder) counts as not decodable
                 uint16_t fn = s.fn & 0x7FFF;
                 int gap = (int)((fn - tx.lastFn) & 0x7FFF) - 1;
+                // signed stream: the authentication frame and the signature (frame numbers 7FFB
+                // to 7FFF) follow the last frame with contents, whatever its number was
+                const bool sig = tx.lsfValid && tx.lsf.signedStream && fn >= SIG_FN;
+                if (sig && tx.lastFn < SIG_FN && s.bitErrors <= MEAS_MAX_ERRORS) {
+                    gap = (std::min)(fn - SIG_FN, rx.missedFrames() + lostSince);
+                }
+                // fits the frame before the last one: the number of the last one was wrong
+                if (tx.frames > 1 && gap > rx.missedFrames() + lostSince && !sig && clean(s)
+                    && fn == ((prevFn + (int)std::llround((double)(f.sample - prevSample) / (FRAME_SYMS * RX_SPS))) & 0x7FFF)) { gap = lostSince; }
+                // frames that do not fit but follow each other: another stream, its LSF was not received
+                if (tx.frames > 0 && gap > rx.missedFrames() + lostSince && !sig && fn < SIG_FN && clean(s)) {
+                    otherRun = otherRun > 0 && fn == ((otherFn + 1) & 0x7FFF) ? otherRun + 1 : 1;
+                    otherFn = fn;
+                    if (otherRun >= OTHER_FRAMES) {
+                        tx.lost -= otherRun - 1;
+                        tx.fecFail -= otherRun - 1;
+                        endTx(4);
+                        joinTx(s, t);
+                        gap = 0;
+                    }
+                }
                 if (tx.frames > 0 && (gap < 0 || gap > 63 || gap > rx.missedFrames() + lostSince)) {
                     tx.fecFail++;
                     tx.lost++;
                     lostSince++;
                     if (voice && tx.playable) { voice(nullptr, tx.codecRate); }
-                    rx.confirm(f, FT_STREAM);
+                    rx.confirm(f, FT_STREAM, false);
                     if (events) { events(tx, EV_UPDATE); }
+                    if (!rx.isLocked()) { endTx(3); return FT_NONE; }   // 240 ms without a burst
                     return FT_STREAM;
                 }
                 streamFrames++;
@@ -179,9 +200,13 @@ namespace m17 {
                     if (voice && tx.playable) { for (int i = 0; i < add; i++) { voice(nullptr, tx.codecRate); } }
                 }
                 lostSince = 0;
+                otherRun = 0;
+                prevFn = tx.lastFn;
+                prevSample = lastSample;
+                lastSample = f.sample;
                 tx.lastFn = fn;
                 tx.frames++;
-                if (voice && tx.playable) {
+                if (voice && tx.playable && !sig) {
                     if (tx.codecRate == 1600) { voice(s.payload, 1600); }   // Voice+Data: first 64 bits only
                     else { voice(s.payload, 3200); }
                 }
@@ -211,8 +236,9 @@ namespace m17 {
                     tx.fecFail++;
                     tx.lost++;
                     prbs.skip(BERT_BITS);
-                    rx.confirm(f, FT_BERT);
+                    rx.confirm(f, FT_BERT, false);
                     if (events) { events(tx, EV_UPDATE); }
+                    if (!rx.isLocked()) { endTx(3); return FT_NONE; }   // 240 ms without a burst
                     return FT_BERT;
                 }
                 tx.frames++;
@@ -239,8 +265,9 @@ namespace m17 {
                     tx.lost++;
                     tx.pktGap = true;
                     pktNext++;
-                    rx.confirm(f, FT_PACKET);
+                    rx.confirm(f, FT_PACKET, false);
                     if (events) { events(tx, EV_UPDATE); }
+                    if (!rx.isLocked()) { endTx(3); return FT_NONE; }   // 240 ms without a burst
                     return FT_PACKET;
                 }
                 tx.frames++;
@@ -312,6 +339,17 @@ namespace m17 {
         // frames measured (ideal symbols rebuilt from the decoded contents): with more
         // channel errors the decoded contents may be wrong
         static constexpr int MEAS_MAX_ERRORS = 30;
+        static constexpr int SIG_FN = 0x7FFB;        // authentication frame, then 4 frames of the signature
+        static constexpr int OTHER_FRAMES = 3;
+        // few channel errors: good enough to begin with
+        static bool clean(const StreamResult& s) { return s.fec && s.lichOk && s.bitErrors <= JOIN_MAX_ERRORS && s.lichErrors <= 4; }
+        // stream without its LSF frame
+        void joinTx(const StreamResult& s, double t) {
+            Lsf none;
+            beginTx(none, true, t);
+            tx.lastFn = (uint16_t)((s.fn - 1) & 0x7FFF);
+            lostSince = 0;
+        }
         struct LichSlot { bool ok = false; uint8_t d[5] = {}; };
         std::array<LichSlot, 6> lich;
 
@@ -328,6 +366,7 @@ namespace m17 {
             pktBuf.clear();
             pktNext = 0;
             lastSym = 0;
+            otherRun = 0;
             if (!fromLich) { setLsf(l); }
             if (rxp) { rxp->rf().beginTx(tx.id); }
             if (events) { events(tx, EV_START); }
@@ -390,7 +429,7 @@ namespace m17 {
             // with encryption "none" the META type (encryption subtype) changes with the
             // META contents (round robin of the extended data, 3.2.2): taken
             if (tx.lsfValid) {
-                uint16_t mask = tx.lsf.encType == 0 ? (uint16_t)~0x0060 : (uint16_t)0xFFFF;
+                uint16_t mask = tx.lsf.encType != 0 ? (uint16_t)0xFFFF : tx.lsf.draft3 ? (uint16_t)~0x00F0 : (uint16_t)~0x0060;
                 if (l.dst != tx.lsf.dst || l.src != tx.lsf.src || (l.type & mask) != (tx.lsf.type & mask)) {
                     if (!tx.lsfFromLich) { tx.lsdMismatch++; return; }
                 }
@@ -425,6 +464,8 @@ namespace m17 {
             tx.pktCrcOk = !tx.pktGap && n >= 3 && crc16(pktBuf.data(), (size_t)n) == 0;
             tx.pktBytes = n >= 2 ? n - 2 : 0;
             if (!tx.pktCrcOk) { return; }
+            // packet mode has no encryption: another encryption type is discarded (3.1.2)
+            if (tx.lsf.encType != 0) { tx.pktDiscarded = true; return; }
             uint32_t v = 0;
             int k = decodeDataType(pktBuf.data(), tx.pktBytes, v);
             if (k == 0) { return; }
@@ -459,6 +500,9 @@ namespace m17 {
         Prbs9 prbs;
         std::vector<uint8_t> pktBuf;  // single packet being assembled (2.9)
         int pktNext = 0;              // next packet frame number
+        int otherRun = 0, otherFn = 0;   // frames of another stream in a row
+        int prevFn = 0;                  // frame before the last one
+        uint64_t prevSample = 0, lastSample = 0;
         int lostSince = 0;            // frames counted as lost since the last decoded one
         uint64_t txCounter = 0;
         double lastStreamT = 0.0;

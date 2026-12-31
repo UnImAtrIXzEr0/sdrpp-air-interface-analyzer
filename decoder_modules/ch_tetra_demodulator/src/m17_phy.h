@@ -201,17 +201,33 @@ namespace m17 {
         int encSub = 0;           // key length or META type
         bool signedStream = false;
         int can = 0;              // channel access number
+        bool draft3 = false;      // TYPE in the layout of the draft 3.0.0
         void parse(const uint8_t* b) {
             memcpy(raw, b, 30);
             dst = addrAt(b);
             src = addrAt(b + 6);
             type = (uint16_t)((b[12] << 8) | b[13]);
+            // draft 3.0.0: contents in the upper 4 bits, which are reserved (0) in 2.x
+            draft3 = (type >> 12) != 0;
+            if (draft3) { parseDraft3(); return; }
             stream = type & 1;
             dataType = (type >> 1) & 3;
             encType = (type >> 3) & 3;
             encSub = (type >> 5) & 3;
             can = (type >> 7) & 0xF;
             signedStream = (type >> 11) & 1;
+        }
+        // TYPE of the draft 3.0.0: contents (1 data, 2 voice 3200 bit/s, F packet), encryption
+        // (1..3 scrambler, 4..6 AES), signed, META type, CAN; mapped to the values of 2.x.
+        // Its text blocks are numbered differently and are not read
+        void parseDraft3() {
+            const int c = type >> 12, e = (type >> 9) & 7, m = (type >> 4) & 0xF;
+            stream = c != 0xF;
+            dataType = c == 1 ? 1 : c == 2 ? 2 : 0;
+            encType = e == 0 ? 0 : e <= 3 ? 1 : e <= 6 ? 2 : 3;
+            encSub = e == 0 ? (m == 1 || m == 2 ? m : 3) : e == 7 ? 3 : (e - 1) % 3;
+            signedStream = stream && ((type >> 8) & 1);
+            can = type & 0xF;
         }
         const uint8_t* meta() const { return raw + 14; }
         bool crcOk() const { return crc16(raw, 30) == 0; }

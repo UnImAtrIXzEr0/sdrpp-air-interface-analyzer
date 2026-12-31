@@ -5938,6 +5938,7 @@ private:
     static std::string m17PacketText(const m17::Transmission& t) {
         if (!t.pktComplete) { return ui_text::T("packet incomplete"); }
         if (!t.pktCrcOk) { return ui_text::T("packet with CRC error"); }
+        if (t.pktDiscarded) { return ui_text::T("encrypted packet, discarded"); }
         if (!t.pktTypeValid) { return ui_text::T("invalid data type specifier"); }
         char b[48];
         const char* pn = m17ProtoName(t.pktType);

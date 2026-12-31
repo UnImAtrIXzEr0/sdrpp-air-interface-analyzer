@@ -13,7 +13,11 @@
 // burst is a candidate from a correlation >= 0.93 with a plausible deviation (several
 // may be open at once); its frame is decoded and only kept by the caller if it
 // decodes. Locked, the
-// next burst is expected one frame (1920 samples) later and searched +-4 samples.
+// next burst is expected one frame (1920 samples) later and searched +-4 samples. A poor
+// one, or one unlike the last decoded frames, only counts if its frame decodes: noise after
+// an aborted transmission looks like a burst now and then. Besides, LSF bursts with a preamble in
+// front are followed: a new LSF ends the stream (2.8). It is only taken if no frame of the
+// running transmission was decoded inside it, so contents that look like one do no harm.
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -44,6 +48,7 @@ namespace m17 {
         float freqHz = 0.0f;      // d: mean frequency of the burst (Hz)
         float levelDbfs = -200.0f;// mean power in the channel over the frame
         bool locked = false;      // found at the expected position of a running transmission
+        bool weak = false;        // poor burst: counts as received only if the frame decodes
         float soft[PAYLOAD_BITS]; // > 0 for 1
         float sym[PAYLOAD_SYMS];  // symbol values in units (+-1, +-3)
         // RRC output in Hz from one symbol before the sync burst to one symbol after the
@@ -114,6 +119,10 @@ namespace m17 {
             idleNext = 0;
             lastTxK = 0;
             pend.clear();
+            newLsf.clear();
+            goodK = 0;
+            goodA = goodD = 0.0f;
+            lsfR = 0.0f;
             locked = false;
             lockType = FT_NONE;
             missed = 0;
@@ -126,12 +135,21 @@ namespace m17 {
             lockType = FT_NONE;
             startEot(lastK + (uint64_t)FRAME_SYMS * SPS);
         }
-        // the caller confirms a decoded frame: the next burst is expected one frame later
-        void confirm(const RxFrame& f, FrameType next) {
-            locked = true;
-            lockType = next;
+        // the caller confirms a frame: the next burst is expected one frame later; decoded:
+        // false for a burst whose contents could not be decoded
+        void confirm(const RxFrame& f, FrameType next, bool decoded = true) {
+            if (decoded) {
+                // averaged: the burst right after a gap may be damaged. A new transmission starts anew
+                const float w = goodA <= 0.0f || f.type == FT_LSF || lockType == FT_NONE ? 1.0f : 0.25f;
+                goodK = f.sample;
+                goodA += w * (f.devPerUnit - goodA);
+                goodD += w * (f.freqHz - goodD);
+            }
+            missed = decoded || !f.weak ? 0 : missed + 1;
+            gaveUp = missed >= MAX_MISSED;
+            locked = !gaveUp;
+            lockType = gaveUp ? FT_NONE : next;
             expect = f.sample + (uint64_t)FRAME_SYMS * SPS;
-            missed = 0;
             lastTxK = f.sample;
         }
         bool isLocked() const { return locked; }
@@ -162,6 +180,8 @@ namespace m17 {
                 if (cur > lastTxK + (uint64_t)FS) { rfm.idle(); }
             }
 
+            searchNewLsf(cur);
+
             // frames whose payload is complete; unlocked, several candidates may be open at
             // once (a sync-like pattern in the payload must not hide the real burst after it)
             while (!pend.empty() && cur >= pend.front().end) {
@@ -186,14 +206,14 @@ namespace m17 {
                 }
                 // end of transmission marker at the expected position: counted when complete
                 Fit eot = fit(expect, EOT_WORD);
-                if (eot.r > 0.9f && eot.r > best && eot.a > 0.0f) {
+                if (eot.r > 0.9f && eot.r > best && eot.a > 0.0f && likeRunning(eot)) {
                     locked = false;
                     lockType = FT_NONE;
                     startEot(expect);
                     return;
                 }
                 if (best >= 0.6f && bf.a > 300.0f && bf.a < 1500.0f) {
-                    start(ft, bi, bf, true);
+                    start(ft, bi, bf, true, best < LOCKED_R || !likeRunning(bf));
                 }
                 else {
                     // not found: one frame period without a burst; the caller ends the
@@ -205,7 +225,7 @@ namespace m17 {
                     fr.sample = expect - (uint64_t)FRAME_SYMS * SPS;
                     fr.locked = true;
                     if (onFrame) { onFrame(fr); }
-                    if (missed >= 6) { locked = false; lockType = FT_NONE; }
+                    if (missed >= MAX_MISSED) { locked = false; lockType = FT_NONE; }
                 }
                 return;
             }
@@ -236,6 +256,50 @@ namespace m17 {
         }
 
         struct Fit { float r = 0.0f, a = 0.0f, d = 0.0f; };
+        // clear burst, or one with about the deviation and carrier of the last decoded frame
+        bool likeRunning(const Fit& f) const {
+            if (!(goodA > 0.0f) || std::fabs(f.r) >= 0.93f) { return true; }
+            return std::fabs(f.a - goodA) <= 0.4f * goodA && std::fabs(f.d - goodD) <= 1000.0f;
+        }
+        // LSF of a new transmission while the last one still counts as running
+        void searchNewLsf(uint64_t cur) {
+            while (!newLsf.empty() && cur >= newLsf.front().end) {
+                Pending pf = newLsf.front();
+                newLsf.pop_front();
+                // a frame decoded that reaches into it: the transmission goes on
+                if (goodK + (uint64_t)FRAME_SYMS * SPS > pf.sample + 4 && goodK < pf.end) { continue; }
+                const bool wasLocked = locked;
+                const FrameType wasType = lockType;
+                const uint64_t wasExpect = expect, wasK = lastK;
+                const float wasA = lastA, wasD = lastD;
+                const int bad = missed;
+                emit(pf);
+                if (locked && lastTxK == pf.sample) { pend.clear(); newLsf.clear(); return; }
+                locked = wasLocked;
+                lockType = wasType;
+                expect = wasExpect;
+                missed = bad;
+                lastK = wasK;
+                lastA = wasA;
+                lastD = wasD;
+            }
+            if (!locked) { lsfR = 0.0f; return; }
+            const Fit f = fit(cur, SYNC_LSF);
+            if (f.r >= 0.93f && f.r > lsfR) { lsfR = f.r; lsfK = cur; lsfFit = f; return; }
+            if (lsfR > 0.0f && cur == lsfK + 1 && lsfFit.a >= 300.0f && lsfFit.a <= 1500.0f && newLsf.size() < 8 && preambleBefore(lsfK, lsfFit)) {
+                newLsf.push_back({ FT_LSF, lsfK, lsfK + (uint64_t)(PAYLOAD_SYMS + 1) * SPS + 1, lsfFit, false, false });
+            }
+            lsfR = 0.0f;
+        }
+        // the 16 symbols before the LSF burst ending at sample k alternate (Table 2.3), one may be wrong
+        bool preambleBefore(uint64_t k, const Fit& f) const {
+            int ok = 0;
+            for (int i = 1; i <= 16; i++) {
+                const float v = y[(k - (uint64_t)(7 + i) * SPS) & (BUF - 1)] - f.d;
+                if ((v > 0.0f) == ((i & 1) == 0)) { ok++; }   // first sync symbol +3, the last of the preamble -3
+            }
+            return ok >= 15;
+        }
         // least squares fit y = a*s + d over the 8 symbols ending at sample k (word w)
         Fit fit(uint64_t k, uint16_t w) const {
             static thread_local uint16_t lastW = 0;
@@ -260,12 +324,12 @@ namespace m17 {
             FrameType type;
             uint64_t sample, end;
             Fit fit;
-            bool locked;
+            bool locked, weak = false;
         };
-        void start(FrameType t, uint64_t k, const Fit& f, bool lockedHit) {
+        void start(FrameType t, uint64_t k, const Fit& f, bool lockedHit, bool weak = false) {
             if (pend.size() >= 16) { return; }
-            pend.push_back({ t, k, k + (uint64_t)(PAYLOAD_SYMS + 1) * SPS + 1, f, lockedHit });
-            if (lockedHit) { missed = 0; }
+            pend.push_back({ t, k, k + (uint64_t)(PAYLOAD_SYMS + 1) * SPS + 1, f, lockedHit, weak });
+            if (lockedHit && !weak) { missed = 0; }
         }
         void emit(const Pending& pf) {
             RxFrame& fr = frame;
@@ -275,6 +339,7 @@ namespace m17 {
             fr.devPerUnit = pf.fit.a;
             fr.freqHz = pf.fit.d;
             fr.locked = pf.locked;
+            fr.weak = pf.weak;
             const uint64_t k = fr.sample;
             // the burst position is the correlation peak (+-0.5 sample, 1/20 symbol);
             // payload symbol i is at k + (i+1)*SPS
@@ -300,9 +365,9 @@ namespace m17 {
             symbolsToSoft(fr.sym, PAYLOAD_SYMS, fr.soft);
             // the caller decides (confirm / unlock); default: an unconfirmed frame does not lock
             bool wasLocked = locked;
-            locked = false;
+            locked = gaveUp = false;
             if (onFrame) { onFrame(fr); }
-            if (!locked && wasLocked) {
+            if (!locked && wasLocked && !gaveUp) {
                 // the caller did not confirm a frame of a running transmission: keep the
                 // timing for the stream timeout (a received burst counts, 2.8)
                 locked = true;
@@ -430,6 +495,15 @@ namespace m17 {
         float toneCos[40], toneSin[40];
         std::function<void(const ToneBlock&)> onTone;
         std::deque<Pending> pend;
+        static constexpr float LOCKED_R = 0.75f;   // correlation: below, a burst at the expected position is a poor one
+        static constexpr int MAX_MISSED = 6;       // 240 ms (2.8)
+        bool gaveUp = false;          // ended by the last frame given to the caller
+        std::deque<Pending> newLsf;   // LSF bursts found while locked
+        float lsfR = 0.0f;
+        uint64_t lsfK = 0;
+        Fit lsfFit;
+        uint64_t goodK = 0;           // last frame decoded by the caller
+        float goodA = 0.0f, goodD = 0.0f;
         RxFrame frame;
         bool locked = false;
         FrameType lockType = FT_NONE;
